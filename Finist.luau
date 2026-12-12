@@ -151,7 +151,7 @@ local CONFIG = {
     Alien = {Enabled = true, Bonus = 1.5, KillBonus = 16},   -- v13.8/v13.19: Extraterrestrial (Alien) pet, Extend ability: every ~3 rounds it adds a letter to the NEXT player's prefix at AnswerBegan, weighted toward their rarer continuations. Bonus scales expected difficulty of the extended prompt (alienExtDifficulty); KillBonus scales P(extension leaves <=2 continuations) (Dict.alienKillScore)
     Rime = {Enabled = true, StackBonus = 8.0, BuildImpossibleWeight = 12.0, ThirdBonus = 6.0, ThirdHardWeight = 3.0, ImpossibleWeight = 60.0},   -- v13.95/v13.96(maximized): Rime pet "Shadow" (abilityCollection.rime): a correct word ending -x/-ly/-ing/-mn gains a stack; at 3 stacks the NEXT player's round loses 6s (TimeModifier Round=1 Add=-6 at EndRound). Building stacks pay StackBonus + BuildImpossibleWeight*impossibleScore; the triggering (3rd) stack pays ThirdBonus + ThirdHardWeight*(handover difficulty margin) + ImpossibleWeight*impossibleScore so the steal lands on a dead-end handover whenever one exists in the gated pool. See Dict.rimeBonus/LilyApi.RimeCheck
     Victim = {Enabled = true, WeakWeight = 1.5, FailWeight = 2.0, SlowRatio = 1.25},   -- v13.9: per-victim prompt weaknesses (the player after me: fails add FailWeight, slow-vs-own-baseline answers add up to 1) scale trap scoring via victimExpectedDifficulty
-    Spam = {Enabled = true, Bonus = 20, DeadBonus = 8, Manual = {ak = 0.60, ez = 0.50, eak = 0.30, is = 0.30, iss = 0.25, ais = 0.40, ery = 0.90, ary = 0.75, iz = 0.60, tz = 0.40, az = 0.25, ay = 0.28, exy = 0.85, ory = 0.85, nly = 0.85, dd=0.85, fs=0.85, gg=0.85, gm=0.85, hs=0.80, ht=0.85, ii=0.80, ks=0.80, ld=0.85, lp=0.85, ls=0.85, lt=0.85, nc=0.85, nn=0.85, nt=0.85, nx=0.88, rf=0.80, rg=0.80, rl=0.85, rm=0.85, rn=0.85, rr=0.85, rs=0.85, rt=0.80, tt=0.85, uo=0.88, uy=0.85, vy=0.80, wd=0.85, xt=0.88, yl=0.85, ym=0.85, yn=0.85, yr=0.85, ys=0.85, yx=0.88, zz=0.88, ahs=0.85, ats=0.85, bly=0.85, cks=0.88, cky=0.88, cta=0.88, cto=0.85, cts=0.85, dge=0.88, dle=0.88, dly=0.88, eae=0.88, eck=0.85, eds=0.85, eed=0.88, een=0.85, ees=0.85, ejo=0.85, esa=0.85, ets=0.88, eys=0.85, eza=0.85, ffs=0.88, ght=0.88, gic=0.88, hly=0.88, hts=0.85, iad=0.88, ial=0.88, ias=0.88, ics=0.88, ids=0.85, ied=0.88, ien=0.88, ier=0.85, ies=0.85, ify=0.88, igo=0.85, ils=0.88, ios=0.85, ird=0.88, ity=0.85, ium=0.88, ius=0.88, iva=0.85, ize=0.88, lds=0.88, lls=0.88, lly=0.85, lty=0.88, lve=0.88, mba=0.80, mbo=0.85, nca=0.88, nce=0.88, nch=0.88, nco=0.85, ncy=0.88, nda=0.88, nde=0.88, ndi=0.88, nds=0.88, ney=0.85, nge=0.88, ngo=0.85, ngs=0.88, nks=0.88, nny=0.88, nse=0.85, nta=0.88, nto=0.88, nts=0.88, nty=0.88, nza=0.88, ods=0.85, ogo=0.85, ogy=0.85, oic=0.85, ols=0.85, oms=0.85, omy=0.88, ong=0.85, ood=0.85, oon=0.85, opy=0.88, ots=0.88, rca=0.88, rce=0.88, rch=0.85, rda=0.88, rde=0.88, rdo=0.88, rds=0.88, rge=0.85, rks=0.88, rly=0.85, rma=0.88, rme=0.88, rms=0.85, rna=0.88, rne=0.88, rno=0.88, rns=0.88, rra=0.88, rre=0.88, rro=0.88, rry=0.88, rse=0.88, rta=0.88, rte=0.85, rth=0.88, rto=0.88, rts=0.88, sms=0.88, sse=0.85, sts=0.88, ths=0.85, tle=0.88, tly=0.88, tta=0.88, tte=0.88, tty=0.85, ual=0.85, uan=0.85, uar=0.85, uas=0.88, uck=0.85, uco=0.88, ude=0.85, uea=0.88, ued=0.88, uee=0.88, uen=0.88, ueo=0.88, ues=0.85, uia=0.88, uis=0.88, ume=0.80, ums=0.85, uts=0.85, xed=0.85, xes=0.88, xis=0.85, yle=0.85, yos=0.85, ype=0.85, yte=0.88, zca=0.88, zco=0.88, fd = 0.90, cg = 0.90, gs = 0.85, rd = 0.85, dz = 0.85, sz = 0.85, vz = 0.85, lk = 0.80, lm = 0.80, wn = 0.80, ws = 0.80, nf = 0.80, nv = 0.80, vt = 0.80, vp = 0.85, ck = 0.85, lf = 0.75, rk = 0.75, ff = 0.80, nd = 0.80, rb = 0.80, rv = 0.80, wk = 0.80, ns = 0.75, bd = 0.65, bg = 0.70, bm = 0.70, bda = 0.80, aii = 0.80, aqi = 0.80, bka = 0.80, azz = 0.80, bts = 0.80, aow = 0.80, ays = 0.75, bby = 0.70, bbi = 0.70, ix = 0.90, ia = 0.80, eft = 0.75, ft = 0.85, ng = 0.85, hd = 0.85, sd = 0.80, bs = 0.85, nk = 0.85, nz = 0.85, rp = 0.85, ie = 0.85, ue = 0.85, wt = 0.85, nh = 0.85, hl = 0.85, dm = 0.85, fc = 0.85, mb = 0.80, hm = 0.80, yp = 0.80, wp = 0.80, ll = 0.85, ndo = 0.90, nte = 0.85, ida = 0.80, ion = 0.70, ais = 0.70, dad = 0.70, ura = 0.65}},   -- v13.15/v13.27/v13.28/v13.29/v13.34/v13.39: deliberate dead-prompt spam at the victim (see spamBonus); floors from losses to ak/ez/is/ais spam + lifetime opponent kill rates (ery 5/6, iz 6/8, ary 2/2, tz 4/9, az 2/7, ay 12/43) + v13.39 mined zero/near-zero-continuation endings over the full 368k dictionary (fd/cg/dz/sz/vz have NO continuations at all; gs/rd/lk/lm/wn/ws/lf/rk/nf/nv/vt/vp/bg/bm none either - e.g. stripings, aboard, himself, beanstalk; ck/ff/nd/ns/rb/rv/wk have 1-4; dead 3-letter: lambda, hawaii, iraqi, babka, pizzazz, redoubts, miaow; DeadBonus=8 scores floors>=0.70 with zero remaining continuations by raw handover weights, bypassing CountModel x0.03 suppression; v13.40 ia=0.60 offense floor: only 13 ENABLE ia-starters exist, all obscure)
+    Spam = {Enabled = true, Bonus = 20, DeadBonus = 8, Manual = {ak = 0.60, ez = 0.65, eak = 0.30, is = 0.30, iss = 0.25, ais = 0.40, ery = 0.90, ary = 0.75, iz = 0.60, tz = 0.65, az = 0.25, ay = 0.28, exy = 0.85, ory = 0.85, nly = 0.85, dd=0.85, fs=0.85, gg=0.85, gm=0.85, hs=0.80, ht=0.85, ii=0.80, ks=0.80, ld=0.85, lp=0.85, ls=0.85, lt=0.85, nc=0.85, nn=0.85, nt=0.85, nx=0.88, rf=0.80, rg=0.80, rl=0.85, rm=0.85, rn=0.85, rr=0.85, rs=0.85, rt=0.80, tt=0.85, uo=0.88, uy=0.85, vy=0.80, wd=0.85, xt=0.88, yl=0.85, ym=0.85, yn=0.85, yr=0.85, ys=0.85, yx=0.88, zz=0.88, ahs=0.85, ats=0.85, bly=0.85, cks=0.88, cky=0.88, cta=0.88, cto=0.85, cts=0.85, dge=0.88, dle=0.88, dly=0.88, eae=0.88, eck=0.85, eds=0.85, eed=0.88, een=0.85, ees=0.85, ejo=0.85, esa=0.85, ets=0.88, eys=0.85, eza=0.85, ffs=0.88, ght=0.88, gic=0.88, hly=0.88, hts=0.85, iad=0.88, ial=0.88, ias=0.88, ics=0.88, ids=0.85, ied=0.88, ien=0.88, ier=0.85, ies=0.85, ify=0.88, igo=0.85, ils=0.88, ios=0.85, ird=0.88, ity=0.85, ium=0.88, ius=0.88, iva=0.85, ize=0.88, lds=0.88, lls=0.88, lly=0.85, lty=0.88, lve=0.88, mba=0.80, mbo=0.85, nca=0.88, nce=0.88, nch=0.88, nco=0.85, ncy=0.88, nda=0.88, nde=0.88, ndi=0.88, nds=0.88, ney=0.85, nge=0.88, ngo=0.85, ngs=0.88, nks=0.88, nny=0.88, nse=0.85, nta=0.88, nto=0.88, nts=0.88, nty=0.88, nza=0.88, ods=0.85, ogo=0.85, ogy=0.85, oic=0.85, ols=0.85, oms=0.85, omy=0.88, ong=0.85, ood=0.85, oon=0.85, opy=0.88, ots=0.88, rca=0.88, rce=0.88, rch=0.85, rda=0.88, rde=0.88, rdo=0.88, rds=0.88, rge=0.85, rks=0.88, rly=0.85, rma=0.88, rme=0.88, rms=0.85, rna=0.88, rne=0.88, rno=0.88, rns=0.88, rra=0.88, rre=0.88, rro=0.88, rry=0.88, rse=0.88, rta=0.88, rte=0.85, rth=0.88, rto=0.88, rts=0.88, sms=0.88, sse=0.85, sts=0.88, ths=0.85, tle=0.88, tly=0.88, tta=0.88, tte=0.88, tty=0.85, ual=0.85, uan=0.85, uar=0.85, uas=0.88, uck=0.85, uco=0.88, ude=0.85, uea=0.88, ued=0.88, uee=0.88, uen=0.88, ueo=0.88, ues=0.85, uia=0.88, uis=0.88, ume=0.80, ums=0.85, uts=0.85, xed=0.85, xes=0.88, xis=0.85, yle=0.85, yos=0.85, ype=0.85, yte=0.88, zca=0.88, zco=0.88, fd = 0.90, cg = 0.90, gs = 0.85, rd = 0.85, dz = 0.85, sz = 0.85, vz = 0.85, lk = 0.80, lm = 0.80, wn = 0.80, ws = 0.80, nf = 0.80, nv = 0.80, vt = 0.80, vp = 0.85, ck = 0.85, lf = 0.75, rk = 0.75, ff = 0.80, nd = 0.80, rb = 0.80, rv = 0.80, wk = 0.80, ns = 0.75, bd = 0.65, bg = 0.70, bm = 0.70, bda = 0.80, aii = 0.80, aqi = 0.80, bka = 0.80, azz = 0.80, bts = 0.80, aow = 0.80, ays = 0.75, bby = 0.70, bbi = 0.70, ix = 0.90, ia = 0.80, eft = 0.75, ft = 0.85, ng = 0.85, hd = 0.85, sd = 0.80, bs = 0.85, nk = 0.85, nz = 0.85, rp = 0.85, ie = 0.85, ue = 0.85, wt = 0.85, nh = 0.85, hl = 0.85, dm = 0.85, fc = 0.85, mb = 0.80, hm = 0.80, yp = 0.80, wp = 0.80, ll = 0.85, ndo = 0.90, nte = 0.85, ida = 0.80, ion = 0.70, ais = 0.70, dad = 0.70, ura = 0.65}},   -- v13.15/v13.27/v13.28/v13.29/v13.34/v13.39: deliberate dead-prompt spam at the victim (see spamBonus); floors from losses to ak/ez/is/ais spam + lifetime opponent kill rates (ery 5/6, iz 6/8, ary 2/2, tz 4/9, az 2/7, ay 12/43) + v13.39 mined zero/near-zero-continuation endings over the full 368k dictionary (fd/cg/dz/sz/vz have NO continuations at all; gs/rd/lk/lm/wn/ws/lf/rk/nf/nv/vt/vp/bg/bm none either - e.g. stripings, aboard, himself, beanstalk; ck/ff/nd/ns/rb/rv/wk have 1-4; dead 3-letter: lambda, hawaii, iraqi, babka, pizzazz, redoubts, miaow; DeadBonus=8 scores floors>=0.70 with zero remaining continuations by raw handover weights, bypassing CountModel x0.03 suppression; v13.40 ia=0.60 offense floor: only 13 ENABLE ia-starters exist, all obscure)
     ShieldDragon = {Enabled = true, RechargeRounds = 8, BurstWindow = 6},   -- v13.59: HeartDragon shield tracking (behavioral: pop = fail at/past heart threshold with no heart drop; recharge/window are estimates, config not located client-side)
     IndoTrap = {Enabled = true, NgBonus = 6, XPenalty = 6},   -- v13.49: vs flagged Indonesian victims (Dict.Indo): prefer -ng endings, suppress x endings (user directive)
     LilyDenial = {Enabled = true, Bonus = 6},   -- v13.25: when the victim has Lily, bonus for words whose likely handovers have NO 10+ letter continuation (leaf denial: no leaf, no heal) - see Dict.leafDenial; MaxLen1/MaxLen2 precomputed in loadDictionary
@@ -272,6 +272,7 @@ local CONFIG = {
         Enabled = true,
         Endings = {tz = true},        -- 1 to 3 letter endings that get priority; add z = true to push every proven Z ending the same way
         MinValid = 0.95,              -- v13.6: was 0.90, matches the raised gate
+        LocaleCapMinValid = 0.70,     -- v13.99: under es/pt every non-LocSet word caps at pValid 0.70, so MinValid alone made tz spam fully dormant there; Enable/Good/LocSet tz words at the cap qualify (never on last heart)
         MaxLen = 18,                  -- v13.20: was 10; lets long proven tz words (kilohertz, slivovitz) past the opening/build length caps
         Bonus = 40,                   -- added to the score of an eligible word so it beats any non-tz word
         YieldToHydraFP = 1.10,        -- above 1 = tz always wins, even on turns where Duplicate is ready; 0.80 would let a near-certain Duplicate word take the turn
@@ -397,6 +398,9 @@ local CONFIG = {
         MaxAttempts = 2,              -- Lily words tried in one turn before normal play takes over
         RetryMinBudget = 4.0,         -- seconds left that a second Lily word needs
         MinValid = 0.96,              -- v13.6: was 0.90; a Lily word needs this validity estimate (a rejected word is a strike, not a leaf)
+        AvoidFullHP = true,           -- v13.98: at full hearts with Lily equipped (hurt mode only), normal play forbids 10+ letter words in pickWord/bestProvenWord/killerWord/fbRelaxed - no wasted leaves/Bloom; long words only when nothing shorter exists
+        DesperateMinValid = 0.70,     -- v13.98: hurt and no normal answer (or leaves>=3, i.e. 1-2 long words from Bloom): relaxed long-word rescue, answers the prompt AND grows a leaf
+        DesperateBudgetFraction = 0.85,
         BudgetFraction = 0.60,        -- estimated typing time of the word must fit in this share of the time left
         SeatRadius = 4.0,             -- studs from a chair at which a character counts as seated there (measured: 1.5 seated, 7.4+ otherwise)
         ValidityWeight = 2.0,         -- score weights, uncalibrated
@@ -3331,7 +3335,7 @@ function Dict.killerWord(prefix, budget, o, minP)
     local maxRem = math.max(1, math.floor((math.max(budget or 6, 1) - 0.6) / (CONFIG.KeyDelayMean * 1.2)))
     local bestS0 = 0.25
     if State.alienOn and Dict.alienReadyNext() ~= false then bestS0 = 0.12 end   -- v13.64/v13.97: Alien ready (phase model; unknown counts as maybe) -> extension turns near-exhaustion into zero, lower the killer bar
-    local best, bestS = nil, bestS0
+    local best, bestS, longBest, longS = nil, bestS0, nil, bestS0   -- v13.98: longBest = full-HP Lily fallback
     local i = lowerBound(prefix)
     while i <= #sorted do
         local w = sorted[i]
@@ -3340,11 +3344,12 @@ function Dict.killerWord(prefix, budget, o, minP)
         if len > plen and len - plen <= maxRem and len <= capLen and not Used[w] and not Bad[w] and not (Dict.Name and Dict.Name[w]) and pValid(w) >= (minP or 0.90) then -- v13.85: Name-tier candidates excluded (borrachez/grosez phantom autopsy: tier7 Name ez words rejected 0/2, tier6 common accepted 4/4)
             local s = Dict.impossibleScore(w)
             if State.rimeOn and (State.rimeStacks or 0) >= 2 and s >= 0.12 and Dict.rimeSuffix(w) then s += 0.5 end   -- v13.96: on the Rime triggering stack, a suffix killer (real impossible share) beats a non-suffix killer - steal AND dead end on the same word
-            if s > bestS then best, bestS = w, s end
+            if State.lilyAvoid and len >= CONFIG.Lily.MinLen then if s > longS then longBest, longS = w, s end   -- v13.98: a killer long word still stacks a wasted leaf at full HP
+            elseif s > bestS then best, bestS = w, s end
         end
         i += 1
     end
-    return best
+    return best or longBest
 end
 
 -- v13.14: best server-proven (Good) word for this prompt, scored like the normal trap pick but restricted to proven words. Proven acceptance beats trap value: a word the server already accepted cannot strike (unless already used this match, which Used tracks).
@@ -3354,7 +3359,7 @@ function Dict.bestProvenWord(prefix, budget, o, safe)
     local phaseMax = (o and o.maxLen) or CONFIG.MaxWordLen
     local capLen = math.min(CONFIG.MaxWordLen, math.max(phaseMax, plen + 2))
     local maxRem = math.max(1, math.floor((math.max(budget or 6, 1) - 0.6) / (CONFIG.KeyDelayMean * 1.2)))
-    local best, bestS = nil, nil
+    local best, bestS, longBest, longS = nil, nil, nil, nil   -- v13.98: longBest = full-HP Lily fallback
     for w in pairs(Good) do
         local len = #w
         if len > plen and len - plen <= maxRem and len <= capLen and not Used[w] and not Bad[w] and w:sub(1, plen) == prefix and w:find("^[a-z]+$") and (((State.locale == "es" or State.locale == "pt") and Dict.LocSet and Dict.LocSet[w]) or ((State.locale ~= "es" and State.locale ~= "pt") and Dict.Enable and Dict.Enable[w]) or (Dict.Name and Dict.Name[w]) or ((State.locale ~= "es" and State.locale ~= "pt") and Dict.Rank and Dict.Rank[w] and Dict.Rank[w] <= 120000)) then   -- v13.23/v13.66: locale plausibility filter (es/pt: LocSet+Name only - EN Enable/Rank trust no longer leaks into es picks, icon-class strikes)
@@ -3373,10 +3378,11 @@ function Dict.bestProvenWord(prefix, budget, o, safe)
             if not safe then s += Dict.probeBonus(w) end   -- v13.52: early probing also in the proven-first path (was trap-scorer only, so most turn 1-6 picks never probed)
             if CONFIG.Impossible and CONFIG.Impossible.Enabled then s += CONFIG.Impossible.Bonus * Dict.impossibleScore(w) end
             if State.victimLilyOn then s += CONFIG.LilyDenial.Bonus * Dict.leafDenial(w) end
-            if bestS == nil or s > bestS then best, bestS = w, s end
+            if State.lilyAvoid and len >= CONFIG.Lily.MinLen then if longS == nil or s > longS then longBest, longS = w, s end   -- v13.98: no stacked leaves at full HP
+            elseif bestS == nil or s > bestS then best, bestS = w, s end
         end
     end
-    return best
+    return best or longBest
 end
 
 -- v13.9: expected difficulty of the prompt my word hands the NEXT player (my victim), with that victim's own observed weaknesses (failed/slow prompts) added on top of the global prompt difficulty. Falls back to expectedDifficulty when nothing is learned yet.
@@ -3430,7 +3436,7 @@ local function pickWord(prefix, budget, o)
     local hf = CONFIG.Hint.Enabled and CONFIG.Hint:active(State, prefix) or nil   -- v12.8: hinted start for this prompt, if any
     local maxRem = math.max(1, math.floor((budget - 1.5) / (CONFIG.KeyDelayMean * 1.3)))
     local maxLen = o.rare and CONFIG.MaxWordLen or o.maxLen
-    local trusted, fallback, any = {}, {}, {}
+    local trusted, fallback, any, longPool = {}, {}, {}, {}   -- v13.98: longPool holds 10+ words while full-HP Lily avoidance is on
     State.lastHydra, State.lastHydraP = nil, nil
     State.lastForeign = nil
 
@@ -3450,13 +3456,21 @@ local function pickWord(prefix, budget, o)
                 or (Dict.Minerals and Dict.Minerals[w] and len >= 4)   -- v13.4: mineral words are trusted-pool eligible (validity gate still applies)
                 or (Dict.Ento and Dict.Ento[w] and len >= 4 and (pValid(w) >= 0.85 or State.locale == "es" or State.locale == "pt"))   -- v13.21/v13.22: ento trusted only when list-plausible for this locale (foreign gerunds are language-blocked under en-us)
                 or (r and r <= CONFIG.TrustedRank and (len > 5 or r <= CONFIG.ShortWordRank) and State.locale ~= "es" and State.locale ~= "pt")   -- v13.69: EN frequency-rank trust disabled under es/pt (LocSet trust clause above covers locale words)
+            if not isTrusted and len >= 4 and CONFIG.Spam.Enabled then   -- v13.99: spam-ending promotion - under es/pt rank/Enable trust is off, so martinez-class surnames and Enable tz words (kilohertz/quartz) sat in fallback/any pools the scorer never opens (trusted pool wins outright); real-vocab -ez/-tz/-iz/-ak words join trusted so spamBonus/TzSpam can see them. Careful demotion below still applies.
+                local e2s = w:sub(-2)
+                if e2s == "ez" or e2s == "tz" or e2s == "iz" or e2s == "ak" then
+                    if Good[w] or (Dict.Enable and Dict.Enable[w]) or (Dict.LocSet and Dict.LocSet[w]) or (r and r <= CONFIG.FallbackRank) or (e2s == "ez" and len >= 5 and Dict.Name and Dict.Name[w] and Dict.Name[w] <= CONFIG.NameRankLimit) then isTrusted = true end
+                end
+            end
             if isTrusted and o.careful and not (Good[w] or (r and r <= CONFIG.CarefulRank)) then isTrusted = false end
-            if isTrusted then trusted[#trusted + 1] = w
+            if State.lilyAvoid and len >= CONFIG.Lily.MinLen then longPool[#longPool + 1] = w   -- v13.98: full-HP Lily - no 10+ words (wasted leaves/Bloom), unless nothing shorter exists
+            elseif isTrusted then trusted[#trusted + 1] = w
             elseif r and r <= CONFIG.FallbackRank then fallback[#fallback + 1] = w
             else any[#any + 1] = w end
         end
         i += 1
     end
+    if #trusted == 0 and #fallback == 0 and #any == 0 and #longPool > 0 then any = longPool end   -- v13.98: prompt has only 10+ continuations - answer with one anyway
 
     -- Rare prompt: every unused word is a candidate; server-proven words first, then the most common ones.
     if o.rare then
@@ -3582,7 +3596,8 @@ local function pickWord(prefix, budget, o)
             local pw = pValid(e.w)
             if pw > bestPpool then bestPpool = pw end
             local spammy = false -- v13.87: real-vocab spam-floored endings (ak/ez/iz class) bypass the gate at EN-cap validity - ak trap was fully dormant under es (kayak/anorak p=0.70 < 0.95 gate); Name-tier phantoms still excluded, fragile needs shield up
-            if pw >= 0.70 and (not fragile or shieldUp) and not (Dict.Name and Dict.Name[e.w]) and ((Dict.Enable and Dict.Enable[e.w]) or Good[e.w] or (Dict.LocSet and Dict.LocSet[e.w])) then
+            local nameEz = (Dict.Name and Dict.Name[e.w] and #e.w >= 5 and e.w:sub(-2) == "ez" and Dict.Name[e.w] <= CONFIG.NameRankLimit)   -- v13.99: Hispanic surnames (fernandez/gonzalez/lopez class, Name-tier in the caps list) are real played words, not Name phantoms; ranked words (martinez r=10837) pass via the Rank clause - both were gate-blocked at the es 0.70 cap before
+            if pw >= 0.70 and (not fragile or shieldUp) and ((not (Dict.Name and Dict.Name[e.w])) or nameEz) and ((Dict.Enable and Dict.Enable[e.w]) or Good[e.w] or (Dict.LocSet and Dict.LocSet[e.w]) or (Dict.Rank and Dict.Rank[e.w] and Dict.Rank[e.w] <= CONFIG.FallbackRank) or nameEz) then
                 local S = CONFIG.Spam
                 if S and S.Manual then spammy = ((S.Manual[e.w:sub(-2)] or 0) >= 0.6) or ((S.Manual[e.w:sub(-3)] or 0) >= 0.6) end
             end
@@ -3651,7 +3666,7 @@ local function pickWord(prefix, budget, o)
         local yield = top and top.hydraFP and top.hydraFP >= TZ.YieldToHydraFP and not TZ:ends(top.w)
         if not yield then
             for _, e in ipairs(scored) do
-                if not e.foreign and TZ:ends(e.w) and pValid(e.w) >= TZ.MinValid and (not tzPick or e.s > tzPick.s) then tzPick = e end
+                if not e.foreign and not fragile and TZ:ends(e.w) and (pValid(e.w) >= TZ.MinValid or (pValid(e.w) >= (TZ.LocaleCapMinValid or 0.70) and ((Dict.Enable and Dict.Enable[e.w]) or Good[e.w] or (Dict.LocSet and Dict.LocSet[e.w])))) and (not tzPick or e.s > tzPick.s) then tzPick = e end   -- v13.99: es/pt 0.70-cap Enable/Good/LocSet tz words qualify (kilohertz/quartz class); never forced on the last heart
             end
             if tzPick then
                 tzPick.s += TZ.Bonus
@@ -3848,7 +3863,7 @@ function Dict.fbRelaxed(prefix, budget)
         if rem >= 1 and not Used[w] and not Bad[w] then
             n += 1
             if not short or rem < shortRem then short, shortRem = w, rem end
-            if rem <= maxRem then
+            if rem <= maxRem and not (State.lilyAvoid and #w >= CONFIG.Lily.MinLen) then   -- v13.98: full-HP Lily - rescue does not stack wasted leaves either (shortest-word fallback below still answers)
                 local p = pValid(w)
                 if not best or p > bestP + 1e-9 or (p > bestP - 1e-9 and rem < bestRem) then
                     best, bestP, bestRem = w, p, rem
@@ -4298,21 +4313,21 @@ end
 
 -- Pure. occupied: {[seat] = true} of seats that hold a player, or nil when that is unknown (then every seat counts).
 local function lilyDecision(pets, mySeat, occupied, negators, hurt, mode)
-    if not mySeat then return false, "my seat is unknown" end
+    if not mySeat then return false, "my seat is unknown", false end
     local hasLily = false
     for _, id in ipairs(pets[mySeat] or {}) do
         if id == "Lily" then hasLily = true; break end
     end
-    if not hasLily then return false, "no Lily equipped" end
+    if not hasLily then return false, "no Lily equipped", false end
     for seat, ids in pairs(pets) do
         if seat ~= mySeat and (occupied == nil or occupied[seat]) then
             for _, id in ipairs(ids) do
-                if negators[id] then return false, string.format("%s on seat %s can negate Lily", id, seat) end
+                if negators[id] then return false, string.format("%s on seat %s can negate Lily", id, seat), false end
             end
         end
     end
-    if mode ~= "always" and not hurt then return false, "full hearts" end
-    return true, hurt and "hurt, growing leaves for Bloom" or "always mode"
+    if mode ~= "always" and not hurt then return false, "full hearts", true end   -- v13.98: 3rd return = Lily equipped and not negated (full-HP avoidance still applies)
+    return true, hurt and "hurt, growing leaves for Bloom" or "always mode", true
 end
 
 local function lilySnapshot()
@@ -4357,12 +4372,13 @@ end
 -- True when this turn should play a 10+ letter word. Logs only when the answer or its reason changes.
 local function lilyCheck()
     local L = CONFIG.Lily
-    local active, reason, snap = false, "disabled", nil
+    local active, reason, snap, equipped = false, "disabled", nil, false
+    State.lilyEquipped, State.lilyAvoid, State.lilyLeaves = false, false, nil   -- v13.98 defaults; overwritten below when a snapshot exists
     if L.Enabled then
         local why
         snap, why = lilySnapshot()
         if snap then
-            active, reason = lilyDecision(snap.pets, snap.mySeat, snap.occupied, L.Negators, lilyHurt(), L.Mode)
+            active, reason, equipped = lilyDecision(snap.pets, snap.mySeat, snap.occupied, L.Negators, lilyHurt(), L.Mode)
             State.myPetCount = snap.mySeat and #(snap.pets[snap.mySeat] or {}) or nil
             if snap.mySeat then   -- v13.90d: which pet(s) command Duplicate planning (PetId strings are pet names: Lily/Alien/Hydra)
                 local ids = snap.pets[snap.mySeat] or {}
@@ -4380,6 +4396,9 @@ local function lilyCheck()
             State.myPetCount = nil
             State.hasHydraPet = nil
         end
+        State.lilyEquipped = equipped or false   -- v13.98: equipped/not-negated regardless of hurt (drives full-HP avoidance)
+        State.lilyAvoid = State.lilyEquipped and L.AvoidFullHP and L.Mode ~= "always" and not lilyHurt()
+        State.lilyLeaves = snap and lilyLeaves(snap) or nil
     end
     local key = tostring(active) .. "|" .. reason
     if Lily.lastKey ~= key then
@@ -4403,12 +4422,12 @@ local function lilyTypingSeconds(rem)
 end
 
 -- Best 10+ letter word for the prefix, or nil when none passes every gate (then normal play takes over).
-local function pickLilyWord(prefix, budget)
+local function pickLilyWord(prefix, budget, minP, frac)   -- v13.98: optional relaxed gates for the desperate rescue
     local L = CONFIG.Lily
     local sorted, plen = Dict.Sorted, #prefix
     local maxLen = math.min(L.MaxLen, CONFIG.MaxWordLen)
     local minLen = math.max(L.MinLen, plen + 1)
-    local usable = budget * L.BudgetFraction
+    local usable = budget * (frac or L.BudgetFraction)
     State.lastHydra, State.lastForeign, State.lastPool = nil, nil, "lily"
     local best, bestScore, pool = nil, nil, 0
     local trapW, lenPen = L.TrapWeight, L.LenPenalty -- v13.85 sleeve trick: last heart -> pure heal mode (no trap value, shortest safe 10+ wins)
@@ -4421,7 +4440,7 @@ local function pickLilyWord(prefix, budget)
         if len >= minLen and len <= maxLen and not Used[w] and not Bad[w]
             and lilyTypingSeconds(len) <= usable and not w:find("[^a-z]") then
             local p = pValid(w)
-            if p >= L.MinValid then
+            if p >= (minP or L.MinValid) then
                 pool += 1
                 local r = Dict.Rank[w] or CONFIG.RankLimit * 2
                 local s = L.ValidityWeight * math.log(p) - L.RankWeight * math.log(r) - lenPen * (len - L.MinLen)
@@ -4863,7 +4882,11 @@ local function runTurn(sid, prompt, seconds, t0)
                 word, lilyPick = lw, true
                 log("Lily pick %s (%d letters) from %d candidate(s)", lw, #lw, lpool)
             else
-                log("Lily: no safe %d+ letter word for %s with %.1fs left, normal play", CONFIG.Lily.MinLen, prefix, budget)
+                if (State.lilyLeaves or 0) >= 3 then   -- v13.98: 1-2 long words from Bloom - finish the heal with the relaxed gates instead of waiting for a strict-safe word
+                    local lw3, lp3 = pickLilyWord(prefix, budget, CONFIG.Lily.DesperateMinValid, CONFIG.Lily.DesperateBudgetFraction)
+                    if lw3 then word, lilyPick = lw3, true; log("Lily finishing pick %s (%d letters, leaves %s) from %d candidate(s)", lw3, #lw3, tostring(State.lilyLeaves), lp3 or 0) end
+                end
+                if not word then log("Lily: no safe %d+ letter word for %s with %.1fs left, normal play", CONFIG.Lily.MinLen, prefix, budget) end
             end
         end
         if unknownQ and categoryWord and not word then
@@ -4908,7 +4931,11 @@ local function runTurn(sid, prompt, seconds, t0)
                 return
             end
             local kind
-            word, kind = rescueWord(prefix, budget)
+            if State.lilyEquipped and lilyHurt() then   -- v13.98 desperate Lily rescue: hurt and nothing normal answers this prompt - a correct 10+ word answers AND grows a leaf (at leaves 3-4 this heals)
+                local lw2, lp2 = pickLilyWord(prefix, budget, CONFIG.Lily.DesperateMinValid, CONFIG.Lily.DesperateBudgetFraction)
+                if lw2 then word, kind, lilyPick = lw2, "desperate Lily long word", true; log("desperate Lily rescue %s for %s (hearts %s/%s, leaves %s, %d candidate(s))", lw2, prefix, tostring(Me.hp), tostring(lilyMaxHp()), tostring(State.lilyLeaves), lp2 or 0) end
+            end
+            if not word then word, kind = rescueWord(prefix, budget) end
             if not word then word = Dict.deadGuessContinuation(prefix) kind = word and "dead-pool last resort (incl. synthesized extension)" or nil end -- v13.71: try the dead-pool guesser before giving up
             if not word then log("rescue found nothing for %s", prefix); return end
             lastResorts += 1
@@ -4920,7 +4947,7 @@ local function runTurn(sid, prompt, seconds, t0)
         if State.lastPool == "rare" and not Good[word] then guessPick = true end   -- v13.7: unproven rare-pool guesses are one-shot (the sesq turn burned two strikes on two tier-6 guesses)
         -- v13.12: garbage retry reverted (see result handling)
         -- v13.18/v13.20: garbage-prompt abstention - when the best available guess is a coin flip or worse, typing it only adds a strike on top of the timeout strike; idle instead. Category fits are exempt (their acceptance is category-scoped, not general-validity-scoped).
-        if guessPick and not Good[word] and pValid(word) < 0.60 and word ~= categoryWord and not deadPrompt and aliveWords(prefix) > 48 and not (State.myHDragon and State.myShieldUp) then   -- v13.35: never abstain on dead prompts - the leta turn proved the timeout strike/heart lands anyway, so the one-shot guess is free (abstention only helps where a safer retry path exists). v13.39: also never abstain on THIN pools (<=48 words left: xy/dh class - the best remaining guess is the only shot and idling just eats the strike). v13.59: never abstain while my HeartDragon shield is up (a wrong guess costs a strike, the shield eats the heart - free lottery)
+        if guessPick and not Good[word] and pValid(word) < 0.60 and word ~= categoryWord and not deadPrompt and not rare and not lilyPick and aliveWords(prefix) > 48 and not (State.myHDragon and State.myShieldUp) then   -- v13.98: never abstain on rare prompts (oni/ich class) or Lily picks - take the best shot, idling is a certain strike   -- v13.35: never abstain on dead prompts - the leta turn proved the timeout strike/heart lands anyway, so the one-shot guess is free (abstention only helps where a safer retry path exists). v13.39: also never abstain on THIN pools (<=48 words left: xy/dh class - the best remaining guess is the only shot and idling just eats the strike). v13.59: never abstain while my HeartDragon shield is up (a wrong guess costs a strike, the shield eats the heart - free lottery)
             log("garbage prompt %s: abstaining (guess %s p=%.2f likelier to add a strike than save the turn)", prefix, word, pValid(word))
             return
         end
@@ -5048,7 +5075,8 @@ local function runTurn(sid, prompt, seconds, t0)
             -- v13.2: an unproven guess gets one shot, and any word gets at most one retry. Further submissions into a rejecting prompt only burn more strikes.
             -- v13.12: garbage retries reverted - the ak turn at 181 burned three strikes on akc/akh/ako where one guess + timeout would have cost two; with hit rates this low, extra guesses are net-negative strikes.
             -- v13.94: exception - abundant dead prompts (under autopsy: 1,357 candidates, first guess 'unders' rejected, script abandoned a saveable turn and user hand-typed the salvage) get ONE retry while budget remains; thin pools (ak/sesq class, aliveWords<=48) keep the one-shot rule
-            if (guessPick and not (deadPrompt and attempts == 1 and aliveWords(prefix) > 48 and (deadline - os.clock()) >= CONFIG.MinRetryBudget)) or attempts >= 2 then return end
+            local retryPool = aliveWords(prefix) > 48 or (rare and Dict.deadGuessContinuation(prefix) ~= nil and Dict.deadGuessContinuation(prefix) ~= word)   -- v13.98: abundant pools (go-class) and rare pools with a distinct next candidate (oni/ich-class) get ONE retry with a different word instead of abandoning the turn to timeout
+            if (guessPick and not (attempts == 1 and retryPool and (deadline - os.clock()) >= CONFIG.MinRetryBudget)) or attempts >= 2 then return end
         else
             return
         end
@@ -5826,4 +5854,4 @@ task.spawn(function()
         notify("Dictionary failed to load")
     end
 end)
-log("v13.87 loaded (hint reader: " .. (CONFIG.Hint.Enabled and "on" or "off") .. ", TZ spam: " .. (CONFIG.TzSpam.Enabled and "on" or "off") .. ", count model: %s, Lily mode: %s, gate %s, survival %s), waiting for dictionary", CONFIG.Handover.CountModel.Enabled and "on" or "off", CONFIG.Lily.Enabled and CONFIG.Lily.Mode or "off", CONFIG.Gate and CONFIG.Gate.Enabled and tostring(CONFIG.Gate.MinValid) or "off", CONFIG.Survival and CONFIG.Survival.Enabled and ("<=" .. tostring(CONFIG.Survival.AtHearts) .. " hearts") or "off")
+log("v13.99 loaded (hint reader: " .. (CONFIG.Hint.Enabled and "on" or "off") .. ", TZ spam: " .. (CONFIG.TzSpam.Enabled and "on" or "off") .. ", count model: %s, Lily mode: %s, gate %s, survival %s), waiting for dictionary", CONFIG.Handover.CountModel.Enabled and "on" or "off", CONFIG.Lily.Enabled and CONFIG.Lily.Mode or "off", CONFIG.Gate and CONFIG.Gate.Enabled and tostring(CONFIG.Gate.MinValid) or "off", CONFIG.Survival and CONFIG.Survival.Enabled and ("<=" .. tostring(CONFIG.Survival.AtHearts) .. " hearts") or "off")
