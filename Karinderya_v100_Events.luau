@@ -49,6 +49,8 @@
 -- v142 (user report: still teleports to random positions, collects little): refused gifts stayed 'oldest' forever in FastSweep (no parking, unlike classic pickup), so the sweep thrashed between a few refused gifts map-wide and never reached newer drops. Fix: in-place retry of the target after rejection backoff (fully synced spot), and park gifts unconsumed after 3 fires for 2.5s (tries counter per record) so the sweep moves on; parked gifts re-enter after the pause. LandAt gating verified correct (server-time domain, GiftRainController LandAt-ServerTimeNow).
 -- v143 (user request: version number below the Tools tab pill in the sidebar, plain text): "v143" TextLabel (LayoutOrder 10000) appended to the WindUI sidebar scrolling frame under the Tools pill, added deferred after build. (Desc-only Paragraph in tab content rendered Visible=false and ScrollingFrame LayoutOrder is ignored by WindUI manual layout - final form is a bottom-anchored TextLabel on the sidebar Main frame under the pill, verified by screenshot.)
 -- v144 (user report: on mobile the joystick sometimes disappears, unable to move, touch buttons like inspect vanish): Anti-AFK VirtualUser CaptureController+ClickButton2 hijacks the touch/controller layer on touch-primary devices. Nudge now skips VirtualUser entirely when TouchEnabled and no keyboard (VIM LeftShift tap only); desktop unchanged.
+-- v145 (user report: auto ampao collection in ampao rain wont collect properly): FastSweep diagnosed. Root causes: (1) the in-place retry checked for the sync refusal only 0.15s after firing - shorter than a ping round trip, so at >150ms ping the retry almost never triggered and the sweep hopped away still unsynced; (2) session-35 tuning had cut Rain settle to 0.08s/max 0.3s, confirm to 0.2s and sync-guard backoff to 0.12s, all under the server position-sync window after map-wide teleports; (3) FastSweep retried at most once in place (classic pickup loops). Fix: Rain settle/max/confirm restored (0.25/0.8/0.6); FastSweep now runs a 4-attempt in-place loop per target - fire target+cluster, poll a ping-scaled window (clamp ping*2+0.25, 0.45-1.0s) for consume/reward/rejection with early-out on success, grow backoff per attempt (max(Backoff,0.2)+Extra()+0.12*attempt, extra half-settle from attempt 2). Tries/parking kept (only full failed cycles count; a paid target resets tries). stats.adminRain.rejected counts detected sync refusals. NOT live-verified (Real MCP disconnected at patch time; no rain active) - verify on next rain: paid should climb and rejected stay low relative to paid.
+-- v146 (user report: angpao rain collection STILL busted after v140-v145 FastSweep iterations - "teleports to random positions, collects little"): FastSweep DELETED. Its 4-attempt loop burned up to ~3-5s per gift (0.45-1.0s poll windows + growing backoffs between tries) and hopped between the oldest refused gifts, so bursts despawned mid-queue; it also captured rewardTick AFTER firing (a fast reward was missed). Rain pickup now runs the EXACT algorithm of the proven map-angpao collector (angpaoLoop pickup): teleport (calm.Land, unchanged) -> 0.05s -> fire target+cluster -> resend every ResendGap (0.2s) until Removed/Reward or a per-gift AttemptSeconds (2.5s) deadline, sync-guard refusals waited out with Backoff+Extra and never consuming the deadline early-exit. The game's own GiftRainController loop fires Collect every 0.4s the whole time we stand within 6 studs, so our resends stack on top of its resends and a send lands as soon as the server copy syncs (~0.2-0.5s after the hop) whether the refusal is notified or silent. Failed cycle parks the gift RepickDelay (2.5s, rain-appropriate) instead of SkipSeconds. Oldest-Landed-first order kept (despawn urgency). Both rains share this pickup now (Gift Rain config gains the same ResendGap/AttemptSeconds/RepickDelay). settleTime/refireWindow/FastSweep removed. Live-verified part (Real, place v560, ping 37ms): script loads with zero console problems; Rain.Start/Stop + GetGifts sync clean (0 gifts, no rain active); the UNCHANGED map collector live-cleared all 15 map angpaos in the same session (AngpaoLocal 15->0, GetAngpaos 15->0) - the algorithm this pickup now mirrors. A standalone cadence harness against map angpaos was blocked (no respawns within 25s after the sweep, server list empty) and no real rain was active at patch time - on the next rain watch stats.adminRain collected climb vs rejected/skipped.
 -- Verified from the game's own scripts:
 --   RollWorker:InvokeServer("Roll")      -> ok, message, nextCost     ("GetCost" -> ok, message, cost)
 --   GetWaitingWorkers:InvokeServer()     -> plot, candidates[], hiredRoles{}, version
@@ -482,18 +484,15 @@ local CONFIG = {
             Enabled = true,
             StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the ang pao (the server counts a pickup within 6 + 6 slack studs)
             ClusterRadius = 9,        -- also collect every landed ang pao within this many studs of the stand spot (the game's own reach caps this at 9: radius 6 + slack 6 - 3 studs margin)
-            SettleTime = 0.08,        -- session 35: pause after the jump (was 0.25; rejection-retry covers early sends)
-            MaxSettleTime = 0.3,      -- session 35: was 0.8
-            ConfirmTimeout = 0.2,     -- session 35: seconds to wait for the server to consume the pickup after each send (was 0.6)
-            MaxSends = 8,             -- session 35: sends per ang pao before it is parked (was 3)
+            ResendGap = 0.2,          -- v146: seconds between Collect resends of one gift while standing on it (map-collector cadence; the game's own loop adds its 0.4s resends on top)
+            AttemptSeconds = 2.5,     -- v146: per-gift in-place budget - resend until Removed/Reward or this deadline, then park and move on
+            RepickDelay = 2.5,        -- v146: seconds a gift that survived a full attempt is left alone before it may be picked again (was SkipSeconds=15: rain drops despawn)
             MaxSessionSeconds = 4,    -- one collecting turn never holds the movement lock longer than this while the event is NOT live
             ActiveSessionSeconds = 20, -- session 24: while the rain is live one turn sweeps everything that has landed (nothing outranks the rain)
             SessionGap = 0.05,        -- session 35: pause between turns (was 0.2)
             MovementTimeout = 8,      -- seconds to wait for a free turn (the rain is movement priority 0: holders step aside for it)
             IdlePoll = 0.1,           -- session 35: poll interval while nothing has landed (was 0.25)
             ResyncSeconds = 4,        -- GetGifts resync interval while the rain runs or gifts are known
-            SkipSeconds = 15,         -- ignore a stuck ang pao for this long
-            FastSweep = true,         -- v140/v141: pipelined sweep (teleport -> settle -> fire cluster -> rejection check -> hop); v141 settles BEFORE firing (v140 instant-fire always refused on stale server position)
             ReturnToOrigin = true,    -- put the character back where it was when the turn began
         },
         -- Gift Rain (admin command giftrain, the Santa sleigh): SantaSleighRemotes, local parts in Workspace.SantaSleighLocal
@@ -501,17 +500,15 @@ local CONFIG = {
             Enabled = true,
             StandOffset = Vector3.new(0, 3, 0),
             ClusterRadius = 9,        -- session 24: raised to the game's own reach cap (radius 6 + slack 6 - 3 studs margin)
-            SettleTime = 0.25,
-            MaxSettleTime = 0.8,
-            ConfirmTimeout = 0.6,
-            MaxSends = 3,
+            ResendGap = 0.2,          -- v146: map-collector resend cadence (shared pickup, see Rain)
+            AttemptSeconds = 2.5,     -- v146: per-gift in-place resend budget before parking it
+            RepickDelay = 2.5,        -- v146: park time after a failed attempt (was SkipSeconds=15)
             MaxSessionSeconds = 4,
             ActiveSessionSeconds = 20, -- session 24: while the sleigh rain is live one turn sweeps everything that has landed
             SessionGap = 0.2,
             MovementTimeout = 8,      -- the gift rain is movement priority 0: holders step aside for it
             IdlePoll = 0.25,
             ResyncSeconds = 4,
-            SkipSeconds = 15,
             ReturnToOrigin = true,
             ConfirmFallbackExtra = 4, -- Confirm is fired directly only when the game never built its confirm button, this long after the roll time
         },
@@ -11072,8 +11069,8 @@ api.AdminAbuse = (function()
     local Modules = ReplicatedStorage:FindFirstChild("Modules")
     local module = {Rain = {}, Gift = {}, Piso = {}, ShopDeals = {}, MerchantDeals = {}}
 
-    stats.adminRain = {collected = 0, skipped = 0, waiting = 0, status = "idle"}
-    stats.adminGift = {collected = 0, skipped = 0, confirmed = 0, waiting = 0, status = "idle"}
+    stats.adminRain = {collected = 0, skipped = 0, rejected = 0, waiting = 0, status = "idle"}
+    stats.adminGift = {collected = 0, skipped = 0, rejected = 0, confirmed = 0, waiting = 0, status = "idle"}
     stats.adminPiso = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminShop = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminMerchant = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
@@ -11096,17 +11093,6 @@ api.AdminAbuse = (function()
             return false, "timed out"
         end
         return table.unpack(results, 1, results.n)
-    end
-
-    -- how long the server needs to see a new position: the configured pause, raised when the ping is high
-    local function settleTime(C)
-        local ok, ping = pcall(function()
-            return LocalPlayer:GetNetworkPing()
-        end)
-        if ok and type(ping) == "number" and ping == ping then
-            return math.clamp(ping * 0.6 + 0.03, C.SettleTime, C.MaxSettleTime) + stats.syncGuard.Extra() -- session 35: was ping*1.25 (session 33), originally ping*2; rejection-retry in pickup covers early sends
-        end
-        return C.SettleTime + stats.syncGuard.Extra()
     end
 
     ------------------------------------------------------------------
@@ -11292,22 +11278,15 @@ api.AdminAbuse = (function()
             end))
         end
 
-        -- v141: a fired gift needs settle+margin before it may be re-fired (consumed gifts leave
-        -- via Removed; refused sends re-enter on the next sweep pass from a synced position)
-        local function refireWindow()
-            return settleTime(C) + 0.35
-        end
-
         -- the landed gift that despawns soonest (oldest LandAt, ties broken by distance), not
-        -- parked and not fired at within the sweep's refire window. Rain drops land 60 at a time
-        -- and despawn on a timer, so urgency order beats nearest-first chasing.
+        -- parked after a failed attempt. Rain drops land 60 at a time and despawn on a timer,
+        -- so urgency order beats nearest-first chasing.
         local function oldestLanded(fromPos)
             local serverNow = Workspace:GetServerTimeNow()
             local clock = os.clock()
             local best, bestLand, bestDist
             for _, gift in pairs(gifts) do
-                if gift.LandAt <= serverNow and gift.skipUntil <= clock
-                    and (not gift.firedAt or clock - gift.firedAt > refireWindow()) then
+                if gift.LandAt <= serverNow and gift.skipUntil <= clock then
                     local dist = (gift.Pos - fromPos).Magnitude
                     if not best or gift.LandAt < bestLand or (gift.LandAt == bestLand and dist < bestDist) then
                         best, bestLand, bestDist = gift, gift.LandAt, dist
@@ -11317,46 +11296,48 @@ api.AdminAbuse = (function()
             return best
         end
 
-        -- true once the server has consumed the gift (Removed event) or paid out (Reward event)
+        -- v146: EXACTLY the map-angpao pickup algorithm (angpaoLoop's pickup, proven live):
+        -- teleport -> 0.05s -> fire target+cluster -> resend every ResendGap until the server
+        -- consumes the gift (Removed) or pays (Reward + grace for Removed to land), bounded by
+        -- a per-gift AttemptSeconds deadline. No blind settle wait and no long confirm polls:
+        -- early sends refuse while the server copy syncs (~0.2-0.5s after the hop), and dense
+        -- resends land one as soon as it does, whether the refusal is notified ("still syncing",
+        -- waited out with Backoff+Extra) or silent. The game's own controller also fires
+        -- Collect every 0.4s while we stand within PickupRadius (6), so both resend streams stack.
+        -- Duplicate sends of a consumed id are credited once (v139 burst test), so resending a
+        -- cluster every gap is safe. True once the server has consumed the gift.
         local function pickup(root, target)
             placeKeepingRotation(root, stats.calm.Land(target.Pos + C.StandOffset, root.Parent, target.Pos, 8))
-            task.wait(settleTime(C))
-            local tickBefore = rewardTick
+            task.wait(0.05)
             local guard, SG = stats.syncGuard, CONFIG.SyncGuard
-            local sends, rejects = 0, 0
-            while sends < C.MaxSends do
-                if not gifts[target.Id] then
-                    return true
-                end
-                if not running or isStale() or not root.Parent then
-                    return not gifts[target.Id]
-                end
-                -- every landed gift inside the cluster radius can be collected from this one spot
+            local deadline = os.clock() + (C.AttemptSeconds or 2.5)
+            while gifts[target.Id] and running and not isStale() and root.Parent and os.clock() < deadline do
+                -- every landed, non-parked gift inside the cluster radius collects from this spot;
+                -- the target itself is always fired (it was picked as not parked by oldestLanded)
                 local standPos = root.Position
                 local serverNow = Workspace:GetServerTimeNow()
                 local clock = os.clock()
-                local ids = {}
+                local ids = {target.Id}
                 for id, gift in pairs(gifts) do
-                    if gift.LandAt <= serverNow and gift.skipUntil <= clock and (gift.Pos - standPos).Magnitude <= clusterRadius then
+                    if id ~= target.Id and gift.LandAt <= serverNow and gift.skipUntil <= clock
+                        and (gift.Pos - standPos).Magnitude <= clusterRadius then
                         ids[#ids + 1] = id
                     end
                 end
-                if not table.find(ids, target.Id) then
-                    ids[#ids + 1] = target.Id
-                end
+                local tickBefore = rewardTick -- captured BEFORE firing (FastSweep captured it after: a fast reward was missed)
                 local sentAt = os.clock()
                 for _, id in ipairs(ids) do
                     remotes.collect:FireServer(id)
                 end
-                local rejected = false
-                local deadline = sentAt + C.ConfirmTimeout
-                while os.clock() < deadline do
+                local rejected, paid = false, false
+                local pollEnd = math.min(deadline, sentAt + (C.ResendGap or 0.2))
+                while os.clock() < pollEnd do
                     if not gifts[target.Id] then
                         return true
                     end
                     if rewardTick > tickBefore then
-                        target.skipUntil = os.clock() + 1.5  -- paid; the Removed event is about to drop it
-                        return true
+                        paid = true
+                        break
                     end
                     if not running or isStale() or not root.Parent then
                         return not gifts[target.Id]
@@ -11367,18 +11348,22 @@ api.AdminAbuse = (function()
                     end
                     task.wait()
                 end
-                if not rejected and guard.RejectedSince(sentAt) then
-                    rejected = true
+                if not gifts[target.Id] then
+                    return true
                 end
-                if rejected then
-                    -- "Movement is still syncing": wait it out and resend; this send is not counted
-                    rejects += 1
-                    if rejects > SG.MaxRejects then
-                        break
+                if rejected or guard.RejectedSince(sentAt) then
+                    S.rejected = (S.rejected or 0) + 1
+                    task.wait(SG.Backoff + guard.Extra()) -- "Movement is still syncing": wait it out, resend
+                elseif paid then
+                    -- a Reward landed (the target's, or a cluster neighbour's): give Removed a
+                    -- short grace to drop the target; if it does not, keep resending the target
+                    local grace = os.clock() + 0.35
+                    while gifts[target.Id] and running and os.clock() < grace do
+                        task.wait()
                     end
-                    task.wait(SG.Backoff + guard.Extra())
-                else
-                    sends += 1
+                    if not gifts[target.Id] then
+                        return true
+                    end
                 end
             end
             return not gifts[target.Id]
@@ -11404,88 +11389,22 @@ api.AdminAbuse = (function()
                 if nowRoot ~= root then
                     return collected, failed  -- respawned: nothing to restore
                 end
-                if C.FastSweep then
-                    -- v140 rain sweep, v141 fixed: teleport -> settle (server copy syncs) -> fire
-                    -- target+cluster -> short rejection check -> hop on. v140 fired instantly from
-                    -- the stale position (every send refused on distance, counted as collected) and
-                    -- hopped away before any synced retry could land. Sweep passes repeat over
-                    -- whatever the server did not consume; firedAt+refireWindow marks each attempt
-                    -- so a hop never re-fires the same gift inside the window.
-                    local target = oldestLanded(root.Position)
-                    if not target then
-                        break
-                    end
-                    local okSweep, errSweep = pcall(function()
-                        placeKeepingRotation(root, stats.calm.Land(target.Pos + C.StandOffset, root.Parent, target.Pos, 8))
-                        task.wait(settleTime(C))   -- v141: position must sync to the server copy BEFORE firing (v140 fired instantly from the stale position -> distance check refused every send, then hopped away before any synced retry)
-                        local standPos = root.Position
-                        local serverNow = Workspace:GetServerTimeNow()
-                        local clock = os.clock()
-                        local refireAfter = refireWindow()
-                        local firedIds = {}
-                        for id, gift in pairs(gifts) do
-                            if gift.LandAt <= serverNow and gift.skipUntil <= clock
-                                and (not gift.firedAt or clock - gift.firedAt > refireAfter)
-                                and (gift.Pos - standPos).Magnitude <= clusterRadius then
-                                remotes.collect:FireServer(id)
-                                gift.firedAt = clock
-                                firedIds[#firedIds + 1] = id
-                            end
-                        end
-                        if #firedIds == 0 then
-                            remotes.collect:FireServer(target.Id)
-                            target.firedAt = clock
-                            firedIds[1] = target.Id
-                        end
-                        -- v141: sync-guard rejection backoff (the classic pickup path had this; FastSweep ignored it, so refusals never raised the settle pause)
-                        -- v142: on rejection, retry the target IN PLACE after backoff (position is fully synced by then) instead of hopping on and re-crossing the map later
-                        local guard, SG = stats.syncGuard, CONFIG.SyncGuard
-                        task.wait(0.15)
-                        if guard.RejectedSince(clock) then
-                            task.wait(SG.Backoff + guard.Extra())
-                            if gifts[target.Id] then
-                                remotes.collect:FireServer(target.Id)
-                                target.firedAt = os.clock()
-                                task.wait(0.2)
-                            end
-                        end
-                        -- v141: honest counting - a send only counts when the server actually consumed it (Removed drops the record); v140 counted every FireServer as collected
-                        -- v142: park gifts that stay unconsumed after 3 fires (brief 2.5s) so the sweep moves on instead of thrashing between the few oldest refused gifts map-wide
-                        for _, id in ipairs(firedIds) do
-                            local g2 = gifts[id]
-                            if not g2 then
-                                collected += 1
-                            else
-                                g2.tries = (g2.tries or 0) + 1
-                                if g2.tries >= 3 then
-                                    g2.tries = 0
-                                    g2.skipUntil = os.clock() + 2.5
-                                end
-                            end
-                        end
-                    end)
-                    if not okSweep then
-                        warn("[KarinderyaWorkers] " .. spec.label .. " sweep error: " .. tostring(errSweep))
-                        failed += 1
-                        S.skipped += 1
-                        target.skipUntil = os.clock() + C.SkipSeconds
-                    end
+                -- v146: one pickup for both rains (map-collector algorithm, see pickup above);
+                -- FastSweep's per-gift attempt windows are gone.
+                local target = oldestLanded(root.Position)
+                if not target then
+                    break
+                end
+                local ok, picked = pcall(pickup, root, target)
+                if ok and picked then
+                    collected += 1
                 else
-                    local target = oldestLanded(root.Position)
-                    if not target then
-                        break
+                    if not ok then
+                        warn("[KarinderyaWorkers] " .. spec.label .. " error: " .. tostring(picked))
                     end
-                    local ok, picked = pcall(pickup, root, target)
-                    if ok and picked then
-                        collected += 1
-                    else
-                        if not ok then
-                            warn("[KarinderyaWorkers] " .. spec.label .. " error: " .. tostring(picked))
-                        end
-                        failed += 1
-                        S.skipped += 1
-                        target.skipUntil = os.clock() + C.SkipSeconds
-                    end
+                    failed += 1
+                    S.skipped += 1
+                    target.skipUntil = os.clock() + (C.RepickDelay or 2.5)
                 end
             end
             if C.ReturnToOrigin and not isStale() then
