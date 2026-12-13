@@ -1,127 +1,4 @@
--- Karinderya: Worker reroller (rarity dropdown + role checklist) + sleeping-worker wake bot (teleport only)
--- v105 BUGFIX (user report: turned all features off + ampao on -> everything turned back on; want all features to run individually): the WindUI refresh loop programmatic-Set()s every toggle from spec.isOn() every 0.5s, INCLUDING the master "All features" toggle whose isOn is derived (runningCount()>0) and whose setOn(true) starts everything - enabling any single feature flipped runningCount 0->positive, the loop synced the master toggle to true, its callback fired and started all features. Fix: the master toggle is excluded from programmatic Set in the refresh loop (user-click only; its Desc still refreshes the live count). Individual-feature sync Sets are idempotent (setOn(want) where want==isOn()) and stay.
--- v106 NEW FEATURE (user request): "Santa Bubbles only" (Quests tab, MANUAL ONLY like reroll - in FEATURE_ORDER for counting/sync but excluded from both All-features loops and never started by AutoQuest/Kitchen): polls GetCounterInfo; SantaBubbles fronts are seated via AssignNPC, every other front is turned away via RejectNPC:FireServer(NpcId, requestId) (verified live: CounterActionResult Success=true, queue advances). Runs fully independently of Auto assign.
--- v107 (user request): turning Santa-only ON now auto-turns OFF Auto assign (api.Assign.Stop); the Auto quests (claim + do) feature is REMOVED from the UI (FEATURES entry, FEATURE_ORDER, Quests layout section and the AutoStart sweep; api.AutoQuest kept for API compatibility but unreachable from the UI) including its status line, and the Santa Bubbles row carries no description text.
--- v108 (user request): removed the Auto quests description card from the Quests tab (both UIs); the single "All features" master is split into TWO mode masters - "All features (Simple mode)" (common + assign/serve/softdrink/ihaw) and "All features (Manual mode)" (common + manualcook/servedish/pickupdirty) - in both WindUI and custom UI. Reroll + Santa-only stay manual-only in both. Master OFF stops only that mode's exclusive kitchen set (shared utilities keep running).
--- v109 (user correction of v108): the mode split belongs in the SIDEBAR as its own menus - new "Simple Mode" and "Manual Mode" tabs (TAB_NAMES) holding that mode's features (moved out of the Spot/Karinderya tab; wash listed in both) plus a per-tab "Auto all" master (FEATURES.simpleall/manualall, not in FEATURE_ORDER, excluded from programmatic sync). Home masters reverted to the single "All features" toggle.
--- v110 (user report: mode Auto-alls "busted"): masters simpleall/manualall were excluded from the WindUI refresh sync, so their toggle visuals desynced from real feature state (AutoStart/API starts left them showing off; first click then fired the opposite). Fix: masters now sync under toggleSync._lock (programmatic Set never fires their Callback), so visuals always match reality while user clicks still drive setOn. ("all" keeps the v105 exclusion.)
--- v110b: simpleall/manualall re-sync their WindUI toggle every 0.5s cycle under the lock (a one-time partial signal flip could otherwise leave the visual flipped forever, since change-gated sync never re-Sets an unchanged want).
--- v110c: simpleall/manualall setOn now toggles from REAL feature state (ignores the toggle bool, which can desync from AutoStart/API starts) - a click always flips the actual set.
--- v110d (user report: Auto-all "turned off immediately" on click): v110c reality-toggle was wrong for a master switch whose set AutoStart already turned on - a click with bool=true (turn ON) computed anyOn=true and stopped everything. Masters now respect the toggle bool again (start set on true, stop set on false); correctness relies on the v110b every-cycle locked re-sync keeping the visual == reality.
--- v111 (user report: Auto-all clicks in mode tabs do nothing / log never fires): WindUI Toggle callbacks for simpleall/manualall never reach setOn (user clicks produced zero log lines), while Buttons in this UI are proven. Masters now render as BUTTONS in the WindUI LAYOUT loop (reality-targeted: click starts the set when off, stops it when on); custom UI keeps toggle rows (makeRow click passes not isOn(), bool-respecting setOn).
--- v111c (user report): Auto wash kept running after either mode master was toggled off (masters start Wash on ON but never stopped it). Both masters' OFF now also stops Wash.
--- v111d (user report: Wash stayed on after Simple master OFF): Serve's delivery loop can re-start Wash after the master's immediate Wash.Stop (race). Both masters' OFF now also re-stops Wash after 0.8s; Manual OFF also stops Serve (mirrors the servedish toggle).
--- v111e (user report: spam-clicking Simple Auto-all sometimes leaves Wash off): the v111d delayed Wash re-stop fired even after re-enabling. Delayed stops now re-check set state at fire time and only stop Wash if the mode set is still off.
--- v111f (user request): Auto ihaw row added to the Manual Mode tab (and included in the Manual Auto-all master start/stop/count, like Wash).
--- v112 (user request): Santa-only is OFF by default (never in AutoStart) and turning All features ON now actively forces it OFF (both master loops Stop it first; it stays manual-opt-in via its own toggle, which in turn disables Auto assign).
--- v113 (user request): Santa-only feature REMOVED (Quest tab entry, api.SantaOnly, stats, master guards). Replaced by a general NPC filter in Auto assign (both mode tabs): "Assign all NPCs" toggle + per-template checklist (NPCConfig.Types); when AssignAll is off, unchecked front templates are rejected via RejectNPC, checked ones assigned. ManualCook does not seat (api.Assign does in both modes), so one filter in assignLoop covers Simple + Manual.
--- v114 (user report: NPC checklist too big, wrong place, wants search): per-template toggle rows (166) replaced in WindUI by ONE compact multi-dropdown (SearchBarEnabled) placed in the mode section right after the Auto-all master button and before the feature rows; the other tab's dropdown stays synced via the shopSync mechanism. Custom UI keeps toggle rows (injected at the same position).
--- v115 (user request): NPC dropdown gains an "All" entry - selecting it checks every template, clicking it again (deselect) clears every template; shopSync mirrors All-selected state. Custom UI checklist gets the same "All" toggle row.
--- v116 (user request: dropdown row stays highlighted after clicking a name/All): NPC dropdown Callback now closes the popup right after applying the selection (dd:Close() if present, else Escape key), so no highlight persists.
--- v117 (user report: All click behavior): build-time dd:Select populate included only template names, so its Callback (no "All", allTrue) hit the clear-all branch and wiped the checklist; populate now includes "All" when fully selected. Dropdown Callback also logs selections for diagnosis.
--- v118 (user report: All click behavior wrong): build-time dd:Select/init callbacks matched the "All clicked off -> clear all" branch and wiped the checklist (measured 0/166 after reload). Dropdown callbacks now plain-apply while populating=true (build only); user clicks get full All toggle semantics.
--- v119 (user report: rows stay highlighted after clicking All/single name): WindUI renders a per-row "Highlight" ImageLabel for selected items; a watcher task now keeps every Highlight descendant of this dropdown's menu invisible (exits when the menu is destroyed).
--- v121 (user report: highlights should be disabled all by default): NPC dropdown Highlight suppression switched from 0.3s polling to GetPropertyChangedSignal hooks per Highlight element (immediate, no flash on open), with a slow poll as backstop for newly created rows.
--- v122 (user report: rows still highlighted / popup still open after clicking All): dropdown Close now deferred 0.05s (WindUI's own click handler reopens it if Close runs inside Callback), and the watcher also flattens row-button backgrounds (BackgroundTransparency locked to 1 via change hooks) so selected rows get no accent fill.
--- v123 (user report: popup still open/highlighted after clicking All): selection close is now double-deferred (0.05s + 0.35s) to beat WindUI's post-Callback reopen toggle.
--- v124 (user report: rows still highlighted after All click): selected-row accent is also carried by the row button's background IMAGE (ImageTransparency), not just BackgroundColor. Watcher now locks ImageTransparency=1 on dropdown row buttons too (change-hooked), leaving plain text rows.
--- v124b: dropdown watcher also disables UIStroke outlines on row buttons (pill borders read as highlight).
--- v125 (user report: highlight suppression made it worse): NPC dropdown highlight watcher REMOVED entirely (native WindUI row highlights restored) and the "All" pseudo-entry removed from the dropdown + shopSync + custom checklist All row; Callback is plain full-selection apply again (populating guard retained for build-time callbacks, close-on-pick retained).
--- v126 (user request): NPC checklist now defaults to ALL UNCHECKED (disabled) instead of all-checked; removed the build-time all-true re-prefill that would undo it. Camera fix (user report: camera broken after goblin event): all three camera borrows (Wash glide, Trash, Rice) no longer save Scriptable as the restore type (a reload mid-trip poisoned savedCamera forever, leaving the camera stuck Scriptable); Xmas.Stop and StopAll now force-unstick Scriptable -> Custom as a safety net.
--- v127 (user report: can't deselect the last NPC in the list): NPC multi-dropdown now sets AllowNone=true (empty selection allowed); earlier build crash attributed to it was actually the featureToggle adapter bug, since fixed.
--- v128 (user request): "Auto assign customers" row removed from the Simple Mode tab (FEATURES.assign kept for masters/Home; seating still driven by Auto-all masters + ManualCook). Toggling either mode Auto-all OFF now also sets AssignFilter.AssignAll=false.
--- v129 (user request): pressing either mode Auto-all ON also re-enables Assign-all-NPCs (symmetric with v128 OFF disabling it).
--- v130 (user report: goblin fight ineffective, never positions mid-group to hit 3-5 at once like manual play): lock-step follow now drives movement from planSpot (per-goblin + 6-stud local-centroid centers x 8 facings for the swing box; radius-45 coverage for CandyCane V2 orbit) instead of v103 stand-behind-one-goblin scoring. Character lock-steps to the best-coverage spot facing the cluster.
--- v127 (user request): Layout "Starter mode" button REMOVED from both UIs; replaced by a furniture chooser - Table/Chair dropdowns labelled "Name ★stars ×stock" (from FurnitureConfig + FurnitureInventory) plus Apply (api.Layout.ApplyChosen: backup snapshot, then swap every table/chair to the picks, stock permitting).
--- v130 (user request): NPC filter restructured into two mutually-exclusive toggles in both mode tabs - "Assign all NPCs" (assign everyone) and new "Assign selected only" (checklist governs, unchecked rejected); turning one ON turns the other OFF; BOTH OFF = assign no NPCs (assignLoop pauses, status "assign disabled"). Mode masters OFF clear both modes; master ON sets AssignAll (SelectedOnly off).
--- v131: NPC dropdown doClose nil-guards dd (init callbacks fire during Dropdown() construction, before dd is assigned - console spam ":16059 attempt to index nil with Close").
--- v131 (user request): ALL features OFF by default on load - CONFIG.AutoStart=false (only the invisible Anti-AFK still arms itself, per its longstanding exception; no farming feature starts until toggled).
--- v132 (user reports): AssignAll now defaults OFF too (both modes off at load = assign nothing until enabled); engaging either filter toggle ON also starts the assign loop (was config-only, looked dead when loop wasn't running); dropdown close no longer uses the Escape-key fallback (opened Roblox settings) - immediate dd:Close() + one delayed re-close only.
--- v133 (user request): Home "All features" master now also drives Assign-all-NPCs - ON sets AssignAll=true (SelectedOnly off), OFF clears both assign modes (in addition to StopAll).
--- v134 (user report: "quest tab doesnt work anymore I turned it all on"): AutoQuest master restored - FEATURES.autoquest entry + FEATURE_ORDER (so Home All-features and counts include it; StopAll already stopped it first) + LAYOUT.Quests row in both UIs + AutoStart gate start. Root cause was v107 removing the row/entry/order: only CONFIG sub-toggles + ClaimNow button remained, module unreachable. Module itself unchanged (only stops helpers it started).
--- v135 (user correction of v134): NO AutoQuest master row ("Auto quests (claim + do)" removed again, with its FEATURES entry/FEATURE_ORDER/LAYOUT row/AutoStart start). Instead the five Quests option toggles drive the module directly: any option on -> api.AutoQuest.Start(), all off -> Stop() (module gates ClaimQuests/ClaimChests/DoQuests/CollectTrash/UseGrocery dynamically per tick, so each option works alone and together). Home All-features ON also starts the module when any option is on; OFF still StopAll (stops AutoQuest first).
--- v136 (user request): all Quests options OFF by default (CONFIG.AutoQuest ClaimQuests/ClaimChests/DoQuests/CollectTrash/UseGrocery/Enabled = false) - quest module stays off at load and under All-features until the user enables an option in the Quests tab (v135 reconcile unchanged).
--- v137 (user request): Home All-features ON now also enables ALL quest options (ClaimQuests/ClaimChests/DoQuests/CollectTrash/UseGrocery = true) and starts the quest module; All-features OFF clears them false again (StopAll stops the module first). Load defaults remain off (v136).
--- v138 (cleanup/perf pass, user report: script is laggy on execute): behavior unchanged. Deleted provably dead code: canSwingWeapon/canThrowWeapon, RW.previewHeld, ManualCook walkToPoint, waiterCountFor, learnedReach, SyncGuard write-only gap diagnostics (tp.at kept - nav.SettleLeft uses it), 11 unread CONFIG fields (Calm.AngpaoMaxWait/AngpaoQuiet, Xmas.ClusterFollow/PostOffset/ReplanGap/JumpGap/JumpGain/StandLift/FollowStandBehind/FollowRetargetGap/MaxAnchors) and WakeBot.ScanInterval. Perf: eventLock.State() goblin scan cached 0.15s (was per-frame via Carol guard + per movement-waiter slice); getCharacterParts() cached on stats (was fresh FindFirstChild chains on every poll); SyncGuard Heartbeat caches the HumanoidRootPart ref; WakeBot periodic full-Workspace:GetDescendants rescan removed (Start scan + DescendantAdded + nearestSleeper prune maintain the registry); Xmas fighting status string throttled to 4/s (was formatted every 0.03s tick); WaitForChild timeouts on the whole load chain (609/744-767 + Ihaw/ManualCook/Garbage/Layout/Shop blocks) so a missing instance errors instead of hanging the load forever. Public API (env.KarinderyaWorkers) unchanged, incl. test hooks.
--- v139 (vuln hunt - more-angpao exploits): far-collect DISPROVEN and collector restored. Two tests credited from 212/300 studs, but console chronology showed both ran inside this collector's own teleport-sweep window (seq53-59, collected=25) - it grabbed those targets legitimately. Clean isolated retests (collector stopped, stationary, plot and off-plot, resends at +1/+6/+16/+36s after a jump) refuse every far send: the server's 12-stud check is real. Forged id 999999 = clean no-op. LESSON: stop this script's own loops before attributing any remote's effect (see the correction above angpaoLoop). Duplicate-burst race retested cleanly at a 9-stud hover (collector stopped, cane unequipped): 8 same-tick sends credited exactly once (+40) - closed, same synchronous-consume pattern as ClaimQuest. Untested angpao avenues left: SantaGift prompt burst, rain-drop distance/burst (both event-dependent), goblin Hit forgery.
--- v140 (user report: angpao-rain collection too slow, drops despawn before pickup): GiftRainConfig lands 60 gifts/shot map-wide (flight 3.5-5s, value 20-50 each) while the classic pickup path serialized teleport -> blind settle (0.08-0.3s) -> send -> confirm poll per drop (~2-3 drops/s), so bursts outran the collector and despawned mid-queue. Rain collector (CONFIG.AdminAbuse.Rain.FastSweep) now pipelined-sweeps: teleport -> fire target+cluster immediately -> hop on after a ping-paced pause (settleTime(C) reused as hop pacing, no confirm wait); oldest-landed first (despawn urgency, replaces nearestLanded) with a 0.25s refire window per gift so sweep passes re-fire whatever sync refusals left behind. Gift Rain (sleigh, 3 gifts/throw) keeps the classic settle+confirm path. NOT live-verified (no rain active at ship time) - check stats.adminRain paid/skipped on the next rain.
--- v141 (user report: rain collection way too fast, cant collect): v140 FastSweep fired the instant after teleporting, before the server copy synced to the new position, so every send refused on distance; it hopped away before any synced retry, ignored sync-guard rejection backoff, and counted every FireServer as collected. Fix: settle BEFORE firing (settleTime incl. ping+Extra), refire window = settle+0.35 (was 0.25), post-fire 0.15s rejection check with Backoff+Extra wait, honest collected counting via Removed records. Pipelining kept (no per-drop confirm poll) - hop cost ~settle+0.15s.
--- v142 (user report: still teleports to random positions, collects little): refused gifts stayed 'oldest' forever in FastSweep (no parking, unlike classic pickup), so the sweep thrashed between a few refused gifts map-wide and never reached newer drops. Fix: in-place retry of the target after rejection backoff (fully synced spot), and park gifts unconsumed after 3 fires for 2.5s (tries counter per record) so the sweep moves on; parked gifts re-enter after the pause. LandAt gating verified correct (server-time domain, GiftRainController LandAt-ServerTimeNow).
--- v143 (user request: version number below the Tools tab pill in the sidebar, plain text): "v143" TextLabel (LayoutOrder 10000) appended to the WindUI sidebar scrolling frame under the Tools pill, added deferred after build. (Desc-only Paragraph in tab content rendered Visible=false and ScrollingFrame LayoutOrder is ignored by WindUI manual layout - final form is a bottom-anchored TextLabel on the sidebar Main frame under the pill, verified by screenshot.)
--- v144 (user report: on mobile the joystick sometimes disappears, unable to move, touch buttons like inspect vanish): Anti-AFK VirtualUser CaptureController+ClickButton2 hijacks the touch/controller layer on touch-primary devices. Nudge now skips VirtualUser entirely when TouchEnabled and no keyboard (VIM LeftShift tap only); desktop unchanged.
--- v145 (user report: auto ampao collection in ampao rain wont collect properly): FastSweep diagnosed. Root causes: (1) the in-place retry checked for the sync refusal only 0.15s after firing - shorter than a ping round trip, so at >150ms ping the retry almost never triggered and the sweep hopped away still unsynced; (2) session-35 tuning had cut Rain settle to 0.08s/max 0.3s, confirm to 0.2s and sync-guard backoff to 0.12s, all under the server position-sync window after map-wide teleports; (3) FastSweep retried at most once in place (classic pickup loops). Fix: Rain settle/max/confirm restored (0.25/0.8/0.6); FastSweep now runs a 4-attempt in-place loop per target - fire target+cluster, poll a ping-scaled window (clamp ping*2+0.25, 0.45-1.0s) for consume/reward/rejection with early-out on success, grow backoff per attempt (max(Backoff,0.2)+Extra()+0.12*attempt, extra half-settle from attempt 2). Tries/parking kept (only full failed cycles count; a paid target resets tries). stats.adminRain.rejected counts detected sync refusals. NOT live-verified (Real MCP disconnected at patch time; no rain active) - verify on next rain: paid should climb and rejected stay low relative to paid.
--- v146 (user report: angpao rain collection STILL busted after v140-v145 FastSweep iterations - "teleports to random positions, collects little"): FastSweep DELETED. Its 4-attempt loop burned up to ~3-5s per gift (0.45-1.0s poll windows + growing backoffs between tries) and hopped between the oldest refused gifts, so bursts despawned mid-queue; it also captured rewardTick AFTER firing (a fast reward was missed). Rain pickup now runs the EXACT algorithm of the proven map-angpao collector (angpaoLoop pickup): teleport (calm.Land, unchanged) -> 0.05s -> fire target+cluster -> resend every ResendGap (0.2s) until Removed/Reward or a per-gift AttemptSeconds (2.5s) deadline, sync-guard refusals waited out with Backoff+Extra and never consuming the deadline early-exit. The game's own GiftRainController loop fires Collect every 0.4s the whole time we stand within 6 studs, so our resends stack on top of its resends and a send lands as soon as the server copy syncs (~0.2-0.5s after the hop) whether the refusal is notified or silent. Failed cycle parks the gift RepickDelay (2.5s, rain-appropriate) instead of SkipSeconds. Oldest-Landed-first order kept (despawn urgency). Both rains share this pickup now (Gift Rain config gains the same ResendGap/AttemptSeconds/RepickDelay). settleTime/refireWindow/FastSweep removed. Live-verified part (Real, place v560, ping 37ms): script loads with zero console problems; Rain.Start/Stop + GetGifts sync clean (0 gifts, no rain active); the UNCHANGED map collector live-cleared all 15 map angpaos in the same session (AngpaoLocal 15->0, GetAngpaos 15->0) - the algorithm this pickup now mirrors. A standalone cadence harness against map angpaos was blocked (no respawns within 25s after the sweep, server list empty) and no real rain was active at patch time - on the next rain watch stats.adminRain collected climb vs rejected/skipped.
--- v147 (user report: 60 angpaos land at once and despawn after a while, next 60 fire - v146 still cant collect it all): THROUGHPUT rebuild. Measured live (Real, place v618, ping 33ms, isolated hops vs map angpaos, game loop stacking as in rain): teleport->consume is 0.11-0.27s (median ~0.13s), usually on the FIRST send at +0.05s, independent of hop distance (17-220 studs). So per-hop sync is NOT the bottleneck at sane ping; v146's costs were (a) exiting the instant the single target was consumed, abandoning cluster neighbours mid-round and paying a fresh hop back for them, (b) oldest-first zigzag paying one hop per gift even when stands cover several, and (c) the rejection branch waiting Backoff+Extra() per refused send - during constant teleports Extra pins at its 0.35 cap, taxing ~0.47s per refusal. Fix: (1) greedy stand selection - candidates are every landed gift plus midpoints of pairs 10.5-21 studs apart; pick the stand covering the most landed gifts within ClusterRadius (ties: oldest member, then nearest); (2) pickupStand resends the whole covered set every ResendGap until all consumed or no consumption for StallSeconds (0.7s), hard-capped by AttemptSeconds per stand; (3) ResendGap 0.2 -> 0.12 and the rejection wait drops Extra() (0.05s breather only - dense resends land the moment sync catches up; rejection is counted in stats.rejected but no longer taxes the sweep); (4) first fire after one frame instead of 0.05s; (5) cluster cap margin 3 -> 1.5 studs (effective 10.5 of the 12-stud server reach; map collector fires at 11 live), configs 9 -> 11; (6) stats gain hops (stands visited) and covered (gifts collected from shared stands) so rate per batch is measurable: target is ~60/batch inside one despawn window at ~0.15s/hop single-coverage and far less with coverage. Leftover covered gifts at stall/deadline are parked RepickDelay. Verified live pre-patch: hop-latency measurement above + v618 GiftRainController still resends Collect every 0.4s in-radius; rain itself not active at patch time - verify on next rain via stats.adminRain collected/hops/skipped.
--- v148 (live rain watch on v618, user account JecSkies): fresh 60-batch observed end-to-end. Despawn TTL ~15-20s per gift from LandAt (server list decayed 54->0 in ~15s of polling while collector was stopped); next shot ~20s later (60 flying again). v147 cadence confirmed fast in situ (36 hops in ~5s ≈ 0.14s/hop, rejected=0 - no sync refusals notified at 33ms ping) but only 12 Reward events counted: stands exited too fast for stall (0.7s) to explain most hops, so exits were mostly all-covered-gone - yet Rewards lagged removals (12 rewards vs 6 server-list removals at first poll), i.e. Reward/Removed/list-sync streams disagree in timing and the old stats cannot distinguish consumed vs despawned vs sync-dropped. Collector then stopped (log start->stop pairs all session; code inspection shows NO autonomous stop path - WindUI sync is change-gated/idempotent and StopAll callers are user buttons only - consistent with a UI toggle click while the toggle visual was synced ON from an API start; left as-is, toggle the feature from its own switch). Fixes: outcome instrumentation (removedEvent vs syncDropped in removeId, standConsumed + stallExits per stand) to settle consumed-vs-despawned next rain; pair-midpoint stand candidates REMOVED (borderline 10.6-stud stands invite silent refusals; two certain 0.14s singles beat one doubtful double); cluster cap margin 1.5 -> 2.0 (effective 10.0 of the 12-stud reach). Rain precedence over the goblin fight (eventLock) unchanged and re-verified in code.
--- v149 (user: goblin event - did you watch it, can you improve the fight now): watched-account data + v630 controller/config readout (no live wave at patch time - wave had just ended; stats.xmas from the user's own fight retained in-session). User holds a TIER-3 cane (Transformed, CaneOrbit 3, SnowPistol drones) but equipCane labelled tier==2 only as V2 and every V2 behaviour was gated on weaponTier == 2: tier-3 got NO CandyCaneTwirl keepalive and box positioning by accident. Verified from MeleeWeaponConfig.CandyCane (v630): twirl action fires for all tiers (CandyCane module onAction; V3 branch gates on Inspect.SpamCooldown 0.25 only); V2 Inspect.Seconds 3.8 + Attack Range45/Every0.5; V3 Inspect.Seconds 3.15 + Drones Range45/Every0.4/Count2. Direct fast swings (user fight: 97 swings, 88 accepted at tuned 0.136s, ~7.3 hit msgs/swing, maxBox 17, rings: 0-10 partial 50%, 10-20 partial 26%, >20 closed) already outperform orbit cadence, so positioning stays box-mode for every tier and twirl/drones become ADDITIVE damage on top. Fixes: (1) equipCane tiers by tonumber(CaneTier): 3 -> "V3 (twirl+drones)", 2 -> V2 label, else V1; twirl keepalive for tier>=2 with per-tier window (3.15s V3 / 3.8s V2, refire at window-0.5, >=1s between sends, stats.xmas.twirls); (2) planSpot recomputed at 10Hz instead of every 0.03s tick (at 150 goblins it was ~120k box checks/tick - the tick-level cost, not swing cadence, is the big-wave lag source) with hysteresis adoption: a new stand replaces the adopted one only if it beats the CURRENT spot score by >=1 or current spot covers nothing (or plan is >0.5s old) - stops facing-flip thrash between equal spots while the goblin stream walks through the box; (3) tier==2 radius-mode positioning + face-nearest branch removed (box mode for all tiers, see above). Resend/swing tuner, HitDelays and learn-ring targeting unchanged (measured working). NOT live-verified against a wave (none active at patch) - verify next invasion: status should read V3 (twirl+drones), twirls climbing, confirmed/swings staying >80%.
--- v150 (user: swinging should hit as many goblins at once as possible, and the V3 cane's long-range shooting should be maximized too - did you do it right?): NO - v149 only added twirl/drones; the V3 GUNS were never fired. Verified from CandyCaneV3/MeleeWeapon (v630): with GunsOut (tier3 Transformed) Tool.Activated does NOT melee-swing (MeleeWeapon handler skips when GunsOut) - CandyCaneV3 handler turns the character toward Mouse.Hit, alternates SnowPistolLeft/Right, and ThrowWeapon.fireOwn("SnowPistol", speed 170, cooldown 0.45s client gate, maxDistance 200) launches a projectile; ProtectXmasConfig.SplashWeapons.SnowPistol {Radius 7, MaxTargets 5} + WeaponMultiplier SnowPistol 2 mean each impact damages up to 5 goblins within 7 studs for 2 each. Fix: in the fight loop, tier>=3 + GunsOut additionally fires tool:Activate() on its own 0.45s timer (game-gated, alternating guns handled natively), aimed via the shared aimState Mouse.Hit spoof at the densest predicted cluster (per-goblin positions led by sampled run direction x WalkSpeed 10 x travel time at projectile speed 170, splash centre maximizing goblins within SplashRadius 7, range capped ShootRange 160). Fully independent of the melee swing remote/cooldown, so pistol splash + twirl drones + direct box swings all stack. stats.xmas.shots counts pistol fires. Live-verified pre-patch: twirl-period check on the held tier-3 tool (TwirlAt updates), V3 handler/config read from decompiled CandyCaneV3/MeleeWeapon/ThrowWeaponConfig; shooting damage itself needs a live wave to confirm splash counts - verify next invasion via shots + alive/kill rate vs v149 baseline (88/97 swings accepted).
--- v151 (user: it should be reliable for anyone with a V1, V2 or V3 cane): tier handling audited end-to-end for all three tiers + no-cane fallback. (1) equipCane always tiers by tonumber(CaneTier) - the PreferCaneV2 gate is dropped (kept in config for compatibility; with a single CandyCane tool there is nothing to prefer between, and the gate silently disabled twirl/shoot for V2/V3 owners who had it off). (2) Tier is re-read EVERY loop tick from the held tool (transform/upgrade changes CaneTier/GunsOut in-hand; weaponTier/weaponLabel follow immediately instead of staying stale until re-equip). (3) Twirl keepalive now covers tier 1 too: the game's twirl action fires for every tier (CandyCane module onAction; V1 branch gates on twirl.Cooldown 2s + TwirlAt age vs twirl.Seconds 1.2) - windows: V3 3.15s / V2 3.8s refire at window-0.5 with >=1s spacing, V1 1.2s refire at window with >=2s spacing, all via the same TwirlAt-age check + stats.xmas.twirls. (4) Everything else already tier-agnostic and verified: box-mode planSpot + direct RunawaySwing/Hit (CandyCane x2 multiplier all tiers; learn-ring targeting self-calibrates per user from unknown rings; HitDelays auto-fallback 0.35->0.2->0->native), pistol block gated tier>=3+GunsOut read live per shot, no-cane fallback list unchanged (tier 0, melee only, x1 damage). Known edge, unchanged by design: native-fallback Activate() on a GunsOut V3 fires pistols instead of a melee swing (game handler behaviour) - harmless because the v150 aimed shoot block already covers pistol fire on its own timer. NOT live-verified vs a wave (none active at patch) - next invasion: status label must match the cane actually held (V1/V2/V3), twirls climbing for every tier.
--- v152 (user clarification: V1-only -> use V1, V2 -> use V2, V3 -> use V3): equip now scans ALL owned CandyCane tools (character + Backpack) and equips the HIGHEST CaneTier (held wins ties), instead of the first cane found by name - so a player owning several cane tools always fights with the best cane they have, and a V1-only player automatically gets the plain V1 path (direct swings + V1 twirl, no guns/orbit gating).
--- Verified from the game's own scripts:
---   RollWorker:InvokeServer("Roll")      -> ok, message, nextCost     ("GetCost" -> ok, message, cost)
---   GetWaitingWorkers:InvokeServer()     -> plot, candidates[], hiredRoles{}, version
---   HireWorker:InvokeServer(candidateName, role)
---   candidate.Template is the worker name -> rarity = WorkerConfig.Workers[Template].Rarity
---   Melee swing (Tool.Activated) -> "Hit" marker -> every model in an 8x6x10 box 4 studs ahead
---   with IsWorker == true and IsSleeping == true gets WakeWorkerEvent:FireServer(model.Name)
--- Auto kitchen, verified in the live game:
---   GetCounterInfo:InvokeServer()        -> front{Order, NpcId, TemplateName}, freeSeats[{Slot, Seat, Name}]
---   AssignNPC:FireServer({Slot, Seat, NpcId}, requestId) -> CounterActionResult{RequestId, Success, Message, RetryAt}
---   it is accepted from anywhere on the server; no counter prompt or counter menu is needed
---   StoveCookingStarted(stove, food, seconds) / StoveCookingFinished(stove) -> Cooked_<food> model with a GetFood prompt
---   on a numbered Serve slot; several dishes can be carried; a table's Serve prompt is enabled only for a held dish
--- Reroller watch mode, verified in the live game:
---   GetWaitingWorkers -> plot, candidates[], hiredRoles{[role]=true}, version; a hired worker model carries Role and DaysLeft
---   WorkerShiftEnded / WorkerAppeared / WorkerDisappeared only wake the watcher early; the pool read is the source of truth
---   the Workers tab picks ONE rarity (tap the name to open the submenu) and a checklist of roles; each free ticked role
---   is hired with the best worker of that rarity, and the watcher re-hires whenever a ticked role's shift ends
---   live WorkerConfig on this build: Roles = Assigner, Dishwasher, Server1F (1st Floor Server), Server (2nd Floor Server);
---   worker roll rarities = Common, Rare, Steamer, Epic, Legendary, Mythical, Secret (only rarities the roll can produce are offered)
--- Auto softdrinks, verified in the live game:
---   SoftdrinkOrdersUpdated(list) -> the owner's own pending orders as {[npcId] = flavor}, fired on every change
---   GiveSoftdrink:InvokeServer(flavor) -> ok, message ("Gave a Kola!"); serves ONE customer and takes one from Ingredients[flavor]
---   AdditionalOrder / NPCDrink also fire for other players' customers, so they are NOT used to decide what to give
---   a Give for a flavor nobody ordered can hang without an answer, so calls only go out for ordered flavors and run in their own thread
--- Auto ihaw, verified in the live game:
---   Extension3.Grill.PromptPart.Get ("Cook <Item>") is enabled only while an ihaw customer waits and a grill slot is free
---   one trigger uses 1 IhawBundle and starts CookingSlotN; after the item's CookTime the server serves the customer itself
---   (IhawTaken(npcId, item, true), BusinessPermit_IhawServed +1); nothing has to be carried, the prompt is fired from beside the grill
--- Auto condiments, verified in the live game:
---   BuyIngredient:InvokeServer(key, units, "Cash") -> ok, "Success!"; the server accepted it ~91 studs from the grocery
---   stock = LocalPlayer.Ingredients[key].Value, cap = ExpansionConfig.GetStockCap(config, Fridge2, Chiller2)
---   softdrinks (Kola/Loyal/Suprise) are ingredients too: Category "Softdrinks", MaxStock 12, held drinks count as stock
---   the server clamps a purchase to the cap and charges only for what fits (Kola 7 -> 12 cost 146 of 350), so buying
---   ceil((cap - stock) / YieldAmount) packs refills an item exactly; RequiresExpansion (Chiller, Extension3) gates the item
--- Auto wash dishes, verified in the live game (BussingClientController + runs on the plot):
---   <plot>.Sink.Sink.PromptPart.Wash is a HOLD prompt (HoldDuration 30, MaxActivationDistance 6, RequiresLineOfSight false)
---   attribute HasDishes = dishes waiting in the sink; the game's client enables the prompt only while HasDishes is true and the hands are free
---   fireproximityprompt does nothing for it (it is an instant trigger); prompt:InputHoldBegin() washes about 2.5 dishes per second
---   until the sink is empty, then the prompt turns itself off and the hold ends
---   the hold only registers while the sink is inside the camera's view: with the camera turned away PromptButtonHoldBegan never fired,
---   so the camera is pointed at the sink for the hold and put back afterwards
--- Auto garbage, verified from GarbageClientController / GarbageConfig and the live plot:
---   plot attribute GarbageBags (0-5) = bags waiting in <plot>.GarbageSpot.Bags, only the top bag has a PickUpPrompt
---   prompts are tagged "GarbagePrompt", attribute GarbageAction = PickUp | PutBack | Throw, all handled by the server
---   PickUp: own plot, empty hands, Workspace.GarbageTruck exists and Leaving ~= true. Throw: a bag is held (Accessory IsGarbage)
---   the truck arrives TRUCK_ARRIVES_AT seconds into the night (= morning) and leaves TRUCK_LEAVES_AT seconds into the day
--- Auto carol (Angpao Caroling event), verified from the game's AngpaoCarolController / AngpaoCarolConfig and the live client:
---   Start (server -> client) {Song, Bpm, Notes, LeadIn, NoteEvery, Start, House}; note i = Start + (LeadIn + (i - 1) * NoteEvery) * 60 / Bpm
---   a bahay is a BasePart named Bahay<N> in Workspace[AngpaoCarolSpots] with a CarolPrompt; the player attribute AngpaoCarolDone lists finished ones
---   the controller's tap(noteIndex) does BOTH: Tap:FireServer(serverTime, noteIndex) and judge() on the HUD (hits[i] = "Perfect")
---   firing the Tap remote alone is paid as Perfect by the server, but the HUD never learns about it and prints MISS for every note,
---   so the taps go through the game's own tap(): Start.OnClientEvent handler -> upvalue startSong -> upvalue tap; its session table is an
---   upvalue of tap (nil between songs). Remote-only is the fallback when tap() cannot be reached.
---   the song stops when the player walks away (StayRange 14), so the character is held on the bahay through the movement lock
--- Admin Abuse tab (Ang Pao Rain + Gift Rain collectors, Piso Deals / shop / merchant deal buyers), verified from
--- GiftRainController / SantaSleighController / PisoController / ShopController / MerchantController:
---   see the comment above api.AdminAbuse for the remotes, record shape and the confirm flow
--- Auto claim Santa gift (Karinderya tab, Gifts section): hops to <plot>.SantaGifts.OpenGiftAnchor and opens the waiting Santa Bubbles
---   gifts, verified in the live game; details above api.SantaGift
 
--- Auto quest tab (Quests): claims finished quests/chests and does the open quests; details above CONFIG.AutoQuest further down
--- Events tab (Protect the Christmas Tree), verified from MeleeWeapon / ProtectXmasConfig and the live game:
---   tool "CandyCane"; swing = NPCRemotes.RunawaySwing("CandyCane", guid); hit = ProtectXmasRemotes.Hit(goblin, "melee", "CandyCane", guid)
---   one swing hits every goblin in an 8x6x10 box 4 studs ahead (2 damage each, goblins have 20 HP); the server's swing cooldown is not known and is tuned live
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -131,12 +8,11 @@ local env = (getgenv and getgenv()) or _G
 if env.KarinderyaWorkers then
     pcall(env.KarinderyaWorkers.Destroy or env.KarinderyaWorkers.StopAll)
 end
--- the standalone collector is now part of this script; stop its old copy if it is still running
+
 if env.KarinderyaAngpao and env.KarinderyaAngpao.Stop then
     pcall(env.KarinderyaAngpao.Stop)
 end
 
--- the standalone auto carol and its separate perfect-tap script are now part of this script (Auto carol); stop old copies
 for _, standaloneName in ipairs({"AutoCarol", "CarollingAutoPerfect"}) do
     local standalone = env[standaloneName]
     if type(standalone) == "table" and type(standalone.Destroy) == "function" then
@@ -144,7 +20,6 @@ for _, standaloneName in ipairs({"AutoCarol", "CarollingAutoPerfect"}) do
     end
 end
 
--- A replaced copy may still be finishing a task; it must not touch the character or tools afterwards.
 local generation = (env.KarinderyaWorkersGeneration or 0) + 1
 env.KarinderyaWorkersGeneration = generation
 local function isStale()
@@ -152,35 +27,34 @@ local function isStale()
 end
 
 local CONFIG = {
-    AutoStart = false, -- v131: nothing auto-starts on load (user request); toggle features manually
+    AutoStart = false, 
     Reroll = {
-        Enabled = false,          -- auto-start on load; off by default because it spends Cash (use the UI switch)
-                                  -- once switched on it keeps watching: it rerolls and hires again every time a ticked Role's shift ends
-        Roles = {Dishwasher = true}, -- checklist in the Workers tab: every ticked role gets a worker of the chosen rarity
-        Rarity = "Mythical",      -- chosen in the Workers tab dropdown; rolls continue until a worker of this rarity is in the pool
-        -- true  = keep rolling until the pool contains a worker of the chosen rarity
-        -- false = keep rolling until the pool is non-empty and contains none of it
+        Enabled = false,          
+                                  
+        Roles = {Dishwasher = true}, 
+        Rarity = "Mythical",      
+        
         StopWhenPresent = true,
-        AutoHire = true,           -- hire the best rarity worker into every free ticked role
-        MaxRolls = 200,            -- hard cap per rolling cycle (reset after every hire); cost rises about 100 per roll in a streak
-        MaxRollCost = 20000,       -- pause (and retry) while one roll costs more than this
-        MinCashReserve = 0,        -- spend all cash: rolls are never blocked by a cash floor
+        AutoHire = true,           
+        MaxRolls = 200,            
+        MaxRollCost = 20000,       
+        MinCashReserve = 0,        
         RollDelayMin = 0.6,
         RollDelayMax = 1.2,
-        SettleWait = 0.6,          -- pause after a roll before reading the pool
+        SettleWait = 0.6,          
         MaxErrors = 5,
-        MaxUnchangedRolls = 4,     -- abort if the pool never changes after rolls
-        WatchPoll = 4,             -- seconds between pool checks while a ticked Role is on shift (worker events wake it earlier)
-        EmptyPoolPoll = 3,         -- seconds between checks while no worker is available to hire
-        HireRetryDelay = 15,       -- pause after a hire the server refused
-        PauseRetryDelay = 20,      -- pause before retrying when Cash or the roll cost blocks a roll
+        MaxUnchangedRolls = 4,     
+        WatchPoll = 4,             
+        EmptyPoolPoll = 3,         
+        HireRetryDelay = 15,       
+        PauseRetryDelay = 20,      
     },
     WakeBot = {
         Enabled = true,
         WeaponName = "Pan",
-        StandDistance = 3,         -- studs from the worker; the hit box reaches about 9 studs ahead
+        StandDistance = 3,         
         PollInterval = 0.25,
-        SwingGap = 0.6,            -- the game's swing cooldown is 0.5s
+        SwingGap = 0.6,            
         MaxSwingsPerWorker = 6,
         WakeConfirmTimeout = 1.2,
         ReturnToOrigin = true,
@@ -188,397 +62,389 @@ local CONFIG = {
     },
     Angpao = {
         Enabled = true,
-        Mode = "teleport",        -- "teleport" = one-step jump onto each angpao, "tween" = paced movement at MoveSpeed
+        Mode = "teleport",        
         FolderName = "AngpaoLocal",
         NamePattern = "^Angpao%d+$",
-        MoveSpeed = 150,          -- studs/second, only used in tween mode
+        MoveSpeed = 150,          
         SpeedJitter = 0.2,
-        StandOffset = Vector3.new(0, 3, 0), -- the server counts a pickup within 12 studs (radius 6 + slack 6) of its own copy of the position
-        SettleTime = 0.25,        -- pause after the jump so the server sees the new position (raised on high ping and after every "still syncing" refusal)
-        MaxSettleTime = 0.8,      -- upper bound for that ping-based pause
-        SendCollect = true,       -- send CollectAngpao ourselves once the position has synced, instead of waiting for the game's 0.4s retry
-        ConfirmTimeout = 0.15,    -- session 35: seconds to wait for the server to consume the pickup after each send (was 0.35; resend cadence now)
-        MaxSends = 10,            -- session 35: sends per angpao before it is skipped (was 3; sends are cheap, sync refusals don't count)
-        ReturnToOrigin = true,    -- put the character back where it was when the collecting turn began
-        MaxSessionSeconds = 2.0,  -- one collecting turn never holds the movement lock longer than this (checked between pickups)
-        SessionGap = 0.05,        -- session 35: pause between turns (was 0.15)
-        MovementTimeout = 8,      -- seconds to wait for a free turn (session 24: the collector goes before the kitchen work)
-        IdlePoll = 0.1,           -- session 35: poll interval when nothing is spawned (was 0.25)
-        SkipSeconds = 20,         -- ignore a stuck angpao for this long
-        MaxStepDt = 0.1,          -- tween mode: clamp the frame delta so lag spikes never become big jumps
+        StandOffset = Vector3.new(0, 3, 0), 
+        SettleTime = 0.25,        
+        MaxSettleTime = 0.8,      
+        SendCollect = true,       
+        ConfirmTimeout = 0.15,    
+        MaxSends = 10,            
+        ReturnToOrigin = true,    
+        MaxSessionSeconds = 2.0,  
+        SessionGap = 0.05,        
+        MovementTimeout = 8,      
+        IdlePoll = 0.1,           
+        SkipSeconds = 20,         
+        MaxStepDt = 0.1,          
     },
     Plot = {
-        Mode = "own",            -- which karinderya every feature works in: "own" = the plot I own, "hired" = the plot I am hired at (LocalPlayer attribute WorkPlot), "both" = alternate between the two in time slices
-        Active = "own",          -- "both" mode only: which plot the features work in right now (set by the plot scheduler)
-        SliceSeconds = 30,       -- "both" mode: seconds spent in one plot before switching to the other
+        Mode = "own",            
+        Active = "own",          
+        SliceSeconds = 30,       
     },
     Calm = {
-        Enabled = true,           -- Session 20: calm movement (no bouncing). false = every feature behaves exactly as before
-        ReturnDelay = 4.0,        -- a trip no longer jumps back to its starting spot right away: the character waits where the trip left it and goes home once no feature has moved it for this many seconds (trips in between continue from there, so the A -> B -> A -> B hopping is gone)
-        ChainRadius = 6,          -- the character counts as "still where the last trip left it" within this many studs; further away = you moved it yourself: no jump home, your new spot becomes home
-        LandOnFloor = true,       -- stand where a 3-stud hover above a prompt / pickup would land instead of dropping onto it (the visible drop after every jump)
-        AngpaoBatch = 3,          -- far ang pao are fetched in ONE trip once this many are waiting (0 = old behaviour: one long round trip per ang pao)
-        AngpaoNear = 30,          -- ang pao this close to the character are picked up right away
-        AngpaoSession = 60,       -- session 30: a flush trip sweeps EVERY map angpao before anything else normal runs; this is only a safety cap (the turn still ends when none are left, or a live rain/goblin hard-locks)
+        Enabled = true,           
+        ReturnDelay = 4.0,        
+        ChainRadius = 6,          
+        LandOnFloor = true,       
+        AngpaoBatch = 3,          
+        AngpaoNear = 30,          
+        AngpaoSession = 60,       
     },
     Shop = {
-        CallTimeout = 10,         -- seconds to wait for a shop reply
-        BuyDelay = 0.15,          -- pause between two purchases
-        MaxWait = 60,             -- longest sleep between shop checks (the restock timer and the ShopRestocked event wake it earlier)
-        RetryDelay = 10,          -- pause after a refused purchase or when the shop does not answer
-        PoorPoll = 10,            -- pause while there is not enough Cash for the next item
-        -- These spend Cash, so they are never started on load; switch them on in the Shop tab.
-        Paints = {Selected = false, Items = {}},    -- Items[key] = true for the paints ticked in the Shop tab (PaintConfig keys)
-        Materials = {Selected = false, Items = {}}, -- Items[key] = true for the materials ticked in the Shop tab (MaterialConfig keys)
-        Tables = {Selected = false, Items = {}},    -- Items[key] = true for the tables ticked in the Shop tab (TableConfig keys that the shop sells)
-        Chairs = {Selected = false, Items = {}},    -- Items[key] = true for the chairs ticked in the Shop tab (ChairConfig keys that the shop sells)
+        CallTimeout = 10,         
+        BuyDelay = 0.15,          
+        MaxWait = 60,             
+        RetryDelay = 10,          
+        PoorPoll = 10,            
+        
+        Paints = {Selected = false, Items = {}},    
+        Materials = {Selected = false, Items = {}}, 
+        Tables = {Selected = false, Items = {}},    
+        Chairs = {Selected = false, Items = {}},    
     },
     Trident = {
         Enabled = true,
-        Scope = "all",            -- which runaways to catch: "own" = only runaways from my karinderya, "own_hired" = mine + the karinderya I am hired at (LocalPlayer WorkPlot), "all" = every runaway in the server
-        WeaponName = "FinalTrident", -- weapon used in throw mode
-        Mode = "auto",             -- "throw" = throw the weapon at the runaway, "swing" = run up behind it and swing a melee weapon, "auto" = pick swing or throw per runaway from the weapons you own
-        SwingWeaponName = "Pan",   -- weapon used in swing mode (a melee weapon that swings; throw-only weapons are refused)
-        SwingStandBehind = 2.5,    -- studs behind the runaway (along its run direction) to stand while swinging; the swing box reaches 9 studs ahead
-        SwingGap = 0.6,            -- seconds between swings (the game's own swing lock is 0.5s)
-        SwingSettle = 0.2,         -- pause after the first move so the server sees the position before the first swing
-        SwingTick = 0.05,          -- seconds between re-placements next to the runaway
-        SwingMaxSeconds = 20,      -- give up on one runaway after this long
-        ThrowSpeed = 65,           -- fallback; the real value is read from ThrowWeaponConfig
-        AimSafetyAngleDeg = 4,     -- the game only locks onto a runaway within 8 degrees of the aim line
-        Teleport = true,           -- teleport to the throw spot (no tween)
-        -- Open spot outside the karinderya to wait at. nil = pick the most open, roofless spot with a clear line
-        -- of sight around the runaway automatically. Set it with api.Trident.SetWaitPosition() or the UI button.
+        Scope = "all",            
+        WeaponName = "FinalTrident", 
+        Mode = "auto",             
+        SwingWeaponName = "Pan",   
+        SwingStandBehind = 2.5,    
+        SwingGap = 0.6,            
+        SwingSettle = 0.2,         
+        SwingTick = 0.05,          
+        SwingMaxSeconds = 20,      
+        ThrowSpeed = 65,           
+        AimSafetyAngleDeg = 4,     
+        Teleport = true,           
+        
         WaitPosition = nil,
-        StandDistance = 18,        -- studs from the runaway when the spot is picked automatically
-        ThrowRange = 50,           -- only throw while the runaway is this close (the game's lock-on range is 60)
-        SettleAfterTeleport = 0.7, -- seconds to let the new position sync to the server before the first throw
-        ReleaseTimeout = 1.4,      -- seconds to wait for the throw animation to release
-        ThrowRetryDelay = 0.15,    -- pause after a throw that was not released
-        MaxSpamSeconds = 25,       -- stop throwing at one runaway after this long
-        WaitForRunawaySeconds = 30,-- give up when the runaway never comes within ThrowRange
+        StandDistance = 18,        
+        ThrowRange = 50,           
+        SettleAfterTeleport = 0.7, 
+        ReleaseTimeout = 1.4,      
+        ThrowRetryDelay = 0.15,    
+        MaxSpamSeconds = 25,       
+        WaitForRunawaySeconds = 30,
         PollInterval = 0.15,
         ReturnToOrigin = true,
         RestorePreviousTool = true,
         SkipSeconds = 10,
-        LineOfSight = true,        -- check the throw path before every throw; when a wall or a customer is in the way, move to a spot with a clear path
-        RepickAfterMisses = 3,     -- released throws that did not catch the runaway before a new spot is picked
-        ThrowThroughNpc = false,   -- session 21: false = a customer/worker in the path blocks the throw like a wall; true = throw anyway after 2 repositions
-        ReleaseLead = 0.4,         -- session 21: seconds the throw animation takes to release; the path is also checked to where the runaway will be
-        ObstructedFraction = 0.7,  -- session 21: a projectile that ends before this fraction of the distance (runaway still alive) counts as blocked and forces a new spot
-        AutoUseHeld = true,        -- Auto mode uses the weapon you are HOLDING: swing form swings, throw form throws (Lightning Fork swings normally and throws once transformed); false = old behaviour, Auto chooses from the weapons you own
-        AutoFallbackOwned = false, -- Auto with nothing usable in hand: false = equip and swing FallbackWeaponName (the default Pan), true = choose one from the weapons you own like before
-        FallbackWeaponName = "Pan", -- Auto with nothing in hand (or a tool that cannot catch): this weapon is equipped and swung
+        LineOfSight = true,        
+        RepickAfterMisses = 3,     
+        ThrowThroughNpc = false,   
+        ReleaseLead = 0.4,         
+        ObstructedFraction = 0.7,  
+        AutoUseHeld = true,        
+        AutoFallbackOwned = false, 
+        FallbackWeaponName = "Pan", 
     },
     Kitchen = {
         Enabled = true,
-        AssignCustomers = true,    -- auto-start flag for "Auto assign": seats the front customer remotely; no need to be near the counter (the UI has its own switch)
-        DeliverFood = true,        -- auto-start flag for "Auto serve": collects finished dishes in batches and serves them to their tables (the UI has its own switch)
-        CounterPoll = 1.0,         -- fallback counter check when no counter event arrives
-        AssignRetryDelay = 2.0,    -- pause before retrying a customer the server refused or that lacks ingredients
-        AssignReplyTimeout = 2.0,  -- seconds to wait for the server's answer to an assignment
-        BatchWindow = 3.0,         -- wait for dishes that finish within this many seconds before going to collect
-        MaxDishWait = 4.0,         -- a finished dish is never left waiting longer than this
-        ReadyMargin = 0.25,        -- extra wait after a dish's predicted finish time
-        ReadyGrace = 1.0,          -- stop waiting for a dish this long after its predicted finish
-        SettleTime = 0.15,         -- session 33: pause after a teleport so the server sees the new position (was 0.2; stands are the hot path for scoop/serve/dirty pickups)
-        FireGap = 0.05,            -- pause between prompts fired from one stop
-        StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the first prompt of a stop
-        PromptReach = 4.5,         -- prompts this close to a stop's anchor are fired from the same stop (kept small so trips never fire the chiller's Get prompt by accident)
-        MaxPasses = 3,             -- retries of the pick-up and serve phases inside one trip
-        TripCooldown = 1.5,        -- pause after a trip that achieved nothing
-        MovementTimeout = 4,       -- seconds to wait for the other movement features before skipping a turn
+        AssignCustomers = true,    
+        DeliverFood = true,        
+        CounterPoll = 1.0,         
+        AssignRetryDelay = 2.0,    
+        AssignReplyTimeout = 2.0,  
+        BatchWindow = 3.0,         
+        MaxDishWait = 4.0,         
+        ReadyMargin = 0.25,        
+        ReadyGrace = 1.0,          
+        SettleTime = 0.15,         
+        FireGap = 0.05,            
+        StandOffset = Vector3.new(0, 3, 0), 
+        PromptReach = 4.5,         
+        MaxPasses = 3,             
+        TripCooldown = 1.5,        
+        MovementTimeout = 4,       
         PollInterval = 0.1,
         ReturnToOrigin = true,
-        MaxSettleTime = 0.8,       -- upper bound of the ping-based pause after a teleport (never below SettleTime)
-        NaturalStand = true,       -- pick dishes up from the counter standing on the floor next to it, facing the dish (false = old: hover StandOffset above the dish)
-        HomeOnRefuse = true,       -- serving only: when the server answers "Movement is still syncing", teleport to the plot spawn, come back and resend
-        HomeRetries = 2,           -- home round trips at one stop before it is left to the next pass
-        LandOnFloor = true,        -- serving: stand where the 3-stud hover above a prompt would land instead of dropping onto it (false = old hover)
-        StayIfInReach = true,      -- serving/pickup: do not jump again while already standing in reach of the whole stop
-        InPlaceRetries = 1,        -- "Movement is still syncing" at a stop: wait and resend in place this many times before the home round trip
-        ServeSkipSeconds = 4,      -- a Serve prompt still enabled after every pass is left alone this long (stops endless re-trips to one table)
-        HomeWait = 0.35,           -- minimum seconds spent at home before going back
+        MaxSettleTime = 0.8,       
+        NaturalStand = true,       
+        HomeOnRefuse = true,       
+        HomeRetries = 2,           
+        LandOnFloor = true,        
+        StayIfInReach = true,      
+        InPlaceRetries = 1,        
+        ServeSkipSeconds = 4,      
+        HomeWait = 0.35,           
     },
     Softdrink = {
         Enabled = true,
-        GiveGap = 0.25,            -- minimum seconds between two Give calls for the same flavor
-        ReplyTimeout = 5,          -- a Give with no answer for this long is abandoned (the server can hang on it)
-        RetryDelay = 1.5,          -- first pause after a refused or unanswered Give; doubles per failure up to MaxRetryDelay
+        GiveGap = 0.25,            
+        ReplyTimeout = 5,          
+        RetryDelay = 1.5,          
         MaxRetryDelay = 10,
-        Poll = 0.5,                -- fallback check when no order event arrived
+        Poll = 0.5,                
     },
     Ihaw = {
         Enabled = true,
-        Ingredient = "IhawBundle", -- one is used per cook
-        StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the grill's prompt part (the prompt reaches about 8 studs)
-        SettleTime = 0.2,          -- pause after the teleport so the server sees the new position
-        FireGap = 0.1,             -- pause after each cook
-        ConfirmTimeout = 1.5,      -- seconds to wait for the grill to take the order (prompt turns off, bundle used)
-        Linger = 2.0,              -- stay at the grill this long after a cook in case the next order is already coming
+        Ingredient = "IhawBundle", 
+        StandOffset = Vector3.new(0, 3, 0), 
+        SettleTime = 0.2,          
+        FireGap = 0.1,             
+        ConfirmTimeout = 1.5,      
+        Linger = 2.0,              
         MaxCooksPerTrip = 8,
-        MovementTimeout = 4,       -- seconds to wait for the other movement features before skipping a turn
-        RetryDelay = 2.0,          -- pause after a trigger the grill ignored, or when out of bundles
-        Poll = 0.5,                -- fallback check when the prompt did not change
+        MovementTimeout = 4,       
+        RetryDelay = 2.0,          
+        Poll = 0.5,                
         ReturnToOrigin = true,
     },
     ManualCook = {
-        Enabled = true,            -- drives the manual-mode stove automatically (the Karinderya tab has the switch)
-        RefillBelow = 5,           -- cook a menu when one of its display dishes has fewer servings than this
-        UseSilog = true,           -- cook MenuSilog (needs kanin) as well as MenuLugaw
-        KaninMin = 10,             -- MenuSilog refuses to start with less kanin than this (the game's own check)
-        RiceBelow = 20,            -- cook kanin in the rice cooker when the pot is below this and silog is wanted
-        RiceSeconds = 20,          -- the rice cooker's own timer (ManualCookingConfig.RiceCooker.Seconds)
-        -- Session 22: the cooker's holds only register while the cooker is inside the camera's
-        -- view (cookKanin used to turn the character only, so a camera left looking elsewhere
-        -- still missed the add-rice/water holds). Now the camera is locked behind the character
-        -- facing the cooker from the first press until the pot reaches Cooking, and returned
-        -- then - the same borrow/return mechanism a wash trip uses. Enabled = false brings back
-        -- the old behaviour.
+        Enabled = true,            
+        RefillBelow = 5,           
+        UseSilog = true,           
+        KaninMin = 10,             
+        RiceBelow = 20,            
+        RiceSeconds = 20,          
+        
         RiceCamera = {Enabled = true, Back = 6.5, Height = 4.0, Settle = 0.25},
-        CookCooldown = 1.0,        -- pause between two menu sessions so other features get a movement turn
-        Poll = 0.3,                -- session 33: seconds between stock checks while nothing needs cooking (was 0.75)
-        MovementTimeout = 5,       -- seconds to wait for a free movement turn before skipping
-        ActionGap = 0.15,          -- pause between two fired cooking actions (chops are capped at 8/s by the game)
-        StirGap = 0.4,             -- minimum seconds between two Stir actions (the game caps stirs at 3/s)
-        CookStirGap = 0.45,        -- seconds between Stir actions while a Cook step runs (food burns if left alone). v102: was 0.75 - ManualCookingConfig.Burn Grace is only 4s at heat 3 / 7s at heat 2, and interleaves/loop latency ate the margin; game stir cap is 3/s so 0.45s stays legal
-        CookExactHeat = true,      -- v102: during Cook steps set heat to exactly MinHeat (preceding Heat steps often leave HIGH=3: burn 11/s, grace 4s; at MinHeat burn is 3-6/s with 7-10s grace - slower step, far less burn toward the 70 scorch threshold). false = old at-least-MinHeat behaviour
-        StepStall = 6.0,           -- re-send a step's actions when it has not advanced for this long
-        MaxSessionSeconds = 200,   -- hard cap for one menu session; beyond this the session is discarded
-        CarryTimeout = 15,         -- seconds to finish putting a finished pot down on the display
-        StoveStandDistance = 3,    -- studs from the stove's Spawn part to stand at (the prompt side)
-        StoveFallback = "slot1",   -- stove slot used when ManualCookingConfig.StoveSlot cannot pick one
-        StartRetryDelay = 6.0,     -- pause after the server refuses to start a menu (missing ingredients, no kanin)
-        Scoop = true,              -- scoop plates for seated customers and serve them (manual mode needs this: nobody eats from the display by itself)
-        Bussing = true,            -- pick up dirty dishes (up to DirtyCarryMax at once) and carry them to the sink
-        LugawMulti = 6,            -- lugaw plates can be carried several at once
-        PlateCarryMax = 6,         -- plates carried at once (lugaw and silog stack per waiter still needing one)
-        DirtyCarryMax = 10,        -- session 32: hands-full cap. Session 27's 99 sentinel over-grabbed: it kept trying pickups with visibly full hands (wasted table trips + 0.45s refusals). 10 = most ever verified held (user manually held 10 on main; script held 5+; no numeric limit exists in client scripts, server-side only). At 10 bussTurn breaks straight to the sink deposit; failStreak backstop still deposits if the server refuses earlier.
-        ScoopFailCooldown = 12,    -- seconds to skip a dish after a scoop gave no plate (refusals are usually transient, so retry soon)
-        ServeGap = 0.1,            -- pause between two scoop/serve turns so other features get movement turns
+        CookCooldown = 1.0,        
+        Poll = 0.3,                
+        MovementTimeout = 5,       
+        ActionGap = 0.15,          
+        StirGap = 0.4,             
+        CookStirGap = 0.45,        
+        CookExactHeat = true,      
+        StepStall = 6.0,           
+        MaxSessionSeconds = 200,   
+        CarryTimeout = 15,         
+        StoveStandDistance = 3,    
+        StoveFallback = "slot1",   
+        StartRetryDelay = 6.0,     
+        Scoop = true,              
+        Bussing = true,            
+        LugawMulti = 6,            
+        PlateCarryMax = 6,         
+        DirtyCarryMax = 10,        
+        ScoopFailCooldown = 12,    
+        ServeGap = 0.1,            
     },
     SantaGift = {
-        Enabled = true,           -- opens the Santa Bubbles gifts at the signage (free); the Karinderya tab has the switch
-        MinGifts = 1,             -- start a trip when at least this many gifts wait (the prompt text shows the count)
-        StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the gift anchor (the prompt reaches 9 studs)
-        SettleTime = 0.2,         -- pause after the hop so the server sees the new position
-        FireGap = 0.08,           -- pause after each gift (v101: was 0.15)
-        ConfirmTimeout = 1.0,     -- seconds to wait for SantaGiftOpened after a trigger (v101: was 2.0 - the event lands in well under 1s when it pays)
-        TextSettle = 0.5,         -- longest wait for the prompt text to show the new count before the next trigger
-        MaxClaimsPerTrip = 10,    -- the game keeps at most 10 gifts waiting (SantaGiftConfig.MaxGifts)
-        MovementTimeout = 6,      -- seconds to wait for the other movement features before skipping a turn (v101: was 4 - gifts expire in 600s, better to queue than skip)
-        RetryDelay = 1.5,         -- pause after a trigger the gift ignored (v101: was 3.0)
-        Poll = 0.25,              -- seconds between looks at the gift prompt (v101: was 1.0 - claim latency is now dominated by the hop, not the poll)
+        Enabled = true,           
+        MinGifts = 1,             
+        StandOffset = Vector3.new(0, 3, 0), 
+        SettleTime = 0.2,         
+        FireGap = 0.08,           
+        ConfirmTimeout = 1.0,     
+        TextSettle = 0.5,         
+        MaxClaimsPerTrip = 10,    
+        MovementTimeout = 6,      
+        RetryDelay = 1.5,         
+        Poll = 0.25,              
         ReturnToOrigin = true,
-        TrackAngpao = true,       -- v101: accumulate ampao earned from SantaGiftOpened rewards into stats.santaGift.angpao
-        BurstFires = 1,           -- v102 duplicate-open TEST knob: fires per gift inside one trip (keep 1 unless testing - >1 bursts the same prompt to see if the server ever pays twice for one gift; the movement-locked trip positioning makes the test valid, unlike raw teleports which other loops snap back)
-        FurnitureAuditOnStart = true, -- v101: log placed tables/chairs + total stars on Start (measure the low-tier -> more-bubbles effect instead of guessing)
+        TrackAngpao = true,       
+        BurstFires = 1,           
+        FurnitureAuditOnStart = true, 
     },
     AssignFilter = {
-        AssignAll = false,     -- v132: OFF by default too (both modes off = assign no NPCs until enabled)
-        SelectedOnly = false,  -- v130: ON = assign only Templates-checked fronts, reject the rest; both off = assign no NPCs
-        Templates = {},        -- v126: [TemplateName] = true to assign (defaults all-unchecked)
+        AssignAll = false,     
+        SelectedOnly = false,  
+        Templates = {},        
     },
     Grocery = {
         Enabled = true,
-        -- every ingredient and softdrink in IngredientsConfig is kept stocked: refilled to its cap as soon as its stock is
-        -- at or below BuyAtPercent. A purchase is one remote call, so no menu and no trip to the grocery.
+        
         All = true,
-        -- per-item override on top of All: Items.Rice = false skips it, Items.Kola = true forces it (when All = false)
+        
         Items = {},
         BuyAtPercent = 50,
-        MinCashReserve = 0,        -- never buy if Cash would drop below this
+        MinCashReserve = 0,        
         MaxUnitsPerBuy = 20,
-        MaxConcurrent = 3,         -- purchases in flight at once (lowest stock first, the rest follow as these finish)
-        ReplyTimeout = 5,          -- a buy with no answer for this long is abandoned
-        RetryDelay = 1.5,          -- first pause after a refused or unanswered buy; doubles per failure up to MaxRetryDelay
+        MaxConcurrent = 3,         
+        ReplyTimeout = 5,          
+        RetryDelay = 1.5,          
         MaxRetryDelay = 15,
-        SettleLock = 2,            -- after a buy, wait this long for the stock value to update before buying the same item again
-        Poll = 1.0,                -- fallback check when no stock change arrived
+        SettleLock = 2,            
+        Poll = 1.0,                
     },
     Garbage = {
         Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to a prompt part (pickup reaches 8 studs, truck prompt 10)
-        SettleTime = 0.2,          -- pause after a teleport so the server sees the new position
-        ArriveMargin = 0.5,        -- the truck drives in for DriveDuration seconds; throws are refused until it has parked
-        PromptTimeout = 1.5,       -- seconds to wait for a prompt to become enabled (the game refreshes them every 0.5s)
-        ConfirmTimeout = 1.0,      -- seconds to wait for the hand state to change after a trigger
-        MaxBagsPerTrip = 8,        -- the game never has more than 5 bags
-        MaxMisses = 2,             -- failed pickups or throws before the trip is given up
-        MovementTimeout = 4,       -- seconds to wait for the other movement features before skipping a turn
-        RetryDelay = 2.0,          -- pause after a trip that achieved nothing
+        StandOffset = Vector3.new(0, 3, 0), 
+        SettleTime = 0.2,          
+        ArriveMargin = 0.5,        
+        PromptTimeout = 1.5,       
+        ConfirmTimeout = 1.0,      
+        MaxBagsPerTrip = 8,        
+        MaxMisses = 2,             
+        MovementTimeout = 4,       
+        RetryDelay = 2.0,          
         Poll = 0.5,
         ReturnToOrigin = true,
     },
     Wash = {
         Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0), -- legacy stand spot (world offset from the Wash prompt part); only used when StandPose is nil
-        -- Session 11: stand spot + camera measured live from the user's own pose at the sink (hired karinderya sink, camera zoom ~3 studs).
-        -- Offsets are in the PROMPT PART's own space, so they follow the sink on any plot. StandPose = nil brings back the old spot.
-        StandPose = {Offset = Vector3.new(-3.79, 0.59, -0.08)}, -- stands here, level with the floor, facing the prompt part
-        -- Session 22: the shoulder shot (see Camera below) is the ONLY wash camera. The fallback
-        -- poses were removed on request; a hold is never started while that shot cannot be placed.
-        AimSettle = 0.25,          -- seconds the camera stays on the new aim before the hold begins (prompt visibility updates per frame)
-        -- Session 18: the camera of a wash trip is a third-person "shoulder" shot (behind and above the character, sink in frame)
-        -- instead of a first-person view into the sink wall. Distances are studs from the stand spot; Side is to the character's right.
-        -- Session 22: the camera never switches to another view. When a wall is in the way the shot is pulled in, and when every
-        -- side would be under MinDistance the same shot is used closer in. Enabled = false switches washing off (no other mode).
+        StandOffset = Vector3.new(0, 3, 0), 
+        
+        StandPose = {Offset = Vector3.new(-3.79, 0.59, -0.08)}, 
+        
+        AimSettle = 0.25,          
+        
         Camera = {Enabled = true, Back = 6.5, Height = 3.0, Side = 2.2, FocusAhead = 1.5, FocusUp = 0.8, MinDistance = 3.5, TweenIn = 0.35},
-        SettleTime = 0.2,          -- pause after the teleport so the server sees the new position
-        BeginConfirm = 1.0,        -- seconds to wait for PromptButtonHoldBegan after a hold was requested
-        MaxBeginAttempts = 4,      -- holds that did not register before the trip is given up
-        StartDelay = 4.0,          -- dishes must be waiting this long before a trip starts, so one trip washes a batch
+        SettleTime = 0.2,          
+        BeginConfirm = 1.0,        
+        MaxBeginAttempts = 4,      
+        StartDelay = 4.0,          
         HoldPoll = 0.1,
-        MaxWashSeconds = 120,      -- hard cap for one trip
-        ProgressTimeout = 3.0,     -- session 21/26: seconds without progress before a hold is restarted - progress = dish counter moved, or (counter-dead setups) the game's Sponge never appeared
-        MaxStalls = 6,             -- session 21/26: stalled holds before the trip is given up (counter-dead mode: only sponge-less holds count as stalls)
-        MovementTimeout = 4,       -- seconds to wait for the other movement features before skipping a turn
-        RetryDelay = 2.0,          -- pause after a trip that could not start a hold
+        MaxWashSeconds = 120,      
+        ProgressTimeout = 3.0,     
+        MaxStalls = 6,             
+        MovementTimeout = 4,       
+        RetryDelay = 2.0,          
         Poll = 0.25,
         ReturnToOrigin = true,
     },
     Carol = {
         Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the bahay part
-        SettleTime = 0.4,          -- pause after the teleport so the server sees the new position
-        MaxPromptAttempts = 4,     -- prompt triggers (instant, hold, instant, hold) before a bahay is given up
-        StartWait = 1.5,           -- seconds to wait for the Start event after each trigger
-        ResultWait = 15,           -- seconds after the last note to wait for the server's Result
-        MaxSongSeconds = 90,       -- upper bound when the Start payload could not be read
-        AfterSongWait = 1.0,       -- pause after a song so the server updates the finished list
-        FailCooldown = 20,         -- skip a bahay this long after a song that earned nothing
-        NoStartCooldown = 30,      -- skip a bahay this long when its prompt never started a song
-        GuardRadius = 5,           -- while singing, the character is put back when something pulls it further than this
-        MovementTimeout = 30,      -- seconds to wait for a free turn (a song needs the character to stay put)
+        StandOffset = Vector3.new(0, 3, 0), 
+        SettleTime = 0.4,          
+        MaxPromptAttempts = 4,     
+        StartWait = 1.5,           
+        ResultWait = 15,           
+        MaxSongSeconds = 90,       
+        AfterSongWait = 1.0,       
+        FailCooldown = 20,         
+        NoStartCooldown = 30,      
+        GuardRadius = 5,           
+        MovementTimeout = 30,      
         Poll = 1.0,
-        ReturnToOrigin = true,     -- put the character back where it was before the song
+        ReturnToOrigin = true,     
     },
     Events = {
-        Xmas = {                   -- Protect the Christmas Tree: Candy Cane against the goblins
-            Enabled = true,        -- session 24: on by default so the fight starts by itself and takes the character the moment goblins spawn (movement priority -1: only the Ang Pao Rain outranks it)
-            WeaponName = "CandyCane", -- Backpack tool name, also the weapon key the game sends with every swing
-            PreferCaneV2 = true,     -- v151: legacy field, no longer gates anything - cane tier is always auto-detected from CaneTier (V1/V2/V3 twirl windows + V3 guns, see the fight loop)
-            Method = "auto",       -- auto = direct swing + hit messages, falls back to the game's own swing; fast = direct only; native = game's own swing only
-            Region = "learn",      -- learn = hit goblins at any distance and learn from their HP which distances the server accepts, stand at the tree;
-                                   -- game = the game's 8x6x10 box in front of you; radius = hit everything within Reach (unverified on the server)
-            Rings = {10, 20, 40, 80, 160}, -- horizontal distance bands (studs) the learner judges separately; the last band is everything beyond
-            MinSamples = 8,        -- goblins judged in a band before it counts as open or closed
-            ProbeEvery = 8,        -- every Nth swing a few goblins in closed bands are hit again, in case the server accepts them now
-            AutoTune = true,       -- shorten the swing interval while the goblins keep losing HP, lock on the last interval that worked
-            SwingInterval = 0.5,   -- start interval (auto-tune) or fixed interval; the game's own swing is limited to one per 0.5s
+        Xmas = {                   
+            Enabled = true,        
+            WeaponName = "CandyCane", 
+            PreferCaneV2 = true,     
+            Method = "auto",       
+            Region = "learn",      
+                                   
+            Rings = {10, 20, 40, 80, 160}, 
+            MinSamples = 8,        
+            ProbeEvery = 8,        
+            AutoTune = true,       
+            SwingInterval = 0.5,   
             MinInterval = 0.08,
             MaxInterval = 1.0,
-            VerdictSample = 6,     -- swings judged per tuner step
-            HitDelays = {0.35, 0.2, 0}, -- seconds between the swing message and the hit messages; Auto tries them in this order (0.35 = the game's own SwingLandAt)
-            NativeInterval = 0.1,  -- how often the game's own swing is requested (the game ignores a request while a swing plays)
-            ShootV3 = true,        -- v150: tier>=3 GunsOut - also fire the SnowPistol guns (native Activate, Mouse.Hit-aimed, splash) on their own cooldown
-            ShootInterval = 0.45,  -- v150: SnowPistol cooldown (ThrowWeaponConfig.SnowPistol.cooldown; the game also gates internally)
-            ShootRange = 160,      -- v150: max distance to a pistol target cluster (projectile maxDistance is 200)
-            SplashRadius = 7,      -- v150: ProtectXmasConfig.SplashWeapons.SnowPistol.Radius
-            Reach = 10,            -- radius mode only
-            MaxHitsPerSwing = 60,  -- goblins hit per swing (most useful first)
-            FollowSpeed = 60,      -- session 25: lock-step follow speed (studs/s) while moving along with the followed goblin; no teleport hopping
-            FollowTeleportDistance = 40, -- teleport only when the stand spot is farther than this (first contact / far portal spawn)
-            SettleTime = 0.25,     -- no swing right after a jump, so the server sees the new spot
+            VerdictSample = 6,     
+            HitDelays = {0.35, 0.2, 0}, 
+            NativeInterval = 0.1,  
+            ShootV3 = true,        
+            ShootInterval = 0.45,  
+            ShootRange = 160,      
+            SplashRadius = 7,      
+            Reach = 10,            
+            MaxHitsPerSwing = 60,  
+            FollowSpeed = 60,      
+            FollowTeleportDistance = 40, 
+            SettleTime = 0.25,     
             TreeWeight = 1.5,
-            TreeNear = 30,         -- goblins this close to the tree count TreeWeight
+            TreeNear = 30,         
             MovementTimeout = 3,
-            EndGrace = 3,          -- seconds without goblins before the fight is over
+            EndGrace = 3,          
             IdlePoll = 0.4,
             ReturnToOrigin = true,
         },
     },
     AdminAbuse = {
-        -- Ang Pao Rain (admin command angpaorain): GiftRainRemotes, local parts in Workspace.GiftRainLocal
+        
         Rain = {
-            Enabled = true,
-            StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the ang pao (the server counts a pickup within 6 + 6 slack studs)
-            ClusterRadius = 11,       -- v147: stand coverage radius (effective cap 10.5 = reach 12 - 1.5 margin, see readGameConfig)
-            ResendGap = 0.12,         -- v147: seconds between Collect resend rounds at a stand (measured hop consume ~0.13s; tighter gap only cuts refused-send dead time)
-            StallSeconds = 0.7,       -- v147: leave a stand after this long with no covered gift consumed (leftover covered gifts are parked)
-            AttemptSeconds = 2.5,     -- v147: per-stand hard cap - resend the covered set until consumed/stall or this deadline
-            RepickDelay = 2.5,        -- v146: seconds a gift that survived a full attempt is left alone before it may be picked again (was SkipSeconds=15: rain drops despawn)
-            MaxSessionSeconds = 4,    -- one collecting turn never holds the movement lock longer than this while the event is NOT live
-            ActiveSessionSeconds = 20, -- session 24: while the rain is live one turn sweeps everything that has landed (nothing outranks the rain)
-            SessionGap = 0.05,        -- session 35: pause between turns (was 0.2)
-            MovementTimeout = 8,      -- seconds to wait for a free turn (the rain is movement priority 0: holders step aside for it)
-            IdlePoll = 0.1,           -- session 35: poll interval while nothing has landed (was 0.25)
-            ResyncSeconds = 4,        -- GetGifts resync interval while the rain runs or gifts are known
-            ReturnToOrigin = true,    -- put the character back where it was when the turn began
+            Enabled = false,
+            StandOffset = Vector3.new(0, 3, 0), 
+            ClusterRadius = 11,       
+            ResendGap = 0.12,         
+            StallSeconds = 0.7,       
+            AttemptSeconds = 2.5,     
+            RepickDelay = 2.5,        
+            MaxSessionSeconds = 4,    
+            ActiveSessionSeconds = 20, 
+            SessionGap = 0.05,        
+            MovementTimeout = 8,      
+            IdlePoll = 0.1,           
+            ResyncSeconds = 4,        
+            ReturnToOrigin = true,    
         },
-        -- Gift Rain (admin command giftrain, the Santa sleigh): SantaSleighRemotes, local parts in Workspace.SantaSleighLocal
+        Double = {                  
+            Enabled = false,        
+            Poll = 1,               
+            SettleAfterUse = 1.5,   
+        },
+        
         Gift = {
             Enabled = true,
             StandOffset = Vector3.new(0, 3, 0),
-            ClusterRadius = 11,       -- v147: shared stand coverage (effective cap 10.5, see Rain)
-            ResendGap = 0.12,         -- v147: shared resend cadence (see Rain)
-            StallSeconds = 0.7,       -- v147: shared stall budget (see Rain)
-            AttemptSeconds = 2.5,     -- v147: per-stand hard cap (see Rain)
-            RepickDelay = 2.5,        -- v146: park time after a failed attempt (was SkipSeconds=15)
+            ClusterRadius = 11,       
+            ResendGap = 0.12,         
+            StallSeconds = 0.7,       
+            AttemptSeconds = 2.5,     
+            RepickDelay = 2.5,        
             MaxSessionSeconds = 4,
-            ActiveSessionSeconds = 20, -- session 24: while the sleigh rain is live one turn sweeps everything that has landed
+            ActiveSessionSeconds = 20, 
             SessionGap = 0.2,
-            MovementTimeout = 8,      -- the gift rain is movement priority 0: holders step aside for it
+            MovementTimeout = 8,      
             IdlePoll = 0.25,
             ResyncSeconds = 4,
             ReturnToOrigin = true,
-            ConfirmFallbackExtra = 4, -- Confirm is fired directly only when the game never built its confirm button, this long after the roll time
+            ConfirmFallbackExtra = 4, 
         },
-        -- Piso Deals event: buys every item whose price is at most MaxPrice
+        
         Piso = {
             Enabled = true,
-            MaxPrice = 99,          -- buy anything from 1 up to this price (Piso items are normally 1)
-            CallTimeout = 5,          -- seconds before a shop call is treated as lost
-            BuyDelay = 0.25,          -- pause between purchases
-            MaxFailuresPerItem = 2,   -- refused purchases of one item before it is left alone until the next retry
-            InactivePoll = 10,        -- seconds between checks while the Piso event is not running
-            RetryDelay = 15,          -- pause before retrying after a refused purchase or an unreadable stock
-            MaxWait = 20,             -- longest sleep between stock checks (a PisoRestocked event wakes it earlier)
+            MaxPrice = 99,          
+            CallTimeout = 5,          
+            BuyDelay = 0.25,          
+            MaxFailuresPerItem = 2,   
+            InactivePoll = 10,        
+            RetryDelay = 15,          
+            MaxWait = 20,             
         },
-        -- Regular shop deals: buys every shop item in all six categories priced 1..MaxPrice.
-        -- Tiles become 1 while Workspace.PisoSaleTiles is true, so this also buys the Tiles â‚±1 Sale.
+        
         ShopDeals = {
             Enabled = true,
             MaxPrice = 99,
-            CallTimeout = 5,          -- seconds before a shop call is treated as lost
-            BuyDelay = 0.2,           -- pause between purchases
-            MaxFailuresPerItem = 2,   -- refused purchases of one item before it is left alone until the next retry
-            RetryDelay = 15,          -- pause before retrying after a refused purchase or an unreadable stock
-            MaxWait = 20,             -- longest sleep between stock checks (a ShopRestocked event wakes it earlier)
+            CallTimeout = 5,          
+            BuyDelay = 0.2,           
+            MaxFailuresPerItem = 2,   
+            RetryDelay = 15,          
+            MaxWait = 20,             
         },
-        -- Marcus merchant event: buys every merchant item priced 1..MaxPrice
+        
         MerchantDeals = {
             Enabled = true,
             MaxPrice = 99,
-            CallTimeout = 5,          -- seconds before a shop call is treated as lost
-            BuyDelay = 0.2,           -- pause between purchases
-            MaxFailuresPerItem = 2,   -- refused purchases of one item before it is left alone until the next retry
-            InactivePoll = 10,        -- seconds between checks while the merchant is not here
-            RetryDelay = 15,          -- pause before retrying after a refused purchase or an unreadable stock
-            MaxWait = 20,             -- longest sleep between stock checks (MerchantStockUpdated wakes it earlier)
+            CallTimeout = 5,          
+            BuyDelay = 0.2,           
+            MaxFailuresPerItem = 2,   
+            InactivePoll = 10,        
+            RetryDelay = 15,          
+            MaxWait = 20,             
         },
     },
     SyncGuard = {
         Enabled = true,
-        HidePopups = true,        -- remove the server's "Movement is still syncing" notice from the screen
-        ExtraPerReject = 0.06,    -- session 33: settle time added after each refusal burst (was 0.1)
-        MaxExtra = 0.35,          -- cap of that extra settle time (was 0.5)
-        DecayPerSecond = 0.4,     -- the extra time shrinks again while no refusal arrives (was 0.05 - a spike lingered ~10s on EVERY settle; now ~1s)
-        BumpGap = 0.3,            -- refusals closer together than this count as one burst for the extra time
-        Backoff = 0.12,           -- session 35: wait before resending after a refusal (the refused send is not counted; was 0.25)
-        MaxRejects = 6,           -- refusals of one pickup before it is given up
+        HidePopups = true,        
+        ExtraPerReject = 0.06,    
+        MaxExtra = 0.35,          
+        DecayPerSecond = 0.4,     
+        BumpGap = 0.3,            
+        Backoff = 0.12,           
+        MaxRejects = 6,           
     },
     UI = {
         Enabled = true,
-        Library = "windui",        -- v104: "windui" = WindUI build (full parity, custom UI is the automatic fallback on any WindUI failure); "custom" = hand-built UI only
+        Library = "windui",        
         ToggleKey = Enum.KeyCode.RightShift,
         StartVisible = true,
     },
     AntiAFK = {
         Enabled = true,
-        Interval = 30,            -- seconds between watchdog nudges (5 or more)
-        NudgeOnIdled = true,      -- reset immediately when Roblox warns about idling
-        FallbackInput = true,     -- if VirtualUser is unavailable, tap a harmless key through VirtualInputManager
+        Interval = 30,            
+        NudgeOnIdled = true,      
+        FallbackInput = true,     
     },
 }
 
@@ -595,10 +461,10 @@ local stats = {
     softdrink = {given = 0, failed = 0, status = "idle", last = ""},
     ihaw = {cooked = 0, failed = 0, status = "idle", last = ""},
     manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, status = "idle", last = ""},
-    santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},   -- v101: angpao = total ampao paid by opened gifts this run
+    santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},   
     grocery = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""},
     garbage = {thrown = 0, failed = 0, trucks = 0, status = "idle"},
-    wash = {trips = 0, washed = 0, failed = 0, status = "idle", counterSeen = false}, -- session 26: counterSeen=true once MayorsPermit_DishesWashed has ever moved (watchdog/counting trust it only then)
+    wash = {trips = 0, washed = 0, failed = 0, status = "idle", counterSeen = false}, 
     carol = {songs = 0, notes = 0, perfect = 0, good = 0, reward = 0, failed = 0, status = "idle", last = ""},
     antiAfk = {nudges = 0, status = "off"},
 }
@@ -613,14 +479,6 @@ end
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes", 15)
 
--- Movement sync guard. After a teleport the server needs a moment to see the new position; a position-dependent call that
--- arrives earlier is refused with the notification "Movement is still syncing. Please try again." (a server message:
--- Remotes.Notification.Notify -> NotificationManager.show, verified on the live game). This closure
---   * counts those refusals so the senders (angpao, rain, gift) wait and resend WITHOUT using up a send
---   * keeps an adaptive extra settle time that grows with each refusal burst and decays while none arrive
---     (every settle wait of the script adds it, so it costs nothing while the server keeps up)
---   * removes the popup from the screen while "hide popups" is on
--- It adds no main-scope locals (the main chunk is close to Luau's 200 local limit).
 stats.syncGuard = (function()
     local SG = CONFIG.SyncGuard
     local guard = {rejected = 0, hidden = 0, lastAt = 0, extra = 0, hidePopups = SG.HidePopups, byOwner = {}}
@@ -631,7 +489,6 @@ stats.syncGuard = (function()
         return type(text) == "string" and string.find(string.lower(text), "still syncing", 1, true) ~= nil
     end
 
-    -- extra settle seconds owed right now
     function guard.Extra()
         local now = os.clock()
         guard.extra = math.max(0, guard.extra - (now - extraStamp) * SG.DecayPerSecond)
@@ -639,7 +496,6 @@ stats.syncGuard = (function()
         return guard.extra
     end
 
-    -- true when a refusal arrived at or after the os.clock() value taken right before a send
     function guard.RejectedSince(clock)
         return guard.lastAt >= clock
     end
@@ -648,7 +504,7 @@ stats.syncGuard = (function()
         local now = os.clock()
         guard.rejected += 1
         guard.lastAt = now
-        -- which feature held the movement lock when the server refused (OwnerProbe is set where the lock is defined)
+        
         local owner = guard.OwnerProbe and guard.OwnerProbe() or "no lock holder"
         guard.byOwner[owner] = (guard.byOwner[owner] or 0) + 1
         if now - bumpAt >= SG.BumpGap then
@@ -658,10 +514,8 @@ stats.syncGuard = (function()
         end
     end
 
-    -- Last teleport-style jump (tp.at is functional: nav.SettleLeft waits on it). The session-8
-    -- gap-bucket diagnostics that consumed this were write-only and are removed.
     guard.tp = {at = 0, owner = "none", dist = 0, count = 0}
-    local TELEPORT_JUMP = 12 -- studs in one frame; walking and the 150 studs/s angpao steps stay far below this
+    local TELEPORT_JUMP = 12 
 
     function guard.Destroy()
         for _, connection in ipairs(conns) do
@@ -672,8 +526,6 @@ stats.syncGuard = (function()
         conns = {}
     end
 
-    -- Session 10: always hook. A loader that flipped CONFIG.SyncGuard.Enabled to false used to leave the guard
-    -- unhooked (no refusal counting, no adaptive wait, popup visible). Hide-popups/extra-wait still follow their own settings.
     if true then
         local lastPos
         local cachedChar, cachedRoot
@@ -684,7 +536,7 @@ stats.syncGuard = (function()
                 cachedChar = character
                 root = character and character:FindFirstChild("HumanoidRootPart") or nil
                 cachedRoot = root
-                lastPos = nil   -- no jump baseline across a refetch, same as the old no-root path
+                lastPos = nil   
             end
             if not root then
                 return
@@ -713,7 +565,7 @@ stats.syncGuard = (function()
             local frames = gui and gui:WaitForChild("Frames", 15)
             local list = frames and frames:WaitForChild("Notifications", 15)
             if list and not isStale() then
-                -- NotificationManager.show sets the text before it parents the popup, so the text is readable here
+                
                 table.insert(conns, list.ChildAdded:Connect(function(child)
                     if guard.hidePopups and child:IsA("TextLabel") and isSyncNotice(child.Text) then
                         guard.hidden += 1
@@ -729,9 +581,7 @@ stats.syncGuard = (function()
     end
     return guard
 end)()
--- timeouts: an unbounded WaitForChild here yielded the whole load forever if any instance was
--- missing (wrong place / game update renamed a remote); with a timeout the nil index errors
--- loudly instead of hanging silently. Present instances return instantly, so no cost in-game.
+
 local WorkerRemotes = Remotes:WaitForChild("WorkerRemotes", 10)
 local RollWorker = WorkerRemotes:WaitForChild("RollWorker", 10)
 local HireWorker = WorkerRemotes:WaitForChild("HireWorker", 10)
@@ -757,35 +607,19 @@ local okFood, FoodConfig = pcall(function()
     return require(ReplicatedStorage:WaitForChild("Modules", 10):WaitForChild("FoodConfig", 10))
 end)
 
--- Every feature that moves the character takes a turn through this lock, so only one of them moves it at a time.
--- Turns go by priority, then first come first served. Session 24: a holder also STEPS ASIDE for a strictly
--- higher-priority waiter once its grace is up (stats.movementYield.shouldYield), so a live event takes the
--- character at once instead of waiting out a cook session or a wash hold. Session 30 ladder: -2 = the Ang Pao
--- Rain (drops despawn fast, collect instantly), -1 = the goblin fight, 0 = the MAP ANGPAO collector + gift rain
--- (session 30: collect every map angpao FIRST, before anything else normal - a wash hold even steps aside for
--- a waiting angpao collector and resumes right after), 1 = WASH, 2 = trident catches,
--- 3 = manual cooking/serving, unlisted owners = 4. On top of the ladder sits stats.eventLock (below): while
--- a rain or the goblin invasion is LIVE, only that event's own collector may take the lock at all.
 local movementOwner = nil
 local movementQueue = {}
 local movementTicket = 0
-local MOVEMENT_PRIORITY = {adminrain = -2, xmas = -1, angpao = 0, admingift = 0, wash = 1, trident = 2, manualcook = 3} -- session 30: map angpao above wash
+local MOVEMENT_PRIORITY = {adminrain = -2, xmas = -1, angpao = 0, admingift = 0, wash = 1, trident = 2, manualcook = 3} 
 local MOVEMENT_DEFAULT_TIMEOUT = 10
--- session 24 yield state lives on stats (no new top-level locals: the main chunk sits right at Luau's 200-local limit)
+
 stats.movementYield = {
-    heldAt = 0, -- when the current holder received the lock (the yield grace is measured from here)
-    reacquireBlock = {}, -- owner -> time until which a holder that just yielded lets the urgent waiter go first
+    heldAt = 0, 
+    reacquireBlock = {}, 
 }
 
--- Session 25: HARD event lock. Priority queues alone were not exclusive enough: a feature that never queued
--- (or queued before any drop had landed) could keep the character while a rain was already falling, and the
--- goblin fight's old priority override (1) meant cook sessions never discarded for goblins at all. Now, while
--- a rain ATTRIBUTE is live (or goblin models exist) AND that feature is running, stats.eventLock.Blocks(owner)
--- names the event for every owner except the winning event's own collector: acquireMovement refuses them,
--- shouldYield fires with no grace, and long holders (wash, cook, carol, trident) poll it at their action
--- points. Precedence: Ang Pao Rain > goblin invasion > Gift Rain (only the top live event owns the character).
 stats.eventLock = {
-    rainOn = false, giftOn = false, xmasOn = false, -- set by each feature's Start/Stop (a turned-off feature blocks nobody)
+    rainOn = false, giftOn = false, xmasOn = false, 
     rainAttr = "GiftRainRunning", giftAttr = "SantaSleighRunning", goblinFolder = "ProtectXmasGoblins",
 }
 function stats.eventLock.State()
@@ -793,8 +627,7 @@ function stats.eventLock.State()
     local rain = E.rainOn and Workspace:GetAttribute(E.rainAttr) == true
     local goblin = false
     if E.xmasOn then
-        -- cached 0.15s: State() is called per frame (Carol guard) and per movement-waiter slice;
-        -- a 0.15s-old answer changes nothing (the Xmas loop itself scans the folder every 0.03s)
+        
         local now = os.clock()
         if E._gobAt and now - E._gobAt < 0.15 then
             goblin = E._gobCache == true
@@ -814,7 +647,7 @@ function stats.eventLock.State()
     local gift = E.giftOn and Workspace:GetAttribute(E.giftAttr) == true
     return rain, goblin, gift
 end
--- the live event blocking `owner`, or nil when `owner` may move the character
+
 function stats.eventLock.Blocks(owner)
     local rain, goblin, gift = stats.eventLock.State()
     if rain then
@@ -856,11 +689,9 @@ local function acquireMovement(owner, timeout)
     timeout = timeout or MOVEMENT_DEFAULT_TIMEOUT
     local blockedUntil = stats.movementYield.reacquireBlock[owner] or 0
     if os.clock() < blockedUntil then
-        task.wait(blockedUntil - os.clock()) -- just yielded to an urgent waiter: let it take the lock first
+        task.wait(blockedUntil - os.clock()) 
     end
-    -- session 25: a live Ang Pao Rain / goblin invasion owns the character outright. Wait (inside this
-    -- call's own timeout, in small slices so the event ending mid-wait still lets us in) instead of queuing:
-    -- no other feature starts a movement trip while the event collector is working.
+    
     local hardWaited = 0
     while hardWaited < timeout and stats.eventLock.Blocks(owner) do
         local step = math.min(0.1, timeout - hardWaited)
@@ -875,7 +706,7 @@ local function acquireMovement(owner, timeout)
         owner = owner,
         priority = MOVEMENT_PRIORITY[owner] or 4,
         ticket = movementTicket,
-        expires = os.clock() + timeout + 1,  -- a waiter whose thread died can never block the line for long
+        expires = os.clock() + timeout + 1,  
     }
     movementQueue[#movementQueue + 1] = waiter
     local waited = 0
@@ -914,7 +745,6 @@ local function releaseMovement(owner, yieldBackoff)
     end
 end
 
--- true while any owner other than exceptOwner is waiting for a turn
 local function movementHasWaiters(exceptOwner)
     local now = os.clock()
     for _, waiter in ipairs(movementQueue) do
@@ -925,7 +755,6 @@ local function movementHasWaiters(exceptOwner)
     return false
 end
 
--- session 24: true while a feature with a strictly higher priority than `owner` waits for a turn
 function stats.movementYield.hasUrgentWaiters(owner)
     local myPriority = MOVEMENT_PRIORITY[owner] or 4
     local now = os.clock()
@@ -937,16 +766,12 @@ function stats.movementYield.hasUrgentWaiters(owner)
     return false
 end
 
--- session 24: true while `owner` holds the lock past its grace and a waiter at or above the given priority
--- waits: the holder should release early (with a small backoff) so the urgent feature gets the character at
--- once. toPriority defaults to "strictly higher than mine"; a holder passes a lower number to protect what it
--- is doing (a half-cooked menu is only discarded for the rains and the goblin fight, not for an angpao batch).
 function stats.movementYield.shouldYield(owner, toPriority)
     if movementOwner == owner and stats.eventLock.Blocks(owner) then
-        return true -- session 25: a live rain/goblin invasion owns the character NOW (no grace, no queue needed)
+        return true 
     end
     if movementOwner ~= owner or os.clock() - stats.movementYield.heldAt < 1.5 then
-        return false -- 1.5s grace: the holder's short current action finishes first
+        return false 
     end
     local threshold = toPriority or ((MOVEMENT_PRIORITY[owner] or 4) - 1)
     local now = os.clock()
@@ -958,9 +783,6 @@ function stats.movementYield.shouldYield(owner, toPriority)
     return false
 end
 
--- Used by the Workers tab to order the rarity dropdown (highest first) and as the whitelist of rarities the
--- game's normal worker roll can actually produce. Config-only rarities with zero roll weight are not offered;
--- discovery still adds any new name that is present here.
 local RARITY_RANK = {Common = 1, Rare = 2, Steamer = 3, Epic = 4, Legendary = 5, Mythical = 6, Secret = 7}
 
 local function getCash()
@@ -994,8 +816,7 @@ local function fetchPool()
     if type(list) ~= "table" then
         return nil, "unexpected GetWaitingWorkers response"
     end
-    -- Remember what the game actually uses, so the Workers tab can offer real rarities/roles even when WorkerConfig
-    -- hides them in a table with another name.
+    
     local function noteRole(value)
         if type(value) ~= "string" then
             return
@@ -1086,9 +907,6 @@ local function countFilledRoles(roles)
     return n
 end
 
-----------------------------------------------------------------------
--- Reroller
-----------------------------------------------------------------------
 local rerollRunning = false
 local rerollRun = 0
 local rerollWake = false
@@ -1113,7 +931,6 @@ local function disconnectRerollEvents()
     rerollConns = {}
 end
 
--- The worker events only wake the watcher early; the pool read decides what is true.
 local function connectRerollEvents()
     disconnectRerollEvents()
     for _, remote in ipairs({WorkerShiftEnded, WorkerAppeared, WorkerDisappeared}) do
@@ -1166,15 +983,12 @@ local function finishReroll(run, status)
     log("Reroll stopped: " .. status .. " (rolls=" .. stats.reroll.rolls .. ", spent=" .. stats.reroll.spent .. ", hires=" .. stats.reroll.hires .. ")")
 end
 
--- Watcher: every ticked Role is filled with a worker of the chosen rarity. While all ticked roles are on shift it
--- only watches. As soon as one is free it hires a worker of that rarity, and if the pool has none it rolls until
--- one shows up. Hires are done one per loop, so several free roles are filled from the same pool in turn.
 local function rerollLoop(run)
     local R = CONFIG.Reroll
     local poolErrors, rollErrors, unchanged = 0, 0, 0
     local cycleRolls = 0
-    local rolledFrom = nil     -- pool signature at the last successful roll
-    local doneSignature = nil  -- pool already judged "goal reached" without a hire
+    local rolledFrom = nil     
+    local doneSignature = nil  
     local wasBusy = nil
 
     local function selectedRoles()
@@ -1227,8 +1041,7 @@ local function rerollLoop(run)
             rerollSleep(run, 1.5)
         else
             poolErrors = 0
-            -- hiredRoles is usually {role = true}; compare without case so a config name like "Chef" still matches
-            -- the game's own spelling. Array-style role lists are understood too.
+            
             local filled = {}
             for key, value in pairs(pool.roles) do
                 if value and type(key) == "string" then
@@ -1358,9 +1171,6 @@ local function rerollLoop(run)
     end
 end
 
-----------------------------------------------------------------------
--- Wake bot
-----------------------------------------------------------------------
 local wakeRunning = false
 local knownWorkers = {}
 local skipUntil = {}
@@ -1391,8 +1201,7 @@ local function getModelRoot(model)
 end
 
 local function getCharacterParts()
-    -- cached on stats: this runs inside several poll loops; refetch only when the
-    -- character object changes or a cached part leaves the character
+    
     local character = LocalPlayer.Character
     local cache = stats.charParts
     if cache and cache.character == character and cache.root.Parent == character
@@ -1419,7 +1228,7 @@ local function ensureWeapon(character, humanoid)
     local inBag = backpack and backpack:FindFirstChild(W.WeaponName)
     if inBag and inBag:IsA("Tool") then
         humanoid:EquipTool(inBag)
-        task.wait(0.4) -- let the game's Equipped handler load the swing animation
+        task.wait(0.4) 
         local nowEquipped = character:FindFirstChild(W.WeaponName)
         if nowEquipped and nowEquipped:IsA("Tool") then
             return nowEquipped
@@ -1428,13 +1237,6 @@ local function ensureWeapon(character, humanoid)
     return nil
 end
 
--- Session 20: calm movement. The visible bounce had three causes:
---   (1) every trip ended with an instant jump back to where it started, so features working in turn made the character hop
---       A -> B -> A -> B all the time;
---   (2) spots 3 studs above a prompt / pickup made the character drop after every jump (ihaw even threw it back up after every
---       single cook, because its "am I at the spot" test compared against the hover position);
---   (3) the ang pao collector made one long round trip per ang pao (that part lives in the angpao collector).
--- This closure holds (1) and (2). CONFIG.Calm.Enabled = false restores the old behaviour. No main-scope locals.
 stats.calm = (function()
     local calm = {pending = false, home = nil, leftAt = nil, root = nil, at = 0, lastRelease = 0,
         deferred = 0, returned = 0, dropped = 0, landed = 0, hovered = 0, watching = false}
@@ -1445,7 +1247,6 @@ stats.calm = (function()
         root.AssemblyAngularVelocity = Vector3.zero
     end
 
-    -- jumps home when the character is still where the last trip left it; true when it did. force = skip the idle delay
     function calm.Flush(force)
         if not calm.pending then
             return false
@@ -1453,16 +1254,16 @@ stats.calm = (function()
         local C = CONFIG.Calm
         local _, _, root = getCharacterParts()
         if not (root and root == calm.root and root.Parent and calm.home and calm.leftAt) then
-            calm.pending = false -- respawned: nothing to restore
+            calm.pending = false 
             return false
         end
         if (root.Position - calm.leftAt).Magnitude > C.ChainRadius then
-            calm.pending = false -- moved by hand since the last trip: it stays where the player put it
+            calm.pending = false 
             calm.dropped += 1
             return false
         end
         if not acquireMovement("calm", 1.5) then
-            return false -- a feature is busy; the watcher tries again
+            return false 
         end
         local moved = false
         local _, _, again = getCharacterParts()
@@ -1473,7 +1274,7 @@ stats.calm = (function()
             put(root, home)
             calm.returned += 1
             moved = true
-            task.wait(CONFIG.Kitchen.SettleTime + stats.syncGuard.Extra()) -- let the server see the jump before another feature acts
+            task.wait(CONFIG.Kitchen.SettleTime + stats.syncGuard.Extra()) 
         end
         releaseMovement("calm")
         return moved
@@ -1491,7 +1292,7 @@ stats.calm = (function()
                     break
                 end
                 if movementOwner ~= nil or movementHasWaiters() then
-                    calm.at = os.clock() -- a feature has the character: the idle time counts from when it is done
+                    calm.at = os.clock() 
                 elseif os.clock() - calm.at >= CONFIG.Calm.ReturnDelay then
                     pcall(calm.Flush)
                 end
@@ -1500,9 +1301,6 @@ stats.calm = (function()
         end)
     end
 
-    -- Replaces "root.CFrame = origin" at the end of a trip. The character stays where the trip left it; the jump home happens
-    -- once no feature has used the character for CONFIG.Calm.ReturnDelay seconds. A trip that starts in between begins from
-    -- where the character stands, so a whole chain of trips ends with ONE jump home.
     function calm.Return(root, origin)
         local C = CONFIG.Calm
         if not (C and C.Enabled) then
@@ -1513,7 +1311,7 @@ stats.calm = (function()
             and (origin.Position - calm.leftAt).Magnitude <= C.ChainRadius
         local home = chained and calm.home or origin
         if (root.Position - home.Position).Magnitude <= 1.5 then
-            calm.pending = false -- already home
+            calm.pending = false 
             return
         end
         calm.home = home
@@ -1525,8 +1323,6 @@ stats.calm = (function()
         watch()
     end
 
-    -- where to stand for a spot `goal` (usually 3 studs above a prompt / pickup): the floor under it, so the character does not
-    -- drop after the jump. `anchor`/`reach` keep the landing spot inside the reach of whatever is being used; goal otherwise.
     function calm.Land(goal, character, anchor, reach)
         local C = CONFIG.Calm
         local nav = stats.kitchenNav
@@ -1609,7 +1405,7 @@ local function nearestSleeper(fromPos)
     local best, bestDist
     for model in pairs(knownWorkers) do
         if not model:IsDescendantOf(Workspace) then
-            knownWorkers[model] = nil   -- pruned here (free: already iterating) instead of by periodic rescans
+            knownWorkers[model] = nil   
             skipUntil[model] = nil
         elseif model:GetAttribute("IsSleeping") == true then
             local blocked = skipUntil[model]
@@ -1631,8 +1427,7 @@ local function wakeLoop()
     local W = CONFIG.WakeBot
     stats.wake.status = "running"
     log("Wake bot started (weapon=" .. W.WeaponName .. ")")
-    -- no periodic rescan: Start() seeds the registry with scanWorkers(), DescendantAdded maintains
-    -- it, and nearestSleeper prunes models that left the workspace
+    
     while wakeRunning do
         local _, _, root = getCharacterParts()
         if root then
@@ -1657,30 +1452,9 @@ local function wakeLoop()
     log("Wake bot stopped. woken=" .. stats.wake.woken .. " failed=" .. stats.wake.failed)
 end
 
-----------------------------------------------------------------------
--- Angpao collector
--- The game's own Heartbeat loop fires CollectAngpao(id) when the character is within the
--- pickup radius (6 studs) of an angpao, so this only moves the character next to each one.
-----------------------------------------------------------------------
 local angpaoRunning = false
 local angpaoLoopAlive = false
 
--- Why it works in short turns (verified from ChristmasShopController and ChristmasShopConfig.Angpao):
---   the server counts a pickup only inside PickupRadius + ServerPickupSlack (6 + 6 studs) of ITS copy of the character
---   position. The game's own loop sends CollectAngpao(id) on the first frame inside 6 studs, before the jump has reached
---   the server, so that send is refused and the retry follows 0.4s later (about 1s per angpao).
--- So this collector:
---   * takes a turn through the shared movement lock ahead of the kitchen work (priority 0: only the
---     Ang Pao Rain and the goblin fight outrank it; holders step aside / pause for it)
---   * inside a turn jumps onto one angpao, lets the position sync, sends CollectAngpao(id) itself, then moves on
---   * ends the turn when nothing is left, the time cap is hit, or an event-critical feature is waiting, and puts
---     the character back exactly where it was, so every other feature still finds it where it left it
--- v139 correction (far-collect disproven): two live tests credited from 212/300 studs, but both
--- ran while this script's own teleport collector was sweeping spawns in the same measurement
--- window (console seq53-59) - it grabbed those targets legitimately. Clean isolated retests
--- (collector stopped, stationary, at-plot and off-plot, sends at +1/+6/+16/+36s after a jump)
--- all refuse: the 12-stud server check above is real. Do not retry far-collect without stopping
--- this collector first.
 local function placeKeepingRotation(root, pos)
     local rotation = root.CFrame - root.CFrame.Position
     root.CFrame = CFrame.new(pos) * rotation
@@ -1729,9 +1503,6 @@ do
         return best
     end
 
-    -- Session 20: far ang pao are fetched in batches instead of one long round trip each (CONFIG.Calm.Angpao*). Close ones go
-    -- right away. ready() says whether a turn is worth taking now; flushNext = true means the turn may go to far ang pao too.
-    -- Session 30: batching retired by user directive - collect ALL map angpaos first, immediately (see ready()).
     local seen = setmetatable({}, {__mode = "k"})
     local flushNext = false
 
@@ -1739,7 +1510,7 @@ do
         local A, C = CONFIG.Angpao, CONFIG.Calm
         flushNext = false
         if not (C and C.Enabled) or (C.AngpaoBatch or 0) <= 0 then
-            flushNext = true -- old behaviour: every ang pao, nearest first
+            flushNext = true 
             return nearest(fromPos) ~= nil
         end
         local folder = Workspace:FindFirstChild(A.FolderName)
@@ -1766,27 +1537,22 @@ do
                 end
             end
         end
-        -- session 30: EVERY map angpao is collected first, immediately - no batch waiting, no near/far split.
-        -- flushNext=true so the turn sweeps all of them in one go. Live rains/goblins still preempt via the
-        -- hard event lock (acquireMovement refuses this owner while they are live) and the session loop's
-        -- Blocks check below.
+        
         flushNext = true
         return (near + far) > 0
     end
 
-    -- how long the server needs to see a new position: the configured pause, raised when the ping is high
     local function settleTime()
         local A = CONFIG.Angpao
         local ok, ping = pcall(function()
             return LocalPlayer:GetNetworkPing()
         end)
         if ok and type(ping) == "number" and ping == ping then
-            return math.clamp(ping * 1.25 + 0.05, A.SettleTime, A.MaxSettleTime) + stats.syncGuard.Extra() -- session 33: was ping*2 (0.45s at 200ms ping); rejection-retry below covers the occasional early send
+            return math.clamp(ping * 1.25 + 0.05, A.SettleTime, A.MaxSettleTime) + stats.syncGuard.Extra() 
         end
         return A.SettleTime + stats.syncGuard.Extra()
     end
 
-    -- false when the character is gone or the collector was stopped on the way
     local function moveTo(root, goal, hopSpeed)
         local A = CONFIG.Angpao
         if A.Mode ~= "tween" then
@@ -1806,7 +1572,6 @@ do
         return false
     end
 
-    -- true once the server has consumed the angpao
     local function pickup(root, target, hopSpeed)
         local A = CONFIG.Angpao
         local id = tonumber(target.Name:match("(%d+)$"))
@@ -1814,10 +1579,7 @@ do
             return false
         end
         local remote = (A.SendCollect and id) and getCollectRemote() or nil
-        -- session 35: SUPER FAST path - no fixed settle wait. Send at once and resend every ConfirmTimeout
-        -- (0.15s) until consumed; if the server copy hasn't synced yet it refuses ("still syncing") and the
-        -- rejection branch backs off 0.12s and resends uncounted. Latency becomes one replication round-trip
-        -- instead of a blind ~0.3s settle followed by a single send.
+        
         task.wait(0.05)
         local clusterIds = {}
         if remote then
@@ -1827,7 +1589,7 @@ do
                     if child ~= target and child:IsA("BasePart") and alive(child) then
                         local cid = tonumber(child.Name:match("(%d+)$"))
                         if cid and (child.Position - root.Position).Magnitude <= 11 then
-                            clusterIds[#clusterIds + 1] = cid -- session 35: neighbours in pickup reach are collected in the same hop
+                            clusterIds[#clusterIds + 1] = cid 
                         end
                     end
                 end
@@ -1870,7 +1632,7 @@ do
                 rejected = true
             end
             if rejected then
-                -- "Movement is still syncing": the server has not caught up with the jump yet. Wait it out and resend; this send is not counted.
+                
                 rejects += 1
                 if rejects > SG.MaxRejects then
                     break
@@ -1883,7 +1645,6 @@ do
         return not alive(target)
     end
 
-    -- one collecting turn; the caller holds the movement lock
     local function session(flush)
         local A = CONFIG.Angpao
         local _, _, root = getCharacterParts()
@@ -1897,11 +1658,11 @@ do
             local C = CONFIG.Calm
             local limit = (flush and C.Enabled and C.AngpaoBatch > 0 and C.AngpaoSession) or A.MaxSessionSeconds
             if collected + failed > 0 and (os.clock() - startedAt >= limit or stats.movementYield.hasUrgentWaiters("angpao") or stats.eventLock.Blocks("angpao")) then
-                break -- session 30: a live rain/goblin fight ends an angpao turn at once (hard lock); wash/kitchen/cook/trident wait their turn behind the collector
+                break 
             end
             local _, _, nowRoot = getCharacterParts()
             if nowRoot ~= root then
-                return collected, failed  -- respawned: the new character is somewhere else, nothing to restore
+                return collected, failed  
             end
             local target = nearest(root.Position, (not flush) and CONFIG.Calm.AngpaoNear or nil)
             if not target then
@@ -1952,10 +1713,10 @@ do
                 elseif collected + failed > 0 then
                     task.wait(A.SessionGap)
                 else
-                    task.wait(0.05) -- session 35: was 0.2
+                    task.wait(0.05) 
                 end
             else
-                task.wait(0.05) -- session 35: was 0.2 (retry latency after a lost movement queue)
+                task.wait(0.05) 
             end
         end
         angpaoLoopAlive = false
@@ -1964,29 +1725,15 @@ do
     end
 end
 
-----------------------------------------------------------------------
--- Trident auto-catch (runaways)
--- Verified from ThrowWeapon: the throw starts at Handle.Position and aims at Mouse.Hit. The game then
--- locks onto the runaway (a ClientNPCs model with IsRunaway == true) nearest to the aim line within
--- 60 studs and 8 degrees, homes the projectile onto it and fires HitRunawayEvent itself on impact.
--- So this only has to aim the real throw: Mouse.Hit is spoofed for the game's scripts, and only
--- while a throw is being released.
--- Swing mode, verified from MeleeWeapon: Tool.Activated -> RunawaySwing(weapon, guid), and the animation's "Hit" marker
--- sends HitRunawayEvent(name, "melee", weapon, guid) for every ClientNPCs model with IsRunaway == true inside an 8x6x10 box
--- centred 4 studs ahead of the character. Runaways move at NPCRoute.Speed (16 studs/s), so in swing mode the character is
--- placed just behind the runaway, facing its run direction, and re-placed every SwingTick while tool:Activate() repeats.
--- Flow per runaway (throw mode): go to ONE throw spot (WaitPosition, or an open roofless spot with a clear line of
--- sight), let the position sync, then keep throwing without moving again while the runaway is in range.
-----------------------------------------------------------------------
 local tridentRunning = false
 local tridentSkip = {}
 local runawaySamples = {}
 
-local OPEN_RAY = 15          -- studs checked in each of 8 horizontal directions when scoring a spot
-local ROOF_RAY = 40          -- studs checked straight up; a hit means the spot is indoors / under a roof
+local OPEN_RAY = 15          
+local ROOF_RAY = 40          
 local ROOF_PENALTY = 60
-local REPOSITION_GAP = 1.5   -- minimum seconds between automatic repositions
-local SETTLE_MAX_SPEED = 1   -- studs/second the character must be below before throwing
+local REPOSITION_GAP = 1.5   
+local SETTLE_MAX_SPEED = 1   
 
 local aimState = env.KarinderyaAimState
 if not aimState then
@@ -2035,7 +1782,7 @@ local function sampleRunaway(model)
     if dt >= 0.03 then
         local instant = (part.Position - sample.pos) / dt
         if instant.Magnitude > 60 then
-            instant = Vector3.zero -- a position jump, not real movement
+            instant = Vector3.zero 
         end
         sample.vel = sample.vel:Lerp(instant, 0.5)
         sample.pos = part.Position
@@ -2066,8 +1813,6 @@ local function findHeldTool(character)
     return nil
 end
 
--- Only REAL tools count here: a Weapon Preview clone (attribute WP_Preview) exists on this client only, so it can never be the
--- weapon that catches, even when a real tool carries the same name.
 local function equipToolByName(character, humanoid, name)
     local function realChild(container)
         if not container then
@@ -2086,8 +1831,7 @@ local function equipToolByName(character, humanoid, name)
     end
     local inBag = realChild(LocalPlayer:FindFirstChildOfClass("Backpack"))
     if not inBag then
-        -- a tool that is being moved (unequip/equip in flight, a preview being swapped) is briefly in neither place: look again
-        -- for a moment before reporting it missing, because "missing" stops the whole runaway catcher
+        
         for _ = 1, 8 do
             task.wait(0.1)
             equipped = realChild(character)
@@ -2110,7 +1854,7 @@ local function equipToolByName(character, humanoid, name)
             task.wait(0.05)
             waited += 0.05
         end
-        task.wait(0.5) -- let the game's Equipped handler load the throw animation
+        task.wait(0.5) 
         local nowEquipped = realChild(character)
         if nowEquipped then
             return nowEquipped
@@ -2134,7 +1878,6 @@ local function throwRaycastParams(character)
     return params
 end
 
--- Scores 16 spots on a ring around the runaway: needs a clear line to it, prefers wide open ground with no roof.
 local function pickOpenSpot(character, target, fromPos)
     local T = CONFIG.Trident
     local params = throwRaycastParams(character)
@@ -2155,7 +1898,7 @@ local function pickOpenSpot(character, target, fromPos)
             if Workspace:Raycast(eye, Vector3.new(0, ROOF_RAY, 0), params) then
                 score -= ROOF_PENALTY
             end
-            score -= (pos - fromPos).Magnitude * 0.05 -- tie-breaker: slightly prefer the closer spot
+            score -= (pos - fromPos).Magnitude * 0.05 
             if not bestScore or score > bestScore then
                 best, bestScore = pos, score
             end
@@ -2164,7 +1907,6 @@ local function pickOpenSpot(character, target, fromPos)
     return best or fallback
 end
 
--- Waits until the server can have seen the new position: fixed delay plus the character being at rest.
 local function settle(hrp)
     task.wait(CONFIG.Trident.SettleAfterTeleport)
     local waited = 0
@@ -2189,14 +1931,6 @@ local function moveToThrowSpot(character, hrp, model)
     return true
 end
 
-----------------------------------------------------------------------
--- Runaway weapon toolkit (one local table keeps the top-level local budget safe):
---   RW.info        which role(s) a weapon can play and in which form; read from the game's own weapon configs
---   RW.ensureForm  switches a dual-form weapon (LightningFork, SailorSpatula) with the in-game inspect key (Y)
---   RW.sight/pickSpot  line-of-sight along the throw path, and a throwing spot that has a clear path
---   RW.plan/catchAuto  picks swing or throw per runaway from the weapons that are actually owned
---   RW.held/roleOf/lockBroken  Auto follows the weapon in the hand: its CURRENT form decides swing or throw, nothing is switched
-----------------------------------------------------------------------
 local RW = {INSPECT_TIMEOUT = 9, GROUND_RAY = 40}
 
 function RW.config(moduleName)
@@ -2206,8 +1940,6 @@ function RW.config(moduleName)
     return ok and type(cfg) == "table" and cfg or {}
 end
 
--- swingForm / throwForm: the value Tool attribute "Transformed" must have for that role (nil = no requirement).
--- LightningFork swings normally and throws once transformed; SailorSpatula throws normally and swings once transformed.
 function RW.info(name)
     local melee = RW.config("MeleeWeaponConfig")[name]
     local thrown = RW.config("ThrowWeaponConfig")[name]
@@ -2220,7 +1952,7 @@ function RW.info(name)
             info.swingForm = true
         end
     end
-    -- consumables (Bread) and the candy guns (tool CandyGun, config keyed by gun form) use paths this feature does not cover
+    
     if thrown and not thrown.consumable and not thrown.gunForm then
         info.canThrow = true
         if thrown.throwWhenTransformed then
@@ -2237,7 +1969,6 @@ function RW.handleOf(tool, root)
     return tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart", true) or root
 end
 
--- Presses the game's inspect key (Y) the way a player would, so the game's own bound action runs.
 function RW.pressInspect()
     if RW.vim == nil then
         local ok, service = pcall(function()
@@ -2266,8 +1997,6 @@ function RW.pressInspect()
     return false
 end
 
--- Brings a dual-form weapon into the form the wanted role needs. The server sets Tool attribute "Transformed"
--- after the inspect animation; this waits for it and tries a second inspect once if the first did not change it.
 function RW.ensureForm(tool, wantTransformed)
     if wantTransformed == nil then
         return true
@@ -2278,10 +2007,7 @@ function RW.ensureForm(tool, wantTransformed)
     if current() == wantTransformed then
         return true
     end
-    -- Session 12, measured live on a LightningFork: the inspect key always ENDS in the transformed (throw) form after
-    -- about 5.4s, even when it already was transformed, so it can never lead back to the swing form. Unequipping the
-    -- tool resets Transformed to false at once, so the swing form is reached by re-equipping. The inspect-key loop below
-    -- stays as the fallback (and is the only way TO the transformed form).
+    
     if wantTransformed == false and current() then
         local character = tool.Parent
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -2297,7 +2023,7 @@ function RW.ensureForm(tool, wantTransformed)
             local started = os.clock()
             while os.clock() - started < 2 do
                 if tool.Parent == character and not current() then
-                    task.wait(0.4) -- let the game's Equipped handler load the swing animation again
+                    task.wait(0.4) 
                     return true
                 end
                 task.wait(0.05)
@@ -2326,8 +2052,6 @@ function RW.ensureForm(tool, wantTransformed)
     return false, "the weapon did not change form"
 end
 
--- Raycast filter that matches what stops the game's projectile: the thrower, the target and other runaways do not
--- block it; map geometry and customers/workers do.
 function RW.sightParams(character, target)
     local ignore = {character, target}
     local projectiles = Workspace:FindFirstChild("Projectiles")
@@ -2348,10 +2072,6 @@ function RW.sightParams(character, target)
     return params, npcs
 end
 
--- Session 21: where the projectile really starts. The game spawns it at Handle.Position the moment the throw animation releases
--- (about 0.37s after Activate), NOT where the handle idles. Measured live on FinalTrident: root-local (1.39, -0.47, -3.05), identical
--- over two throws, while the idle handle sat at (1.0, +0.5, -1.8). The release offset is learned per weapon from the first real
--- projectile (aimState.releaseLocal); until then this measured value is the default with a vertical margin.
 RW.DEFAULT_RELEASE_LOCAL = Vector3.new(1.39, -0.47, -3.05)
 
 function RW.localOffsets(weaponName)
@@ -2372,16 +2092,12 @@ function RW.throwOrigins(rootCFrame, weaponName)
     return list
 end
 
--- The origins for a root standing at pos and facing the target (flat).
 function RW.throwOriginsAt(pos, targetPos, weaponName)
     local flat = Vector3.new(targetPos.X - pos.X, 0, targetPos.Z - pos.Z)
     local cf = flat.Magnitude > 0.1 and CFrame.lookAt(pos, pos + flat) or CFrame.new(pos)
     return RW.throwOrigins(cf, weaponName)
 end
 
--- "clear": every checked line reaches the runaway; "npc": only a customer/worker is in the way; "wall": map geometry is in the way.
--- fromPos is one origin or a list of them. Every origin must see the target point, the aim point and (optional) the predicted point:
--- the projectile flies the aim line, so one open line is not enough. Invisible CanQuery parts (plant spots, prompt parts) block it too.
 function RW.sight(params, npcs, fromPos, targetPos, aimPoint, predictedPos)
     local origins = typeof(fromPos) == "table" and fromPos or {fromPos}
     local points = {targetPos, aimPoint}
@@ -2414,8 +2130,6 @@ function RW.sight(params, npcs, fromPos, targetPos, aimPoint, predictedPos)
     return "clear"
 end
 
--- Looks for a spot around the runaway that has ground under it, free space around it and a clear path to the runaway
--- (and to where it is heading). Returns the standing position, or nil when nothing around it qualifies.
 function RW.pickSpot(character, target, targetPos, velocity, fromPos, reach, weaponName)
     local T = CONFIG.Trident
     local sightParams, npcs = RW.sightParams(character, target)
@@ -2505,10 +2219,10 @@ local function catchRunaway(model, weaponName)
     local throwCfg = RW.config("ThrowWeaponConfig")[weaponName]
     local speed = throwCfg and throwCfg.speed or T.ThrowSpeed
     local throwGap = (throwCfg and throwCfg.cooldown or 1) + 0.1
-    local reach = math.min(T.ThrowRange, 58) -- the game only locks onto runaways within 60 studs
+    local reach = math.min(T.ThrowRange, 58) 
 
     local previousTool = findHeldTool(character)
-    local tool = equipToolByName(character, humanoid, weaponName)
+    local tool = equipToolByName(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
     if not tool then
         log("Trident: " .. weaponName .. " is not in the Character or Backpack")
         return "notool"
@@ -2543,8 +2257,6 @@ local function catchRunaway(model, weaponName)
     local forceMove = false
     local useWaitSpot = T.WaitPosition ~= nil
 
-    -- Session 21: follows the projectile of each throw. Its spawn point teaches the real release origin (per weapon) and a projectile
-    -- that ends far short of the runaway while the runaway is still alive means something solid was in the way.
     aimState.releaseLocal = aimState.releaseLocal or {}
     local shot, shotConn = nil, nil
     local projectilesFolder = Workspace:FindFirstChild("Projectiles")
@@ -2560,7 +2272,7 @@ local function catchRunaway(model, weaponName)
             end
             local start = bullet.Position
             if (start - shotRoot.Position).Magnitude > 8 then
-                return -- another player's projectile
+                return 
             end
             local record = {start = start, last = start, ended = false}
             shot = record
@@ -2573,7 +2285,7 @@ local function catchRunaway(model, weaponName)
                     record.last = bullet.Position
                     task.wait()
                 end
-                -- how far the runaway was from where the projectile ended: a hit ends AT the runaway, an obstacle ends away from it
+                
                 local targetPart = getModelRoot(model)
                 record.gap = targetPart and (targetPart.Position - record.last).Magnitude or 0
                 record.ended = true
@@ -2581,7 +2293,6 @@ local function catchRunaway(model, weaponName)
         end)
     end
 
-    -- Moves to a spot with a clear path to the runaway. A saved WaitPosition is only the first stop.
     local function reposition(reason)
         lastMove = os.clock()
         local part = getModelRoot(model)
@@ -2612,15 +2323,15 @@ local function catchRunaway(model, weaponName)
 
     while tridentRunning do
         if not runawayAlive(model) then
-            caught = threwAny -- inferred: the runaway vanished after our throw
+            caught = threwAny 
             break
         end
         if stats.eventLock.Blocks("trident") then
-            outcome = "yielded" -- session 25: a live rain/goblin invasion owns the character
+            outcome = "yielded" 
             break
         end
         if RW.lockBroken() then
-            outcome = "retarget" -- Auto follows the held weapon: it was swapped or changed form, so plan again with what is held now
+            outcome = "retarget" 
             break
         end
         local _, _, currentRoot = getCharacterParts()
@@ -2658,7 +2369,6 @@ local function catchRunaway(model, weaponName)
             end
         end
 
-        -- session 21: face the runaway so the learned release origin (root-local) matches where the projectile really starts
         do
             local flatDir = Vector3.new(part.Position.X - currentRoot.Position.X, 0, part.Position.Z - currentRoot.Position.Z)
             if flatDir.Magnitude > 0.5 and currentRoot.CFrame.LookVector:Dot(flatDir.Unit) < 0.99 then
@@ -2677,7 +2387,7 @@ local function catchRunaway(model, weaponName)
             local predicted = part.Position + velocity * (T.ReleaseLead or 0.4)
             sight = RW.sight(params, npcs, RW.throwOrigins(currentRoot.CFrame, weaponName), part.Position, aimPoint, predicted)
         end
-        -- a customer in the way gets two repositions to find a cleaner line, then the throw goes ahead anyway
+        
         local blocked = sight == "wall" or (sight == "npc" and not (T.ThrowThroughNpc == true and npcMoves >= 2))
         if distance > reach or blocked then
             if os.clock() - waitStart > T.WaitForRunawaySeconds then
@@ -2740,7 +2450,7 @@ local function catchRunaway(model, weaponName)
             stats.trident.thrown += 1
             misses += 1
             task.wait(math.max(0, throwGap - (os.clock() - attemptStart)))
-            -- session 21: the projectile ended well short of the runaway, which is still there: something solid was in the way
+            
             if T.LineOfSight and shot and shot.ended and runawayAlive(model) then
                 local flew = (shot.last - shot.start).Magnitude
                 if flew < distance * (T.ObstructedFraction or 0.7) - 2 and (shot.gap or 99) > 4 then
@@ -2780,7 +2490,6 @@ local function catchRunaway(model, weaponName)
     return caught and "caught" or outcome or "failed"
 end
 
--- Which owned tools fit which mode (the game's own configs decide, nothing is hardcoded here).
 local function loadWeaponConfig(moduleName)
     local ok, cfg = pcall(function()
         return require(ReplicatedStorage.Modules[moduleName])
@@ -2816,7 +2525,6 @@ local function listRunawayWeapons(mode)
     return names
 end
 
--- Swing mode: stands just behind the runaway, facing its run direction, and keeps swinging until it is caught.
 local function swingAtRunaway(model, weaponName)
     local T = CONFIG.Trident
     weaponName = weaponName or T.SwingWeaponName
@@ -2860,15 +2568,15 @@ local function swingAtRunaway(model, weaponName)
 
     while tridentRunning do
         if not runawayAlive(model) then
-            caught = swungAny -- inferred: the runaway vanished after our swing
+            caught = swungAny 
             break
         end
         if stats.eventLock.Blocks("trident") then
-            retarget = true -- session 25: a live rain/goblin invasion owns the character; don't fight it frame-by-frame for the runaway (retarget = replan next pass, no failure counted)
+            retarget = true 
             break
         end
         if RW.lockBroken() then
-            retarget = true -- the held weapon was swapped or changed form: plan again with what is held now
+            retarget = true 
             break
         end
         local _, _, root = getCharacterParts()
@@ -2934,9 +2642,6 @@ local function swingAtRunaway(model, weaponName)
     return caught and "caught" or (retarget and "retarget") or "failed"
 end
 
--- Auto mode: looks at the weapons that are really in the Character/Backpack and picks one throw weapon and one swing
--- weapon. A dual-form weapon is offered for the role its CURRENT form fits first (no 5 second inspect needed), and for the
--- other role only as a last resort. The weapons chosen in the UI/config are preferred when they are owned.
 function RW.plan()
     local T = CONFIG.Trident
     local owned = {}
@@ -2988,10 +2693,12 @@ function RW.plan()
     return {throw = pick(throwList, T.WeaponName), swing = pick(swingList, T.SwingWeaponName)}
 end
 
--- Auto follows the weapon in the hand. The role of a tool in its CURRENT form: a dual-form weapon swings in one form and
--- throws in the other (LightningFork swings normally and throws once transformed, SailorSpatula the other way round), so
--- changing the form in the hand changes the role. Returns "throw", "swing" or nil (no catching role in this form), plus the info.
 function RW.roleOf(tool)
+    if tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 and tool:GetAttribute("GunsOut") == true then
+        local info = RW.info("SnowPistol")
+        info.throwKey = "SnowPistol"
+        return "throw", info
+    end
     local info = RW.info(tool.Name)
     local transformed = tool:GetAttribute("Transformed") == true
     local throwOk = info.canThrow and (info.throwForm == nil or info.throwForm == transformed)
@@ -3010,16 +2717,10 @@ function RW.useHeld()
     return CONFIG.Trident.AutoUseHeld ~= false
 end
 
--- A Weapon Preview tool (Weapon_Preview script, attribute WP_Preview) exists only on this client: the server never has it and the
--- preview guard drops its remote calls, so it can never catch a runaway by itself. Auto therefore MIRRORS it: the preview in the hand
--- decides the role (swing or throw, from the game's own weapon configs and its current form) and a real owned weapon of that role
--- (RW.standIn) does the actual catching; RestorePreviousTool brings the preview back afterwards. Previews are never planned as owned.
 function RW.isPreview(tool)
     return tool ~= nil and tool:GetAttribute("WP_Preview") == true
 end
 
--- The tool in the character's hand and the role its current form gives it: {tool, name, role, transformed}, or nil and a reason.
--- While the weapon is changing form (Inspecting) there is no answer yet, so nothing starts mid-transformation.
 function RW.held()
     local character = LocalPlayer.Character
     local tool = character and findHeldTool(character)
@@ -3036,19 +2737,16 @@ function RW.held()
         end
         return nil, tool.Name .. " cannot catch runaways", "norole"
     end
-    return {tool = tool, name = tool.Name, role = role, transformed = tool:GetAttribute("Transformed") == true, preview = RW.isPreview(tool) or nil}
+    return {tool = tool, name = tool.Name, role = role, throwKey = info.throwKey, transformed = tool:GetAttribute("Transformed") == true, preview = RW.isPreview(tool) or nil}
 end
 
--- True while an Auto attempt runs on a held weapon (RW.lock) and that weapon was swapped out, started changing form or got
--- another role: the attempt stops and Auto plans again with what is in the hand now (it never re-equips the old weapon).
 function RW.lockBroken()
     local lock = RW.lock
     if not lock then
         return false
     end
     if lock.preview then
-        -- the preview was swapped for a real stand-in on purpose (and a preview's own form can reset when it is unequipped), so its
-        -- role is not re-checked; it only breaks when the preview is gone or the player takes some other weapon
+        
         local previewTool = lock.tool
         local parent = previewTool.Parent
         if not (parent and (parent == LocalPlayer.Character or parent == LocalPlayer:FindFirstChildOfClass("Backpack"))) then
@@ -3067,9 +2765,6 @@ function RW.lockBroken()
     return lock.tool:GetAttribute("Inspecting") == true or RW.roleOf(lock.tool) ~= lock.role
 end
 
--- The REAL owned weapon (never a preview) that does the catching for a role, closest to the weapon it stands in for: the same
--- weapon first, a weapon already in the right form next (no inspect wait), for swings the FallbackWeaponName (Pan), for throws the
--- flight speed closest to the mirrored weapon. Returns nil when no owned weapon can play that role.
 function RW.standIn(role, likeName)
     local T = CONFIG.Trident
     local owned, names = {}, {}
@@ -3118,8 +2813,6 @@ function RW.standIn(role, likeName)
     return best
 end
 
--- Which real weapon and role mirror a preview that is held: a throw preview throws when the throw hook works and an owned throw
--- weapon exists, everything else swings (an owned swing weapon, else the FallbackWeaponName).
 function RW.standInFor(held)
     local T = CONFIG.Trident
     if held.role == "throw" and aimState.hooked then
@@ -3131,11 +2824,6 @@ function RW.standInFor(held)
     return RW.standIn("swing", held.name) or T.FallbackWeaponName or T.SwingWeaponName, "swing"
 end
 
--- Follows the weapon in the hand (AutoUseHeld): swing form swings, throw form throws, nothing is switched or re-equipped.
--- A Weapon Preview in the hand (client-only, any weapon in the game) is mirrored: its role picks a real owned stand-in that catches.
--- Nothing usable in hand (no tool, or a tool that cannot catch): FallbackWeaponName (Pan) is equipped and swung, unless AutoFallbackOwned is on.
--- Otherwise throws when a throw weapon is owned and the throw hook works; falls back to swinging when the throw cannot be done
--- (no clear spot, gave up, hook missing) or no throw weapon is owned.
 function RW.catchAuto(model)
     local T = CONFIG.Trident
     if RW.useHeld() then
@@ -3160,7 +2848,7 @@ function RW.catchAuto(model)
             RW.lock = {tool = held.tool, role = held.role}
             local result
             if held.role == "throw" then
-                result = catchRunaway(model, held.name)
+                result = catchRunaway(model, held.throwKey or held.name)
             else
                 result = swingAtRunaway(model, held.name)
             end
@@ -3169,7 +2857,7 @@ function RW.catchAuto(model)
         end
         if kind == "inspecting" then
             stats.trident.status = "Auto: " .. why
-            return "nohold" -- the weapon in hand is changing form: wait for it, the next pass plans again
+            return "nohold" 
         end
         if not T.AutoFallbackOwned and kind ~= "preview" then
             return swingAtRunaway(model, T.FallbackWeaponName or T.SwingWeaponName)
@@ -3204,7 +2892,7 @@ local function tridentLoop()
     local function inScope(model)
         local scope = T.Scope
         if scope ~= "own" and scope ~= "own_hired" then
-            return true -- "all" (and any unknown value) keeps the original behaviour
+            return true 
         end
         local now = os.clock()
         if now - ownPlotsStamp > 1 then
@@ -3219,7 +2907,7 @@ local function tridentLoop()
         end
         local plotName = model:GetAttribute("NPCPlotName")
         if plotName == nil then
-            return false -- cannot tell which karinderya it belongs to: skip it in a limited scope
+            return false 
         end
         if ownPlots[plotName] then
             return true
@@ -3257,7 +2945,7 @@ local function tridentLoop()
         if best and T.Mode == "auto" and RW.useHeld() then
             local held, why, kind = RW.held()
             if kind == "inspecting" then
-                heldReady = false -- the weapon in hand is changing form: do not take the movement lock yet
+                heldReady = false 
                 stats.trident.status = "Auto: " .. why
             elseif tostring(stats.trident.status):sub(1, 6) == "Auto: " then
                 stats.trident.status = "running"
@@ -3291,7 +2979,7 @@ local function tridentLoop()
                 stats.trident.status = "throw mode needs hookmetamethod (missing here); switch to swing"
                 tridentSkip[best] = os.clock() + T.SkipSeconds
             elseif ok and (result == "retarget" or result == "nohold" or result == "yielded") then
-                -- Auto follows the held weapon: it was swapped or changed form during the attempt (or none is held); no failure counted, the next pass plans again. "yielded" (session 25) = a live rain/goblin invasion took the character.
+                
             elseif tridentRunning or not ok then
                 if not ok then
                     warn("[KarinderyaWorkers] trident error: " .. tostring(result))
@@ -3307,17 +2995,7 @@ local function tridentLoop()
     log("Trident auto-catch stopped. thrown=" .. stats.trident.thrown .. " caught=" .. stats.trident.caught .. " failed=" .. stats.trident.failed)
 end
 
-----------------------------------------------------------------------
--- Auto kitchen
--- Assign: the front customer is seated through AssignNPC straight from wherever the character is.
--- Cooking starts by itself; StoveCookingStarted reports the exact cooking time, which is what lets the
--- delivery loop wait for dishes that are about to finish and collect them in ONE trip instead of one per dish.
--- Delivery: finished dishes are Cooked_* models on the numbered Serve slots, each with a GetFood prompt.
--- Everything is carried at once, then every enabled Serve prompt (one per held dish) is visited.
--- Prompts only work within their MaxActivationDistance, so each stop teleports next to its prompts.
--- Dishes that are not on a numbered slot (for example Serve.13) are not part of this flow and are ignored.
-----------------------------------------------------------------------
-local kitchenRunning = false -- true while assign or serve runs (kept in sync by syncKitchenState)
+local kitchenRunning = false 
 local assignRunning, serveRunning = false, false
 local assignRun, serveRun = 0, 0
 local assignConns, serveConns = {}, {}
@@ -3409,7 +3087,6 @@ local function unbindPrompts()
     promptPlot = nil
 end
 
--- Keeps a live set of every ProximityPrompt in the player's own plot, so serving never rescans the whole plot.
 local function bindPrompts(plot)
     if promptPlot == plot then
         return
@@ -3443,8 +3120,6 @@ local function promptPosition(prompt)
     return nil
 end
 
--- Session 17: where to stand while collecting dishes from the counter, and the "go home" recovery for the server's
--- "Movement is still syncing" refusal (Serve only). No new main-scope locals: everything lives on stats.kitchenNav.
 stats.kitchenNav = (function()
     local nav = {floorStops = 0, fallbackStops = 0, homeTrips = 0, homeOk = 0, homeFail = 0, last = "",
         landStops = 0, hoverStops = 0, stayStops = 0, inPlaceTries = 0, inPlaceOk = 0, inPlaceFail = 0, skipped = 0,
@@ -3474,7 +3149,6 @@ stats.kitchenNav = (function()
         boxParams.FilterDescendantsInstances = list
     end
 
-    -- distance from the floor to the HumanoidRootPart centre while standing
     local function rootHeight(character)
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
         local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -3484,7 +3158,6 @@ stats.kitchenNav = (function()
         return 3
     end
 
-    -- standing spot on solid floor 1..7 studs below `levelY` around (x, z), with room for the body; nil when there is none
     local function floorSpot(x, z, levelY, height)
         local hit = Workspace:Raycast(Vector3.new(x, levelY + 0.6, z), Vector3.new(0, -12, 0), rayParams)
         if not hit or hit.Normal.Y < 0.7 then
@@ -3501,7 +3174,6 @@ stats.kitchenNav = (function()
         return spot, hit
     end
 
-    -- CFrame to stand at for a stop of dish pickups, or nil (= use the old hover position). Serve stops are not touched.
     function nav.StandFor(stop, character)
         if not CONFIG.Kitchen.NaturalStand then
             return nil
@@ -3538,7 +3210,7 @@ stats.kitchenNav = (function()
                         end
                     end
                     if covered > 0 then
-                        -- most prompts in reach first, then the kitchen side of the counter, then the closest ring
+                        
                         local score = covered * 1000 - radius * 10
                         if string.find(string.lower(hit.Instance.Name), "kitchen", 1, true) then
                             score += 200
@@ -3558,7 +3230,6 @@ stats.kitchenNav = (function()
         return CFrame.lookAt(best, Vector3.new(center.X, best.Y, center.Z))
     end
 
-    -- the plot's spawn point (where a respawned character stands); nil when the plot has none
     function nav.Home(character)
         local plot = getPlot()
         local folder = plot and plot:FindFirstChild("Spawn")
@@ -3579,9 +3250,6 @@ stats.kitchenNav = (function()
         nav.lastMove = os.clock()
     end
 
-    -- Session 19: stops without a floor spot used to put the character StandOffset (3 studs) above the prompt, so it dropped
-    -- onto the floor while the server was still syncing the jump (the visible bounce). This finds the surface below that
-    -- point and returns the position the character would have landed on; nil keeps the old hover.
     function nav.LandFor(position, character)
         if not CONFIG.Kitchen.LandOnFloor then
             return nil
@@ -3606,7 +3274,6 @@ stats.kitchenNav = (function()
         return nil
     end
 
-    -- true while the character stands on something (not falling, jumping or flying)
     function nav.Grounded(character)
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
         if not humanoid then
@@ -3617,14 +3284,12 @@ stats.kitchenNav = (function()
             and state ~= Enum.HumanoidStateType.Flying and state ~= Enum.HumanoidStateType.Dead
     end
 
-    -- seconds the server still needs after the last jump (ours, or any feature's as seen by the sync guard); <= 0 when settled
     function nav.SettleLeft()
         local tp = stats.syncGuard.tp
         local last = math.max(nav.lastMove, tp and tp.at or 0)
         return nav.Settle() - (os.clock() - last)
     end
 
-    -- pause after a jump: ping based (like the angpao collector) plus the guard's adaptive extra time
     function nav.Settle()
         local K = CONFIG.Kitchen
         local base = K.SettleTime
@@ -3632,13 +3297,11 @@ stats.kitchenNav = (function()
             return LocalPlayer:GetNetworkPing()
         end)
         if ok and type(ping) == "number" and ping == ping then
-            base = math.clamp(ping * 1.25 + 0.05, K.SettleTime, math.max(K.SettleTime, K.MaxSettleTime or 0.8)) -- session 33: was ping*2
+            base = math.clamp(ping * 1.25 + 0.05, K.SettleTime, math.max(K.SettleTime, K.MaxSettleTime or 0.8)) 
         end
         return base + stats.syncGuard.Extra()
     end
 
-    -- true when the server refused something sent at/after `sentAt` with "Movement is still syncing"; false as soon as every
-    -- fired prompt took effect, or when the answer window (about one round trip) ran out without a refusal
     function nav.WaitRefusal(sentAt, fired)
         local guard = stats.syncGuard
         local ok, ping = pcall(function()
@@ -3667,7 +3330,6 @@ stats.kitchenNav = (function()
     return nav
 end)()
 
--- Counts carried dishes and reports an item that stops the game from letting us pick up food.
 local function inspectHands(character)
     local food, blocker = 0, nil
     for _, child in ipairs(character:GetChildren()) do
@@ -3733,8 +3395,6 @@ local function enabledServePrompts()
     return list
 end
 
--- Groups prompts into stops: the nearest prompt anchors a stop and every prompt within PromptReach of it
--- is fired from there. Stops are ordered by nearest neighbour starting from the character.
 local function planStops(prompts, startPos)
     local K = CONFIG.Kitchen
     local remaining = {}
@@ -3781,9 +3441,9 @@ local function visitStops(stops, run)
         if not root then
             return
         end
-        -- dish pickups: stand on the floor next to the counter; everything else (and any failure to find floor): old hover position
+        
         local standCF = nav.StandFor(stop, character)
-        -- no floor spot beside the counter (and every table stop): stand where the 3-stud hover would land instead of dropping onto it
+        
         local landPos = (not standCF) and nav.LandFor(stop.position, character) or nil
         local function goToStop(target)
             if standCF then
@@ -3793,7 +3453,7 @@ local function visitStops(stops, run)
                 nav.lastMove = os.clock()
             end
         end
-        -- true when `rootNow` is already within reach of every still-enabled prompt of this stop
+        
         local function inReach(rootNow)
             local any = false
             for _, prompt in ipairs(stop.prompts) do
@@ -3807,12 +3467,12 @@ local function visitStops(stops, run)
             end
             return any
         end
-        -- fires every enabled prompt of the stop that is in reach; returns os.clock() before the first send and what was sent
+        
         local function fireAll(rootNow)
             local sentAt, fired = nil, {}
             for _, prompt in ipairs(stop.prompts) do
                 local pos = promptPosition(prompt)
-                -- the server only accepts a trigger inside the prompt's activation distance
+                
                 if prompt.Parent and prompt.Enabled and pos
                     and (pos - rootNow.Position).Magnitude <= prompt.MaxActivationDistance - 0.5 then
                     sentAt = sentAt or os.clock()
@@ -3823,8 +3483,7 @@ local function visitStops(stops, run)
             end
             return sentAt, fired
         end
-        -- Session 19: already standing in reach of the whole stop (the same table twice, a failed first attempt, two tables side by
-        -- side): do not jump again. Every jump restarts the server's sync window and shows up as a bounce.
+        
         local stay = CONFIG.Kitchen.StayIfInReach and inReach(root) and nav.Grounded(character)
         if stay then
             nav.stayStops += 1
@@ -3842,8 +3501,7 @@ local function visitStops(stops, run)
         end
         local sentAt, fired = fireAll(settledRoot)
         if K.HomeOnRefuse or (K.InPlaceRetries or 0) > 0 then
-            -- "Movement is still syncing": first wait and resend where we stand (no jump); only when that is refused as well
-            -- go to the plot spawn, come back to this stop and resend what is still enabled
+            
             local attempt, inPlace, gaveUp = 0, 0, false
             while sentAt and serveActive(run) and nav.WaitRefusal(sentAt, fired) do
                 local _, _, hereRoot = getCharacterParts()
@@ -3858,7 +3516,7 @@ local function visitStops(stops, run)
                     end
                 end
                 if not pending then
-                    break -- everything at this stop took effect meanwhile
+                    break 
                 end
                 if inPlace < (K.InPlaceRetries or 0) and inReach(hereRoot) then
                     inPlace += 1
@@ -3919,9 +3577,6 @@ local function visitStops(stops, run)
     end
 end
 
--- Decides whether to go collect now. Returns true to go, or false plus how long to wait.
--- Waits for stoves that will finish within BatchWindow, but never so long that the oldest finished dish
--- would exceed MaxDishWait.
 local function collectDecision(dishes, now)
     local K = CONFIG.Kitchen
     local oldest = 0
@@ -3963,7 +3618,6 @@ local function deliveryTrip(plot, run)
     local heldStart = currentHands()
     local heldAfterPickup = heldStart
 
-    -- 1) pick up every finished dish in one visit
     for _ = 1, K.MaxPasses do
         if not serveActive(run) then
             break
@@ -3990,7 +3644,6 @@ local function deliveryTrip(plot, run)
         heldAfterPickup = currentHands()
     end
 
-    -- 2) serve: one enabled Serve prompt exists per held dish
     local heldEnd = heldAfterPickup
     for _ = 1, K.MaxPasses do
         if not serveActive(run) then
@@ -4014,8 +3667,6 @@ local function deliveryTrip(plot, run)
         heldEnd = currentHands()
     end
 
-    -- Session 19: a Serve prompt that is still enabled after every pass cannot be served right now (wrong dish, customer not
-    -- ready, ...). Leave it alone for a few seconds so the trip loop does not jump to the same table again and again.
     if heldEnd > 0 and serveActive(run) and (K.ServeSkipSeconds or 0) > 0 then
         local nav = stats.kitchenNav
         for _, prompt in ipairs(enabledServePrompts()) do
@@ -4023,7 +3674,6 @@ local function deliveryTrip(plot, run)
             nav.skipped += 1
         end
     end
-
 
     if K.ReturnToOrigin and not isStale() then
         local _, _, finalRoot = getCharacterParts()
@@ -4039,7 +3689,7 @@ local function deliveryLoop(run)
     while serveActive(run) do
         local plot = getPlot()
         if not plot or not deliveryAvailable or plot:GetAttribute("ManualMode") == true then
-            -- manual mode: the manual cook loop scoops and serves by itself; staff serve trips are disregarded
+            
             setDeliverStatus(plot and plot:GetAttribute("ManualMode") == true and "manual mode" or "")
             task.wait(0.5)
         else
@@ -4108,7 +3758,7 @@ local function missingIngredients(order)
     local required = type(recipe) == "table" and recipe.RequiredIngredients
     local bag = LocalPlayer:FindFirstChild("Ingredients")
     if type(required) ~= "table" or not bag then
-        return missing -- unknown recipe: let the server decide
+        return missing 
     end
     for _, name in ipairs(required) do
         local stock = bag:FindFirstChild(name)
@@ -4119,7 +3769,6 @@ local function missingIngredients(order)
     return missing
 end
 
--- Sends one assignment and waits for the server's answer to that exact request.
 local function requestAssign(run, front, seat)
     local K = CONFIG.Kitchen
     local request = {id = HttpService:GenerateGUID(false), npc = front.NpcId, replied = false}
@@ -4141,8 +3790,7 @@ end
 
 local function assignLoop(run)
     local K = CONFIG.Kitchen
-    -- manual-mode meals: every part must be on display before seating, otherwise
-    -- the server refuses with a visible "No X on display" notice (checked first below)
+    
     local MANUAL_MEAL_NEEDS = {
         LugawPlain = {"Lugaw"},
         LugawGoto = {"Lugaw", "LagaGoto", "LagaItlog"},
@@ -4152,8 +3800,8 @@ local function assignLoop(run)
         HungSilog = {"Sinangag", "PritongItlog", "SilogHungarian", "Kanin"},
         PorkSilog = {"Sinangag", "PritongItlog", "SilogPorkchop", "Kanin"},
     }
-    local rejectRemote = CounterRemotes:FindFirstChild("RejectNPC") -- v113: NPC filter reject remote (resolved once per assign run)
-    local function filterRejects(front) -- v113: true when filter active (AssignAll off) and this template is unchecked
+    local rejectRemote = CounterRemotes:FindFirstChild("RejectNPC") 
+    local function filterRejects(front) 
         local F = CONFIG.AssignFilter
         if not F or F.AssignAll == true or F.SelectedOnly ~= true then
             return false
@@ -4202,11 +3850,11 @@ local function assignLoop(run)
             elseif type(front) ~= "table" or not front.NpcId then
                 setAssignStatus("waiting for customers")
             elseif npcBlocked[front.NpcId] and npcBlocked[front.NpcId] > now then
-                -- keep the reason shown by the previous attempt
+                
             elseif CONFIG.AssignFilter.AssignAll ~= true and CONFIG.AssignFilter.SelectedOnly ~= true then
-                setAssignStatus("assign disabled (enable Assign all or Assign selected only)") -- v130: both modes off -> assign no NPCs
+                setAssignStatus("assign disabled (enable Assign all or Assign selected only)") 
             elseif filterRejects(front) then
-                local okR, msgR = requestReject(run, front) -- v113: unchecked template -> turn away instead of seating
+                local okR, msgR = requestReject(run, front) 
                 if okR then
                     stats.kitchen.rejected += 1
                     setAssignStatus("rejected " .. tostring(front.TemplateName))
@@ -4265,7 +3913,7 @@ local function assignLoop(run)
                         if success then
                             stats.kitchen.assigned += 1
                             setAssignStatus("seated " .. tostring(front.Order))
-                            counterDirty = true -- the next customer may already be waiting
+                            counterDirty = true 
                             if retry > 0 then
                                 task.wait(retry)
                             end
@@ -4309,7 +3957,7 @@ local function connectAssignEvents()
         end
     end)
     assignConns[#assignConns + 1] = NPCDespawned.OnClientEvent:Connect(function()
-        counterDirty = true -- a seat may have been freed
+        counterDirty = true 
     end)
 end
 
@@ -4328,20 +3976,12 @@ local function connectServeEvents()
     end)
 end
 
-----------------------------------------------------------------------
--- Auto softdrinks
--- SoftdrinkOrdersUpdated carries only the owner's own pending orders ({[npcId] = flavor}), unlike AdditionalOrder
--- and NPCDrink, which also fire for other players' customers. One GiveSoftdrink call serves one customer and takes
--- one drink from Ingredients[flavor], so one call goes out per pending order, and the next one waits for the order
--- list to update. A Give for a flavor nobody ordered can hang, so calls only go out for flavors in the latest
--- list, each in its own thread that is abandoned after ReplyTimeout. No movement is involved.
-----------------------------------------------------------------------
 local softdrinkRunning = false
 local softdrinkRun = 0
 local softdrinkConns = {}
-local softOrders = {}      -- npcId -> flavor, replaced by every SoftdrinkOrdersUpdated
-local softOrdersAt = 0     -- os.clock() of the last order list update
-local softState = {}       -- flavor -> {call, sentAt, nextTry, failures}
+local softOrders = {}      
+local softOrdersAt = 0     
+local softState = {}       
 local softWake = false
 
 local function softdrinkActive(run)
@@ -4368,7 +4008,7 @@ end
 local function giveSoftdrinkOnce(run, flavor)
     local S = CONFIG.Softdrink
     local state = softState[flavor]
-    -- a full tray makes the server refuse with a visible "tray full" notice: wait instead
+    
     local heldDrinks = 0
     local characterNow = LocalPlayer.Character
     if characterNow then
@@ -4382,8 +4022,7 @@ local function giveSoftdrinkOnce(run, flavor)
         state.nextTry = os.clock() + 10
         return
     end
-    -- never fetch a cup while a food plate is out: with both in hand the game
-    -- disables both the Serve and the GiveSoftdrink table prompts (deadlock)
+    
     if characterNow then
         for _, child in ipairs(characterNow:GetChildren()) do
             if child:IsA("Accessory") and child:GetAttribute("IsFood") then
@@ -4391,23 +4030,19 @@ local function giveSoftdrinkOnce(run, flavor)
                 return
             end
             if child:IsA("Tool") and child.Name == "Pan" then
-                -- mid-cook: fetching now piles cups onto the tray while the
-                -- cook session holds the movement lock and the hands
+                
                 state.nextTry = os.clock() + 2
                 return
             end
         end
     end
-    -- mid-scoop/serve the plate may land a beat after this invoke returns,
-    -- recreating the food+cup deadlock (both prompt sets disable): let the
-    -- serving turn finish first
+    
     local mcStatus = stats.manualcook.status or ""
     if string.find(mcStatus, "scooping") or string.find(mcStatus, "serving") then
         state.nextTry = os.clock() + 0.5
         return
     elseif string.find(mcStatus, "cooking") then
-        -- a cup landing mid-cook (kanin cooks equip no Pan, so the guard above
-        -- misses them) sits in hand for the whole session: fetch after instead
+        
         state.nextTry = os.clock() + 2
         return
     end
@@ -4431,7 +4066,7 @@ local function giveSoftdrinkOnce(run, flavor)
             state.failures = 0
             state.nextTry = os.clock() + S.GiveGap
         end
-        -- an order seeded from the chiller menu has no npcId and no update will remove it
+        
         softOrders["seed:" .. flavor] = nil
     elseif current then
         stats.softdrink.failed += 1
@@ -4462,7 +4097,7 @@ local function softdrinkLoop(run)
                 softState[flavor] = state
             end
             if state.call and now - state.sentAt >= S.ReplyTimeout then
-                state.call = nil -- abandoned; a late answer is counted but no longer touches the state
+                state.call = nil 
                 state.failures += 1
                 state.nextTry = now + softBackoff(state)
                 stats.softdrink.failed += 1
@@ -4502,8 +4137,6 @@ local function softdrinkLoop(run)
     end
 end
 
--- Orders that were already open when the feature started: the game's own chiller menu shows a Give button for
--- every flavor in the latest order list, so it is read once as a seed (count unknown, so one call per flavor).
 local function seedSoftdrinkOrders()
     pcall(function()
         local scrolling = LocalPlayer.PlayerGui.GUI.Frames.SoftDrinks.Scrolling
@@ -4534,9 +4167,6 @@ local function connectSoftdrinkEvents()
     end)
 end
 
-----------------------------------------------------------------------
--- API
-----------------------------------------------------------------------
 local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
 
 function api.Reroll.Start()
@@ -4584,24 +4214,8 @@ function api.WakeBot.Stop()
     end
 end
 
-----------------------------------------------------------------------
--- Anti-AFK: never let the client be dropped for being idle.
--- Roblox disconnects a client after ~20 minutes with no input. Idled fires just before
--- that and a VirtualUser click resets the idle timer; a watchdog also nudges on a timer,
--- so a game that never fires Idled (or fires it too late) still cannot drop the session.
--- This keeps running through Stop All on purpose; only Destroy / reloading the script stops it.
-----------------------------------------------------------------------
--- State lives on the api table (no extra top-level locals: this script is right at the
--- 200-local register limit, and adding locals breaks any wrapper that compiles it).
 function api.AntiAFK.Nudge(tag)
-    -- two independent reset paths: a VirtualUser click (the classic anti-idle) and a real
-    -- VirtualInputManager key tap. Either one alone is enough; doing both covers executors
-    -- where one of the two is blocked or silently ignored.
-    -- v144 MOBILE FIX (user report: on mobile the joystick sometimes disappears, movement dies,
-    -- touch buttons like inspect vanish): CaptureController + synthetic right-click hijacks the
-    -- controller/touch layer - Roblox swaps touch controls off while a controller is captured.
-    -- On touch-primary devices (TouchEnabled and no keyboard) skip VirtualUser entirely and use
-    -- only the harmless VIM LeftShift tap; desktop path unchanged.
+    
     local uis = game:GetService("UserInputService")
     local touchOnly = uis.TouchEnabled and not uis.KeyboardEnabled
     local clicked = false
@@ -4681,13 +4295,12 @@ function api.Angpao.Start()
         return
     end
     angpaoRunning = true
-    -- a loop that is still finishing its last turn simply carries on now that the flag is true again
+    
     if not angpaoLoopAlive then
         task.spawn(angpaoLoop)
     end
 end
 
--- which feature holds the character right now and who is queued for a turn (diagnostics)
 function api.MovementState()
     local waiting = {}
     for _, waiter in ipairs(movementQueue) do
@@ -4756,7 +4369,6 @@ local function syncKitchenState()
     end
 end
 
--- Assign: seats the customer at the front of the line through AssignNPC, from anywhere (no movement).
 function api.Assign.Start()
     if assignRunning then
         return
@@ -4795,9 +4407,6 @@ function api.Assign.Stop()
     log("Auto assign stopped. seated=" .. stats.kitchen.assigned)
 end
 
--- v113: Santa-only removed (superseded by the AssignFilter NPC checklist in both mode tabs).
-
--- Serve: collects finished dishes and serves them to their tables (moves the character through the shared lock).
 function api.Serve.Start()
     if serveRunning then
         return
@@ -4841,7 +4450,6 @@ function api.Serve.Stop()
     log("Auto serve stopped. served=" .. stats.kitchen.served)
 end
 
--- Both halves together (what the single "Auto kitchen" switch used to do).
 function api.Kitchen.Start()
     api.Assign.Start()
     api.Serve.Start()
@@ -4852,7 +4460,6 @@ function api.Kitchen.Stop()
     api.Assign.Stop()
 end
 
--- Stores the position to wait at (open ground outside the karinderya). No argument = the character's current position.
 function api.Trident.SetWaitPosition(position)
     if position == nil then
         local _, _, root = getCharacterParts()
@@ -4871,7 +4478,6 @@ function api.Trident.ClearWaitPosition()
     log("Trident wait position cleared (auto-picking open spots)")
 end
 
--- Which runaways get caught: "own" = my karinderya only, "own_hired" = mine + the one I am hired at, "all" = every runaway in the server.
 function api.Trident.GetScope()
     return CONFIG.Trident.Scope
 end
@@ -4885,7 +4491,6 @@ function api.Trident.SetScope(scope)
     return true
 end
 
--- Runaway catching mode ("throw" or "swing") and the weapon used in each mode.
 function api.Trident.GetMode()
     return CONFIG.Trident.Mode
 end
@@ -4929,12 +4534,10 @@ function api.Trident.SetWeapon(name, mode)
     return true
 end
 
--- Owned tools (Character + Backpack) that fit the mode.
 function api.Trident.ListWeapons(mode)
     return listRunawayWeapons(mode or CONFIG.Trident.Mode)
 end
 
--- Every weapon the game defines (owned or not) and how this script can use it.
 function api.Trident.WeaponTable()
     local names, seen = {}, {}
     for _, moduleName in ipairs({"MeleeWeaponConfig", "ThrowWeaponConfig"}) do
@@ -4965,12 +4568,10 @@ function api.Trident.WeaponTable()
     return rows
 end
 
--- What auto mode would use right now with the weapons that are owned.
 function api.Trident.PreviewPlan()
     return RW.plan()
 end
 
--- What Auto would do right now when it follows the weapon in your hand: {name, role = "swing" | "throw", transformed}, or nil and the reason.
 function api.Trident.PreviewHeld()
     local held, why = RW.held()
     if not held then
@@ -4984,7 +4585,6 @@ function api.Trident.PreviewHeld()
     return result
 end
 
--- Auto follows the weapon in the hand (default). false = the old Auto that chooses from the weapons you own.
 function api.Trident.GetAutoUseHeld()
     return RW.useHeld()
 end
@@ -4995,7 +4595,6 @@ function api.Trident.SetAutoUseHeld(on)
     return true
 end
 
--- Auto with nothing usable in hand: false = wait for the player to equip a weapon (default), true = choose from the owned weapons.
 function api.Trident.GetAutoFallbackOwned()
     return CONFIG.Trident.AutoFallbackOwned == true
 end
@@ -5006,7 +4605,6 @@ function api.Trident.SetAutoFallbackOwned(on)
     return true
 end
 
--- Checks that the inspect key reaches the game: equips the weapon, presses Y and waits for its Inspecting attribute.
 function api.Trident.TestInspect(weaponName)
     if not acquireMovement("trident-inspect", 5) then
         return false, "busy"
@@ -5029,7 +4627,7 @@ function api.Trident.TestInspect(weaponName)
         task.wait(0.05)
     end
     if began then
-        RW.pressInspect() -- toggle weapons stop on a second press
+        RW.pressInspect() 
         task.wait(0.6)
     end
     if humanoid.Parent then
@@ -5039,9 +4637,6 @@ function api.Trident.TestInspect(weaponName)
     return began, sent and (began and "the inspect key reached the game" or "key sent but Inspecting never turned on") or "could not send the key"
 end
 
--- Session 12: switches a dual-form weapon to the wanted form and reports how long it took.
--- api.Trident.TestForm("LightningFork", true)  -> throw form (inspect key, about 5.7s)
--- api.Trident.TestForm("LightningFork", false) -> swing form (re-equip). keepEquipped = true leaves the tool in the hand.
 function api.Trident.TestForm(weaponName, wantTransformed, keepEquipped)
     if not acquireMovement("trident-inspect", 5) then
         return false, "busy"
@@ -5063,7 +4658,6 @@ function api.Trident.TestForm(weaponName, wantTransformed, keepEquipped)
     return ok, err, report
 end
 
--- Dry run of the obstacle logic without throwing or moving: uses the nearest NPC as a stand-in target.
 function api.Trident.TestSpot(targetModel)
     local character, _, root = getCharacterParts()
     local folder = Workspace:FindFirstChild("ClientNPCs")
@@ -5095,7 +4689,6 @@ function api.Trident.TestSpot(targetModel)
     return {target = bestModel.Name, distance = (part.Position - root.Position).Magnitude, sightFromHere = here, spot = spot, sightFromSpot = there}
 end
 
--- Throws the Trident once, 30 studs ahead, to check the aim path without a runaway present.
 function api.Trident.TestThrow()
     local okHook, hookErr = installMouseHook()
     if not okHook then
@@ -5128,9 +4721,6 @@ function api.Trident.TestThrow()
     return released, released and "the throw read the spoofed aim point" or "no throw was released"
 end
 
-----------------------------------------------------------------------
--- Auto ihaw + auto condiment buying (one scope, so both share the stock helpers)
-----------------------------------------------------------------------
 do
     local okIngredients, IngredientsConfig = pcall(function()
         return require(ReplicatedStorage:WaitForChild("Modules", 10):WaitForChild("IngredientsConfig", 10))
@@ -5177,9 +4767,6 @@ do
         return ok and tonumber(cap) or nil
     end
 
-    ------------------------------------------------------------------
-    -- Auto ihaw
-    ------------------------------------------------------------------
     local ihawRunning = false
     local ihawRun = 0
     local ihawConns = {}
@@ -5231,7 +4818,6 @@ do
         end
     end
 
-    -- Goes to the grill, cooks every waiting order, stays a moment for the next one, then goes back.
     local function ihawTrip(run, prompt, part)
         local I = CONFIG.Ihaw
         local _, _, root = getCharacterParts()
@@ -5243,7 +4829,7 @@ do
         local lastCook = os.clock()
         while ihawActive(run) and cooks < I.MaxCooksPerTrip and prompt.Parent do
             if not prompt.Enabled then
-                -- stay a moment for the next order instead of teleporting back and forth
+                
                 if os.clock() - lastCook >= I.Linger then
                     break
                 end
@@ -5255,8 +4841,7 @@ do
                 if not current then
                     break
                 end
-                -- Session 20: move only when the grill is out of reach. The old test ("more than 1 stud from the hover spot") was true
-                -- after EVERY cook (the character had dropped to the floor) and threw it back up each time: the ihaw bounce.
+                
                 local reach = prompt.MaxActivationDistance - 1.5
                 if (current.Position - part.Position).Magnitude > reach then
                     placeKeepingRotation(current, stats.calm.Land(part.Position + I.StandOffset, current.Parent, part.Position, reach))
@@ -5267,7 +4852,7 @@ do
                     break
                 end
                 if (part.Position - settled.Position).Magnitude > prompt.MaxActivationDistance - 0.5 then
-                    misplaced += 1 -- something moved the character away again
+                    misplaced += 1 
                     if misplaced >= 3 then
                         break
                     end
@@ -5375,23 +4960,12 @@ do
         return ihawRunning
     end
 
-    ------------------------------------------------------------------------
-    -- Auto claim Santa gift (the Santa Bubbles gift that waits at the signage)
-    ------------------------------------------------------------------------
-    -- Verified in the live game:
-    --   <plot>.SantaGifts.OpenGiftAnchor.OpenSantaGift is an instant ProximityPrompt ("Open Gift", MaxActivationDistance 9, no hold,
-    --   RequiresLineOfSight false) with attribute SantaGiftOwner = the plot owner's UserId and ObjectText "Santa Gifts(<count>) â€¢ m:ss"
-    --   the server ignores the prompt from far away (fireproximityprompt from 175 studs: no reward, count unchanged), so a claim needs a short hop
-    --   a trigger from 1.7 studs paid out; the server answers on RS.Remotes.SantaGiftOpened (RemoteEvent) with (position, {Icon, Name, Amount})
-    --   SantaGiftConfig (RS.Modules): NPC SantaBubbles, AngpaoMin 10 / AngpaoMax 100 per gift, LifetimeSeconds 600 (was 300 in an earlier build), MaxGifts 10, so gifts expire and are worth claiming promptly. v101: claim loop tuned faster (Poll 0.25/FireGap 0.08/ConfirmTimeout 1.0), ampao earnings tracked in stats.santaGift.angpao, FurnitureReport() audits placed furniture for the low-tier-bubbles question (see module.FurnitureReport)
-    -- So this feature goes through the shared movement lock like ihaw: hops next to the anchor, fires the prompt once per gift,
-    -- confirms each claim by the SantaGiftOpened event, then puts the character back where it was.
     api.SantaGift = (function()
         local module = {}
         local giftRunning = false
         local giftRun = 0
         local giftConn = nil
-        local giftOpened = 0 -- SantaGiftOpened events seen since Start
+        local giftOpened = 0 
 
         local function giftActive(run)
             return giftRunning and run == giftRun and not isStale()
@@ -5423,7 +4997,6 @@ do
             return nil
         end
 
-        -- the count shown in the prompt text ("Santa Gifts(2) â€¢ 0:03"); nil when the text has another shape
         local function giftCount(prompt)
             local text = string.match(prompt.ObjectText, "%((%d+)%)")
             return text and tonumber(text) or nil
@@ -5434,7 +5007,6 @@ do
             return owner ~= nil and owner ~= LocalPlayer.UserId
         end
 
-        -- Hops to the anchor, opens every waiting gift, then goes back.
         local function giftTrip(run, prompt, part)
             local G = CONFIG.SantaGift
             local _, _, root = getCharacterParts()
@@ -5452,7 +5024,7 @@ do
                 if not current then
                     break
                 end
-                -- move only when the anchor is out of reach (same rule as ihaw: no bounce after every trigger)
+                
                 local reach = prompt.MaxActivationDistance - 1.5
                 if (current.Position - part.Position).Magnitude > reach then
                     placeKeepingRotation(current, stats.calm.Land(part.Position + G.StandOffset, current.Parent, part.Position, reach))
@@ -5463,13 +5035,13 @@ do
                     break
                 end
                 if (part.Position - settled.Position).Magnitude > prompt.MaxActivationDistance - 0.5 then
-                    misplaced += 1 -- something moved the character away again
+                    misplaced += 1 
                     if misplaced >= 3 then
                         break
                     end
                 else
                     local openedBefore = giftOpened
-                    for _ = 1, math.max(1, math.floor(G.BurstFires or 1)) do fireproximityprompt(prompt) end   -- v102: BurstFires>1 = duplicate-open race test (default 1 = normal claim)
+                    for _ = 1, math.max(1, math.floor(G.BurstFires or 1)) do fireproximityprompt(prompt) end   
                     local waited = 0
                     while waited < G.ConfirmTimeout and giftOpened == openedBefore and prompt.Parent do
                         task.wait(0.03)
@@ -5477,7 +5049,7 @@ do
                     end
                     if giftOpened > openedBefore then
                         claims += 1
-                        -- give the prompt text a moment to show the new count before the next look
+                        
                         local settleWait = 0
                         while count ~= nil and settleWait < G.TextSettle and prompt.Parent and giftCount(prompt) == count do
                             task.wait(0.03)
@@ -5543,10 +5115,6 @@ do
             end
         end
 
-        -- v101: placed-furniture audit (tables/chairs by template + total stars from TableConfig/ChairConfig).
-        -- Bubble-farm context: SantaBubbles is a weighted NPC-pool entry (NPCConfig Weight=100, the highest) and gifts pay 10-100 ampao (SantaGiftConfig, lifetime now 600s, max 10 waiting).
-        -- The server spawner is not in client scripts, so WHY low-tier furniture seemed to draw more bubbles is unproven server-side; the leading hypotheses are (a) more placed tables/chairs = more seats = more NPC spawn rolls per hour, and (b) low RunawayReduction/TipChanceBonus furniture turns customers over faster, again more rolls.
-        -- This report only measures your setup; run A/B sessions (all-1-star many tables vs fewer high-star) and compare stats.santaGift.claimed/hour + angpao/hour.
         function module.FurnitureReport()
             local plot = getPlot()
             if not plot then return "furniture audit: no plot found" end
@@ -5592,7 +5160,7 @@ do
             if giftRunning then
                 return
             end
-            if CONFIG.SantaGift.FurnitureAuditOnStart then pcall(module.FurnitureReport) end   -- v101
+            if CONFIG.SantaGift.FurnitureAuditOnStart then pcall(module.FurnitureReport) end   
             local event = Remotes:FindFirstChild("SantaGiftOpened")
             if not (event and event:IsA("RemoteEvent")) then
                 stats.santaGift.status = "unavailable: SantaGiftOpened remote not found"
@@ -5607,7 +5175,7 @@ do
                 stats.santaGift.claimed += 1
                 if type(reward) == "table" then
                     stats.santaGift.last = "+" .. tostring(reward.Amount) .. " " .. tostring(reward.Name)
-                    if CONFIG.SantaGift.TrackAngpao and type(reward.Amount) == "number" then   -- v101: ampao earnings tracker (reward names follow SantaGiftConfig AngpaoMin/Max)
+                    if CONFIG.SantaGift.TrackAngpao and type(reward.Amount) == "number" then   
                         local nm = tostring(reward.Name):lower()
                         if nm:find("angpao", 1, true) or nm:find("ampao", 1, true) then
                             stats.santaGift.angpao += reward.Amount
@@ -5635,15 +5203,12 @@ do
         return module
     end)()
 
-    ------------------------------------------------------------------
-    -- Auto grocery (every ingredient and softdrink, or only CONFIG.Grocery.Items when All is off)
-    ------------------------------------------------------------------
     local groceryRunning = false
     local groceryRun = 0
     local groceryConns = {}
-    local groceryWatched = {}  -- key -> true once a stock change connection exists
+    local groceryWatched = {}  
     local groceryWake = false
-    local groceryState = {}    -- key -> {call, sentAt, nextTry, failures, lockStock, lockUntil}
+    local groceryState = {}    
     local groceryInflight = 0
     local groceryReported = {}
 
@@ -5662,7 +5227,6 @@ do
         return math.min(G.RetryDelay * 2 ^ math.max(0, state.failures - 1), G.MaxRetryDelay)
     end
 
-    -- Items[key] = true/false overrides; every other key in IngredientsConfig follows Grocery.All.
     local function groceryKeys()
         local G = CONFIG.Grocery
         local keys = {}
@@ -5690,7 +5254,6 @@ do
         return keys
     end
 
-    -- Softdrinks are sold only after the Chiller is repaired, ihaw bundles only after Extension3.
     local function groceryUnlocked(config)
         local needed = config.RequiresExpansion
         if not needed or not okExpansion then
@@ -5700,7 +5263,6 @@ do
         return ok and repaired == true
     end
 
-    -- A stock change wakes the loop at once; the poll only covers values that did not exist yet.
     local function watchGroceryStock(keys)
         local bag = LocalPlayer:FindFirstChild("Ingredients")
         if not bag then
@@ -5740,7 +5302,7 @@ do
         end
         if ok and success then
             local yield = math.max(1, tonumber(config.YieldAmount) or 1)
-            local gained = math.min(units * yield, math.max(0, cap - stockAtSend)) -- the server charges only what fits
+            local gained = math.min(units * yield, math.max(0, cap - stockAtSend)) 
             stats.grocery.bought += units
             stats.grocery.spent += math.ceil(gained / yield * (tonumber(config.Cost) or 0))
             stats.grocery.last = string.format("%dx %s", units, key)
@@ -5796,7 +5358,7 @@ do
                             groceryState[key] = state
                         end
                         if state.call and now - state.sentAt >= G.ReplyTimeout then
-                            state.call = nil -- abandoned; a late answer is counted but no longer touches the state
+                            state.call = nil 
                             state.failures += 1
                             state.nextTry = now + groceryBackoff(state)
                             stats.grocery.failed += 1
@@ -5812,7 +5374,7 @@ do
                     end
                 end
             end
-            -- lowest stock first, so a short cash balance goes to what is running out
+            
             table.sort(due, function(a, b)
                 if a.percent ~= b.percent then
                     return a.percent < b.percent
@@ -5887,18 +5449,6 @@ do
     end
 end
 
-------------------------------------------------------------------------
--- Auto manual cooking
-------------------------------------------------------------------------
--- Drives the manual-mode stove (CookingRemotes) so every menu cooks itself,
--- then puts the finished pot down on the display for the normal serve flow.
--- Verified in the live game:
---   Open:InvokeServer()      -> {Allowed, Reason, Recipes, Servings}; needs a Pan in hand
---   Start:InvokeServer(key)  -> true, or false + reason; needs a Pan in hand and the character at a stove
---   Action:FireServer("Heat", level) / ("Add", item) / ("Chop", item) / ("Stir") / ("Pour") / ("Discard")
---   State.OnClientEvent(state, tag): a new state arrives only when a step completes; nil + tag ends the session
---   the server ignores actions once the character leaves the stove, so a cook holds the movement lock until it ends
---   a pot output (Kaldero) ends with CarriedKaldero on the character; holding ManualDisplay.Kaldero.PutDownPrompt stocks it
 ;(function()
     local okCookCfg, CookCfg = pcall(function()
         return require(ReplicatedStorage:WaitForChild("Modules", 10):WaitForChild("ManualCookingConfig", 10))
@@ -5914,22 +5464,22 @@ end
     local cooksRun = 0
     local cooksWake = false
     local cooksConn = nil
-    -- wake the loop the moment a customer arrives instead of at the next poll
+    
     local npcsWake = Workspace:FindFirstChild("ClientNPCs")
     if npcsWake then
         npcsWake.ChildAdded:Connect(function()
             cooksWake = true
         end)
     end
-    local sessionState = nil   -- latest State payload of the open session
-    local sessionEnded = nil   -- tag of the last session end ("carry", "discarded", ...)
-    local sessionOpen = false  -- true between a successful Start and the session end
-    local stepKey = nil        -- stage:step:kind of the step being driven
-    local stepProg = nil       -- how far this step's actions have been sent
+    local sessionState = nil   
+    local sessionEnded = nil   
+    local sessionOpen = false  
+    local stepKey = nil        
+    local stepProg = nil       
     local stepAt = 0
     local stirAt = 0
     local lastActionAt = 0
-    local menuOutputs = {}     -- menu key -> output dish list, built once from CookCfg
+    local menuOutputs = {}     
 
     local function cooksActive(run)
         return cooksRunning and run == cooksRun and not isStale()
@@ -5972,8 +5522,6 @@ end
         return nil
     end
 
-    -- Some tools (the event CandyCane) refuse to unequip normally and then block
-    -- every other equip; force them back to the backpack by parenting.
     local function forceUnequipAll()
         local _, humanoidNow = getCharacterParts()
         if not humanoidNow then
@@ -6072,7 +5620,6 @@ end
         return nil
     end
 
-    -- Puts the character on the floor under `point`, so a jump never lands inside geometry.
     local function placeGrounded(point)
         local character, humanoid, root = getCharacterParts()
         if not (root and humanoid) then
@@ -6091,7 +5638,6 @@ end
         return true
     end
 
-    -- Finds a clear standing spot around `part` (used for the rice cooker and the display) and stands there.
     local function standNearPart(part, radius)
         if not part then
             return false
@@ -6141,7 +5687,6 @@ end
         return plot and plot:FindFirstChild("ManualDisplay")
     end
 
-    -- Total servings of `dish` across the display's trays/pots; 0 when it has never been stocked.
     local function displayStock(dish)
         local display = manualDisplay()
         if not display then
@@ -6202,9 +5747,6 @@ end
         return promptAt and promptAt:FindFirstChild("CookerPrompt")
     end
 
-    -- Session 23: true while the pot is cooking on its own. The cooker has nothing to press
-    -- then (the stages are Empty -> Rice -> Water -> Cooking, then the kanin lands in the pot),
-    -- so no kanin turn is started meanwhile: it would only borrow the camera and end at once.
     local function riceCooking()
         local display = manualDisplay()
         local pot = display and display:FindFirstChild("RicePot")
@@ -6252,8 +5794,6 @@ end
         sessionState = state
     end
 
-    -- Sends at most one action per call. The server sends a new state only when a
-    -- step completes, so progress is tracked locally per step.
     local function cookTick()
         local state = sessionState
         if type(state) ~= "table" then
@@ -6311,7 +5851,7 @@ end
             end
         elseif kind == "Cook" then
             local minHeat = (step and step.MinHeat) or state.MinHeat or 2
-            -- v102: cook at EXACTLY MinHeat when CookExactHeat is on. Burn rates/graces (ManualCookingConfig.Burn): heat1 3/s/10s, heat2 6/s/7s, heat3 11/s/4s, scorch at 70 - the preceding Heat step frequently leaves heat 3, which burned food during any pause. prog.heat prevents resends within the step.
+            
             local exactHeat = CONFIG.ManualCook.CookExactHeat ~= false
             if ((state.Heat or 0) < minHeat or (exactHeat and (state.Heat or 0) ~= minHeat)) and prog.heat ~= minHeat then
                 prog.heat = minHeat
@@ -6334,7 +5874,6 @@ end
             end
         end
 
-        -- the step still has not advanced although its actions were sent: resend them once
         if now - stepAt > CONFIG.ManualCook.StepStall and now - lastActionAt > 2.5 then
             stepAt = now
             stepProg = {add = 1, chop = 1, stir = 0, heat = nil, pour = false}
@@ -6366,9 +5905,9 @@ end
         return true
     end
 
-    local counterTurn, counterDishPrompt, promptReach, standAndWaitShown, tryGiveSoftdrink, heldSoftdrinkAccessory -- forward-declared: runSession/cookKanin use them between cook steps
-    local bussTurn, findDirtyPrompt, heldDirtyAccessory -- session 31: forward-declared so runSession can buss dirty dishes mid-session
-    local cookKaninLoop, lockRiceCamera, unlockRiceCamera -- session 27: forward-declared so runSession can interleave rice presses between pan steps
+    local counterTurn, counterDishPrompt, promptReach, standAndWaitShown, tryGiveSoftdrink, heldSoftdrinkAccessory 
+    local bussTurn, findDirtyPrompt, heldDirtyAccessory 
+    local cookKaninLoop, lockRiceCamera, unlockRiceCamera 
 
     local function runSession(run, key)
         local MC = CONFIG.ManualCook
@@ -6381,7 +5920,7 @@ end
                     seconds += (tonumber(step.Seconds) or 0) + 1.5
                 end
             end
-            if MC.CookExactHeat ~= false then seconds = 15 + (seconds - 15) * 1.6 end   -- v102: exact-MinHeat cooking is slower (CookRate 0.35/0.7 vs 1.0 at heat 3); give the session budget the same headroom so it is not discarded mid-step
+            if MC.CookExactHeat ~= false then seconds = 15 + (seconds - 15) * 1.6 end   
             budget = math.max(budget, seconds)
         end
         local started, why = startSession(key)
@@ -6389,7 +5928,7 @@ end
             return false, why
         end
         local deadline = os.clock() + budget
-        -- v102: true while the current step is a stir-needing Cook step. While true the pan must NOT be left alone: the urgent-waiter pause (up to 6s), counter serve trips, dirty buss sweeps and rice interleaves all ran mid-Cook-step before and burned food (heat-3 grace is only 4s). Those now defer until the step completes (Cook steps are 6-15s of recipe time); hard event yields (rain/goblins, priority -1) still discard as before.
+        
         local function panNeedsStir()
             local st = sessionState
             if type(st) ~= "table" or st.NoStir == true then return false end
@@ -6397,20 +5936,17 @@ end
             return (st.Kind or (s and s.Kind)) == "Cook"
         end
         local lastGuard = 0
-        local lastRiceTry = -45 -- session 27: last rice-interleave attempt (spacing; a successful start blocks retries via riceCooking())
+        local lastRiceTry = -45 
         while cooksActive(run) and sessionOpen and os.clock() < deadline do
             if stats.movementYield.shouldYield("manualcook", -1) then
-                -- session 24: the Ang Pao Rain or the goblin fight outranks a half-cooked menu (an
-                -- unattended pan burns, so the session is discarded and started over afterwards)
+                
                 pcall(function()
                     CookAction:FireServer("Discard")
                 end)
                 sessionOpen = false
                 return false, "yielded"
-            elseif stats.movementYield.shouldYield("manualcook", 1) and not panNeedsStir() then   -- v102: never pause mid-Cook-step (up to 6s unattended = burned pan at heat 2/3); the sweep waits for the step to finish
-                -- session 25/30: map angpaos (0, collected first) or a wash (1) waiting: PAUSE without discarding (the session
-                -- survives a few seconds off-stove, like counter interleaves):
-                -- step aside, let the collector sweep, then resume the menu
+            elseif stats.movementYield.shouldYield("manualcook", 1) and not panNeedsStir() then   
+                
                 releaseMovement("manualcook", 1.5)
                 local pauseStarted = os.clock()
                 while stats.movementYield.hasUrgentWaiters("manualcook") and os.clock() - pauseStarted < 6 and cooksActive(run) do
@@ -6423,8 +5959,8 @@ end
                 goToStove()
             end
             local acted = cookTick()
-            -- the pan must stay in hand and the character at the stove; re-place if something nudged them
-            if os.clock() - lastGuard >= 1.0 then -- session 33: was 2.0 (counter/buss/rice interleave detection latency)
+            
+            if os.clock() - lastGuard >= 1.0 then 
                 lastGuard = os.clock()
                 if not heldCookTool() then
                     equipCookTool()
@@ -6435,10 +5971,8 @@ end
                 if root and spawnPart and (root.Position - spawnPart.Position).Magnitude > 12 then
                     goToStove()
                 end
-                -- interleave: serve a plated counter dish that appeared while
-                -- cooking (the session pauses; actions resume after), then
-                -- come back to the stove with the pan re-equipped
-                if sessionOpen and not panNeedsStir() and (counterDishPrompt() or heldSoftdrinkAccessory()) then   -- v102: no serve trips mid-Cook-step
+                
+                if sessionOpen and not panNeedsStir() and (counterDishPrompt() or heldSoftdrinkAccessory()) then   
                     if heldSoftdrinkAccessory() then
                         pcall(tryGiveSoftdrink, run)
                     end
@@ -6451,16 +5985,8 @@ end
                     equipCookTool()
                     goToStove()
                 end
-                -- session 31: buss dirty dishes MID-SESSION, before cooking continues (user directive:
-                -- "prioritize taking all the dirty dishes in tables and washing them before cooking").
-                -- Between turns cookLoop already buss-es first (bussDue blocks frontPlan/plan cooks), but a
-                -- running session monopolized the loop for minutes while dirty prompts piled up on the
-                -- tables. Same interleave pattern as counter/rice: sweep every dirty dish into the sink now
-                -- (bussTurn unequips the pan itself), pan back on, resume the session. The separate Wash
-                -- thread then outranks this session (wash priority 1 < manualcook 3; loop-top pause) and
-                -- empties the sink before cooking resumes in earnest. Runs after the counter interleave in
-                -- the same tick (a held plate is already in hand - serve it first), before the rice one.
-                if sessionOpen and not panNeedsStir() and (heldDirtyAccessory() or findDirtyPrompt()) then   -- v102: no buss sweeps mid-Cook-step
+                
+                if sessionOpen and not panNeedsStir() and (heldDirtyAccessory() or findDirtyPrompt()) then   
                     setCookStatus(run, "bussing dirty dishes")
                     for _ = 1, 2 do
                         local bOk, bDone = pcall(bussTurn, run)
@@ -6476,20 +6002,8 @@ end
                     goToStove()
                     setCookStatus(run, "cooking " .. key)
                 end
-                -- session 27/29: cook rice WHILE the silog pan session runs (possible in game): step off the
-                -- stove for the cooker presses - camera swings to the cooker for the holds (the same
-                -- borrow/return standalone kanin turns use), bounded so a stuck cooker can never park the
-                -- pan - then straight back to the pan. The pot finishes on its own (session 23) in
-                -- parallel, so the next silog / assembly doesn't wait serially for rice. The pan session
-                -- pauses off-stove here exactly like the counter interleave above.
-                -- session 29 (main-account report: prompt available but script didn't press): this used to be
-                -- an elseif behind the counter interleave, gated on no urgent waiters, with a yielded attempt
-                -- burning the full 45s spacing - on a busy restaurant (wash queued often) it could starve for
-                -- minutes while the cooker sat pressable. Now: independent check (runs after a counter
-                -- interleave in the same tick too), no waiter gate (cookKaninLoop yields internally to
-                -- wash/events and the loop-top pause handles priority), trigger = stock low OR the cooker
-                -- prompt is enabled right now, and yielded attempts retry in ~5s instead of 45s.
-                if sessionOpen and not panNeedsStir() and key == "MenuSilog" and not riceCooking()   -- v102: no rice trips mid-Cook-step
+                
+                if sessionOpen and not panNeedsStir() and key == "MenuSilog" and not riceCooking()   
                     and (kaninStock() < (MC.RiceBelow or 20) or (riceCooker() and riceCooker().Enabled))
                     and os.clock() - lastRiceTry >= 45 then
                     local ricePrompt = riceCooker()
@@ -6502,7 +6016,7 @@ end
                             warn("[KarinderyaWorkers] rice-during-silog error: " .. tostring(yDone))
                             lastRiceTry = os.clock()
                         elseif yDone == false and yWhy == "yielded" then
-                            lastRiceTry = os.clock() - 40 -- wash/event took priority: retry at the next guard ticks
+                            lastRiceTry = os.clock() - 40 
                         else
                             if yDone == false then
                                 log("Manual cook: rice during silog did not start (" .. tostring(yWhy) .. "), resuming pan")
@@ -6577,7 +6091,7 @@ end
                     return true
                 end
             end
-            -- last resort: stand on the floor around the display and use the prompt from there
+            
             if standNearPart(marker, 3) then
                 local hold = tonumber(prompt.HoldDuration) or 0.3
                 pcall(function()
@@ -6597,18 +6111,12 @@ end
         return false, "carry timeout"
     end
 
-    local standAtPoint, promptWorldPosition -- forward-declared (defined below with the serve helpers)
+    local standAtPoint, promptWorldPosition 
 
-    -- Session 22: rice cooker camera lock. The cooker's holds only register while the cooker is
-    -- inside the camera's view, so the camera is locked onto it from the first press and
-    -- returned when the kanin turn ends (any path) - the same borrow/return mechanism a wash
-    -- trip uses. Third-person shot: behind and above the character, cooker centred in frame,
-    -- with the same wall pull-in the wash shoulder shot uses. Since session 23 the turn ends
-    -- as soon as the pot reaches Cooking, which is when the camera goes back.
-    local riceSavedCamera = nil -- {type, cframe} while the camera is borrowed for a kanin cook
-    local riceCamLastPose = nil -- last pose the lock put the camera at (to re-settle after a re-stand)
+    local riceSavedCamera = nil 
+    local riceCamLastPose = nil 
 
-    function lockRiceCamera(prompt) -- session 27: assigned to the forward declaration above (runSession uses it)
+    function lockRiceCamera(prompt) 
         local camera = Workspace.CurrentCamera
         local point = promptWorldPosition(prompt)
         if not camera or not point then
@@ -6655,7 +6163,7 @@ end
         end
         local fresh = false
         if not riceSavedCamera then
-            riceSavedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} -- v126 anti-poison (see wash/trash borrows)
+            riceSavedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} 
             fresh = true
         end
         if not riceCamLastPose or (cf.Position - riceCamLastPose.Position).Magnitude > 0.5 then
@@ -6667,7 +6175,7 @@ end
         return fresh
     end
 
-    function unlockRiceCamera() -- session 27: assigned to the forward declaration above
+    function unlockRiceCamera() 
         local saved = riceSavedCamera
         riceSavedCamera = nil
         riceCamLastPose = nil
@@ -6678,7 +6186,7 @@ end
         end
     end
 
-    function cookKaninLoop(run, prompt, MC, maxSeconds) -- session 27: forward-declared above; maxSeconds bounds an interleave (nil = standalone turn, unchanged)
+    function cookKaninLoop(run, prompt, MC, maxSeconds) 
         local deadline = os.clock() + MC.RiceSeconds + 90
         if maxSeconds then
             deadline = math.min(deadline, os.clock() + maxSeconds)
@@ -6688,7 +6196,7 @@ end
         local pressesSinceChange = 0
         while cooksActive(run) and os.clock() < deadline do
             if stats.movementYield.shouldYield("manualcook", 1) then
-                return false, "yielded" -- session 25: threshold 1 also covers wash (0) and the angpao collector (1); the wrapper puts the camera back
+                return false, "yielded" 
             end
             local display = manualDisplay()
             local pot = display and display:FindFirstChild("RicePot")
@@ -6701,18 +6209,10 @@ end
                 return true
             end
             if stage == "Cooking" then
-                -- session 23: the pot finishes on its own (ManualCookingConfig.RiceCooker.Seconds),
-                -- so the turn ends here instead of waiting the cook out. Waiting held the
-                -- movement lock for the whole timer, which kept serving, bussing and the wash
-                -- on hold. decidePlan and the front-customer plan (riceCooking) both skip the
-                -- cooker during this stage, so nothing re-presses it.
+                
                 return true, "cooking"
             elseif prompt.Enabled and os.clock() - lastPress >= 0.6 then
-                -- genuine hold: at the Water stage an instant fire is ignored
-                -- by the server (the prompt needs its 0.4s hold sustained),
-                -- which wedged the cooker at Water indefinitely. Stand in
-                -- reach, FACE the cooker (holds only register in view), and
-                -- escalate to a loose stand if the stage does not advance.
+                
                 local point = promptWorldPosition(prompt)
                 standAndWaitShown(prompt, 0.5)
                 if pressesSinceChange >= 2 then
@@ -6725,7 +6225,7 @@ end
                     rootNow.AssemblyAngularVelocity = Vector3.zero
                 end
                 if lockRiceCamera(prompt) then
-                    -- the prompt's visibility updates per frame: give a fresh aim a beat before the hold
+                    
                     local RC = CONFIG.ManualCook.RiceCamera
                     task.wait((type(RC) == "table" and RC.Settle) or 0.25)
                 end
@@ -6781,7 +6281,7 @@ end
         if not ok then
             return false, tostring(result)
         end
-        -- a pot output ends with the character carrying it, so put it down on the display
+        
         if hasCarriedPot() or tostring(result) == "carry" then
             local waitUntil = os.clock() + 2.0
             while not hasCarriedPot() and os.clock() < waitUntil do
@@ -6799,9 +6299,8 @@ end
         return true
     end
 
-    -- tray-full refusal backoff (declared here so decidePlan can gate on it)
     local trayFullUntil = 0
-    local waitingDish -- forward-declared: decidePlan's lull check below uses it
+    local waitingDish 
 
     local function decidePlan()
         local MC = CONFIG.ManualCook
@@ -6809,7 +6308,7 @@ end
             return nil
         end
         if os.clock() < trayFullUntil then
-            return nil -- the server just refused a start over tray space: serve stock down first
+            return nil 
         end
         if not MC.UseSilog then
             if menuStock("MenuLugaw") < MC.RefillBelow then
@@ -6820,9 +6319,7 @@ end
         local kanin = kaninStock()
         local silogStock = menuStock("MenuSilog")
         if kanin < MC.KaninMin then
-            -- silog meals (and seating silog customers) need kanin in the pot even
-            -- when every meat tray is full, so cook it on demand, not only when
-            -- the silog stock is already low
+            
             local display = manualDisplay()
             local pot = display and display:FindFirstChild("RicePot")
             local stage = pot and pot:GetAttribute("CookerStage")
@@ -6843,8 +6340,7 @@ end
                     end
                 end
             end
-            -- also resume a cooker wedged mid-stage (e.g. waiting for water):
-            -- cookKanin keeps pressing until it reaches Cooking
+            
             if demand and stage ~= "Cooking" then
                 return "Kanin"
             end
@@ -6855,8 +6351,7 @@ end
         if menuStock("MenuLugaw") < MC.RefillBelow then
             return "MenuLugaw"
         end
-        -- lull: nobody is waiting (no dish with reservations), so cook ahead
-        -- into a small buffer instead of stocking out mid-rush later
+        
         if not waitingDish() then
             if silogStock < 10 and kanin >= MC.KaninMin then
                 return "MenuSilog"
@@ -6868,16 +6363,6 @@ end
         return nil
     end
 
-    ------------------------------------------------------------------
-    -- Scoop and serve (manual mode)
-    ------------------------------------------------------------------
-    -- In manual mode customers only eat a plate that is scooped from the display
-    -- (Spatula + the tray's Scoop prompt) and served at their table (the table's
-    -- Serve prompt, which the game enables while a matching plate is held).
-    -- Verified live: scooping the kaldero gives a LugawPlain/LugawGoto plate
-    -- (the server picks which waiter it is for) and firing the table's Serve
-    -- prompt feeds that customer. Meat trays scoop the same way (one plate at a
-    -- time, and only with kanin in the pot); a failed scoop backs off per dish.
     local ORDER_DISH = {
         LugawPlain = "Lugaw", LugawGoto = "Lugaw",
         HotSilog = "SilogHotdog", BacSilog = "SilogBacon",
@@ -6889,7 +6374,7 @@ end
         SilogHungarian = "HungSilog", SilogBangus = "BangSilog",
         SilogPorkchop = "PorkSilog",
     }
-    -- display dishes a meal needs before Assign will seat its customer
+    
     local FRONT_NEEDS = {
         LugawPlain = {"Lugaw"},
         LugawGoto = {"Lugaw", "LagaGoto", "LagaItlog"},
@@ -6949,12 +6434,8 @@ end
         return count
     end
 
-    -- Forward-declared: plateIsDead below uses it, but it is defined with the
-    -- serve helpers further down (a later local would not be in scope here).
     local diningRoots
 
-    -- The customer a held item is for (food carries it as a TargetNPCId child
-    -- value, softdrinks as an attribute).
     local function plateTargetId(child)
         local tidChild = child:FindFirstChild("TargetNPCId")
         if tidChild and tidChild.Value then
@@ -6964,9 +6445,6 @@ end
         return tid and tostring(tid) or nil
     end
 
-    -- A plate is dead when its customer already ate (FoodServed on their seat)
-    -- or is gone: no Serve prompt will ever spawn for it again, and it blocks
-    -- cooking/bussing/scooping until it despawns. Detect and work around it.
     local function plateIsDead(child)
         local tid = plateTargetId(child)
         if not tid then
@@ -6977,7 +6455,7 @@ end
             return false
         end
         if not npcs:FindFirstChild(tid) then
-            return true -- customer gone: this plate can never be served
+            return true 
         end
         local plot = getPlot()
         if plot then
@@ -7012,9 +6490,6 @@ end
         return anyFood
     end
 
-    -- NPCs the game has highlighted: it clones NPCHighlight onto the customer
-    -- a held plate/cup is for (its TargetNPCId) -- "serve this one now".
-    -- Cached briefly; direct children only, so the scan stays cheap.
     local highlightCache = {}
     local highlightCacheAt = 0
     local function highlightedDrinkers()
@@ -7038,8 +6513,6 @@ end
         return highlightCache
     end
 
-    -- Customer ids the held items are for: softdrink TargetNPCId attribute,
-    -- food TargetNPCId child value.
     local function heldTargetIds()
         local targets = {}
         local character = LocalPlayer.Character
@@ -7071,33 +6544,25 @@ end
         return false
     end
 
-    -- A held plate is served before any cooking starts. The only exception is a
-    -- plate that has been in hand for two minutes without any serve prompt ever
-    -- appearing for it (orphaned): then cooking may proceed anyway.
     local function plateBlocksCook()
         if heldFoodAccessory() then
             if allHeldPlatesDead() then
-                return false -- every held plate's customer already ate: never block cooking
+                return false 
             end
-            -- serve first; only give up on the plate if it has been held a long time
-            -- and no serve prompt has shown up for it either (orphaned plate)
+            
             return not (os.clock() - heldSinceAt > 120 and os.clock() - lastServePromptAt > 120)
         end
         local characterNow = LocalPlayer.Character
         if characterNow then
             for _, child in ipairs(characterNow:GetChildren()) do
                 if child:IsA("Accessory") and child:GetAttribute("IsSoftdrink") then
-                    -- cups ride along into cooks and sit there: clear them first,
-                    -- unless one has been stuck unorderable for a while already.
-                    -- A cup for a highlighted customer gets longer: that customer
-                    -- is waiting on this drink right now, serve it first.
+                    
                     local limit = 45
                     local tid = child:GetAttribute("TargetNPCId")
                     if tid and highlightedDrinkers()[tostring(tid)] then
                         limit = 60
                     elseif tid then
-                        -- customer still here: their drink goes first -- keep
-                        -- retrying disposal instead of cooking around it
+                        
                         local npcs2 = Workspace:FindFirstChild("ClientNPCs")
                         if npcs2 and npcs2:FindFirstChild(tostring(tid)) then
                             limit = 90
@@ -7229,10 +6694,6 @@ end
         return nil
     end
 
-    -- Stands on the floor at the prompt's own level near a point. Tables exist on
-    -- several floors, so the floor search starts just above the prompt (a cast from
-    -- high above lands on the roof instead, and prompts refuse fires from up there).
-    -- Walks when the hop is short; teleports only as a fallback.
     function standAtPoint(point, loose, reachMax)
         if not point then
             return false
@@ -7242,7 +6703,7 @@ end
             return false
         end
         if (root.Position - point).Magnitude < (reachMax or 3.4) then
-            return true -- already in reach: firing from here beats another move (farther than this the server refuses)
+            return true 
         end
         local rootHeight = humanoid.HipHeight + root.Size.Y / 2
         local params = RaycastParams.new()
@@ -7251,8 +6712,7 @@ end
         local function floorSpotAt(probe)
             local originY = loose and (point.Y + 12) or (point.Y + 3)
             local down = Workspace:Raycast(Vector3.new(probe.X, originY, probe.Z), Vector3.new(0, loose and -25 or -13, 0), params)
-            -- a hit at prompt level is a table/counter top: prefer the real
-            -- floor beneath it (standing on furniture slides off = bounce)
+            
             if down and down.Position.Y > point.Y - 1.0 then
                 local under = Workspace:Raycast(Vector3.new(probe.X, down.Position.Y - 0.5, probe.Z), Vector3.new(0, loose and -25 or -13, 0), params)
                 if under and under.Normal.Y > 0.6 and (down.Position.Y - under.Position.Y) <= 4.5 then
@@ -7269,7 +6729,7 @@ end
             end
             return Vector3.new(probe.X, down.Position.Y + rootHeight, probe.Z)
         end
-        -- east (+X) first: the case-front side is where prompt range reliably accepts from
+        
         local chosen = nil
         for i = 0, 7 do
             local angle = i / 8 * math.pi * 2
@@ -7288,7 +6748,7 @@ end
         if not chosen then
             return false
         end
-        placeKeepingRotation(root, chosen) -- exact standing height (floor + root height): prompt height made the character drop/pop on every stand
+        placeKeepingRotation(root, chosen) 
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         task.wait(CONFIG.Kitchen.SettleTime + stats.syncGuard.Extra() + rng:NextNumber() * 0.05)
@@ -7311,12 +6771,10 @@ end
                 prompt:InputHoldEnd()
             end)
         end
-        task.wait(0.03 + rng:NextNumber() * 0.03) -- session 33: was 0.08+rng*0.05 on EVERY prompt fire (scoop/serve/dirty/ihaw...); the effect-confirmation polls after firing still bound correctness
+        task.wait(0.03 + rng:NextNumber() * 0.03) 
         return true
     end
 
-    -- Genuine press-and-hold, like a player holding E: some serve prompts only
-    -- accept a sustained hold, not an instant trigger.
     local function fireHoldPrompt(prompt)
         if not prompt then
             return false
@@ -7333,8 +6791,6 @@ end
         return true
     end
 
-    -- Table prompts live under the DiningPlot folders (possibly nested); scanning
-    -- only those keeps the prompt searches fast. Found once and cached.
     local diningCache = nil
     function diningRoots(plot)
         if diningCache then
@@ -7353,9 +6809,6 @@ end
         return roots
     end
 
-    -- How close counts as "already there" for a prompt: inside its activation
-    -- range minus a margin, no move is needed at all (the ihaw pattern that
-    -- fixed its bounce: re-teleporting while already in reach is what bounces).
     function promptReach(prompt)
         local maxDist = prompt and tonumber(prompt.MaxActivationDistance)
         if not maxDist then
@@ -7364,12 +6817,6 @@ end
         return math.max(maxDist - 1.5, 3.4)
     end
 
-    -- The engine only registers a prompt trigger once the prompt has actually
-    -- been shown for the player; firing the instant we teleport in gets dropped
-    -- (the "double-tap E" feeling). Connect PromptShown BEFORE moving there,
-    -- stand, then wait briefly for the event: connecting after the stand
-    -- missed already-fired events and burned the full timeout on every serve.
-    -- Returns shown, stood.
     function standAndWaitShown(prompt, timeout)
         if not prompt then
             return false, false
@@ -7401,9 +6848,6 @@ end
         return shown, stood
     end
 
-    -- A softdrink cup in hand blocks scooping (HandState), and one can get picked up
-    -- accidentally when a serve trip fires the chiller's Get prompt. Give it to a
-    -- customer at their table, or through the give remote, so the hands are free again.
     function tryGiveSoftdrink(run)
         if os.clock() < (scoopFailAt["GiveAny"] or 0) then
             return false
@@ -7412,11 +6856,9 @@ end
         if not heldSoftdrinkAccessory() then
             return true
         end
-        -- physical delivery first (below): in manual mode the Give remote
-        -- fetches a cup onto the tray rather than delivering a held one, so
-        -- the table prompts are the real delivery path and stay first.
+        
         local flavors, seenFlavors = {}, {}
-        local heldTargets = {} -- TargetNPCId -> flavor, for cups fetched for a specific customer
+        local heldTargets = {} 
         local heldSoftCount = 0
         local characterNow = LocalPlayer.Character
         if characterNow then
@@ -7452,19 +6894,11 @@ end
             end
             return n
         end
-        -- (the give-remote loop that used to run here first is now a fallback
-        -- after physical delivery: it cost up to a second per flavor in manual
-        -- mode without delivering any held cup)
+        
         if not heldSoftdrinkAccessory() then
             return true
         end
-        -- Physical delivery at the customer's table. A held cup is fetched for a
-        -- specific customer (TargetNPCId): once it is on the tray that customer
-        -- drops out of the pending-order list, so softOrders cannot be the gate
-        -- here -- targeted cups sat in hand forever while their table prompt
-        -- ("Give <flavor>") waited enabled. Match prompts by target customer
-        -- first (the prompt's table seats them: an OccupiedBy<N> attribute),
-        -- then by the flavor in its ActionText, and fire only matching prompts.
+        
         local plot = getPlot()
         if not plot then
             return false
@@ -7521,7 +6955,7 @@ end
         table.sort(prompts, function(a, b)
             return a.score > b.score
         end)
-        -- a targeted cup only goes to its own customer's prompt when one exists
+        
         local targetOnly = #prompts > 0 and prompts[1].score >= 2
         local firedPrompts = 0
         for _, entry in ipairs(prompts) do
@@ -7533,7 +6967,7 @@ end
                 break
             end
             if firedPrompts >= math.max(heldSoftCount, 1) or os.clock() - disposeStartedAt > (trayFull and 14 or 10) then
-                break -- disposal is capped: serving resumes, retry next cycle
+                break 
             end
             if not prompt.Enabled then
                 continue
@@ -7543,33 +6977,30 @@ end
             local cupsBefore = countHeldCups()
             standAndWaitShown(prompt, 0.5)
             firePrompt(prompt)
-            -- cup removal can lag a beat behind the fire: poll briefly before
-            -- paying for the hold fallback (which would also double-fire)
+            
             local pollT = 0
             while countHeldCups() >= cupsBefore and pollT < 0.35 and cooksActive(run) do
                 task.wait(0.05)
                 pollT += 0.05
             end
             if countHeldCups() >= cupsBefore and prompt.Enabled then
-                -- first fire missed (stand still settling): stand again, then hold
+                
                 standAtPoint(promptPos, true, promptReach(prompt))
                 fireHoldPrompt(prompt)
             end
         end
-        -- remote fallback last: only when no table prompt matched/delivered.
-        -- One attempt per pending flavor, tightly capped; never while the
-        -- tray is full (visible refusal) or nobody ordered that flavor.
+        
         if heldSoftdrinkAccessory() and not trayFull and not heldFoodAccessory() then
             for _, flavor in ipairs(flavors) do
                 if not heldSoftdrinkAccessory() or not cooksActive(run) then
                     break
                 end
                 if os.clock() - disposeStartedAt > 12 then
-                    break -- disposal must never eat the serving loop: retry next cycle
+                    break 
                 end
                 local want = pendingCounts[flavor] or 0
                 if want <= 0 then
-                    continue -- never fire a give the server will refuse with "Nobody ordered this!"
+                    continue 
                 end
                 if os.clock() < (scoopFailAt["Give:" .. flavor] or 0) then
                     continue
@@ -7590,7 +7021,7 @@ end
                 end
                 task.wait(0.1)
                 if replied and not succeeded then
-                    break -- refused (order filled / tray filled): stop here
+                    break 
                 end
             end
         end
@@ -7608,22 +7039,18 @@ end
             if nowCount >= heldSoftCount then
                 scoopFailAt["GiveAny"] = os.clock() + 4
             end
-            -- else: progress was made (tray draining): retry immediately next cycle
+            
         end
         return cleared
     end
 
-    -- Fires the Serve prompt of the exact table/seat that wants the held plate
-    -- (ActionText "Serve <OrderKey>", seat part Serve<N> -> OccupiedBy<N>):
-    -- firing only the matching prompt is far faster than walking every table.
-    -- Falls back to all prompts when nothing matches. Caller holds the lock.
     local function serveHeldPlateInner(run)
         local plot = getPlot()
         if not plot then
             return false, 0
         end
         if allHeldPlatesDead() then
-            return false, 0 -- every held plate's customer already ate: no prompt will ever fire for them
+            return false, 0 
         end
         local tried = {}
         local found = 0
@@ -7643,7 +7070,7 @@ end
             if #prompts == 0 then
                 break
             end
-            -- exact matches for the plates currently in hand
+            
             local heldKeys = {}
             local chNow = LocalPlayer.Character
             if chNow then
@@ -7673,7 +7100,7 @@ end
                         ancestor = ancestor.Parent
                     end
                 end
-                -- the exact customer this plate is for (the highlighted one) goes first
+                
                 if seatNpcId and heldTargets[seatNpcId] then
                     return highlighted[seatNpcId] and 4 or 3
                 end
@@ -7719,8 +7146,7 @@ end
                 local beforeCount = heldFoodCount()
                 standAndWaitShown(prompt, 0.5)
                 firePrompt(prompt)
-                -- removal can lag a beat behind the fire: poll briefly before
-                -- paying for the hold fallback (which would also double-fire)
+                
                 local pollT = 0
                 while heldFoodCount() >= beforeCount and pollT < 0.3 and cooksActive(run) do
                     task.wait(0.05)
@@ -7735,7 +7161,6 @@ end
         return heldFoodAccessory() == nil, found
     end
 
-    -- traceback wrapper: name the exact failing call instead of a bare line number
     local function serveHeldPlate(run)
         local ok, result, promptCount = xpcall(serveHeldPlateInner, function(err)
             return tostring(err) .. "\n" .. debug.traceback("", 2)
@@ -7748,21 +7173,16 @@ end
     end
 
     local lastCounterHighlighted = false
-    local counterStackWorks = nil -- learned live: can several counter dishes be carried at once?
-    local counterStackFails = 0 -- consecutive refused additional pickups (two strikes to unlearn)
+    local counterStackWorks = nil 
+    local counterStackFails = 0 
 
-    -- Finished dishes waiting in the pickup counter (Serve slots): they are served
-    -- first so nothing is left sitting there. Picking one up needs bare hands:
-    -- any equipped tool (the spatula left over from scooping) makes the game refuse.
     function counterDishPrompt()
         local plot = getPlot()
         local serveFolder = plot and plot:FindFirstChild("Serve")
         if not plot then
             return nil
         end
-        -- only take a counter dish that a seated customer actually ordered, and
-        -- only from above ground (the below-floor staging slot is not reachable
-        -- legitimately and stands out to the anticheat)
+        
         local seatedOrders = {}
         local npcs = Workspace:FindFirstChild("ClientNPCs")
         if npcs then
@@ -7796,8 +7216,7 @@ end
                 end
             end
         end
-        -- plated dishes waiting on the manual display trays (GetFood prompts):
-        -- these were left sitting there because only the Serve slots were scanned
+        
         local manual = plot:FindFirstChild("ManualDisplay")
         if manual then
             for _, dish in ipairs(manual:GetDescendants()) do
@@ -7806,8 +7225,7 @@ end
                 end
             end
         end
-        -- highlighted dishes first: a FoodHighlight marks a plated dish the
-        -- game wants served right now, ahead of every other counter dish
+        
         for _, dish in ipairs(candidates) do
             if dish:FindFirstChildWhichIsA("Highlight", true) then
                 local prompt = promptOf(dish)
@@ -7836,9 +7254,7 @@ end
         if not prompt then
             return false, "no counter dish"
         end
-        -- batch pickup: take every waiting counter dish (up to the carry cap)
-        -- before serving, instead of one trip per dish. If a second pickup is
-        -- ever refused while holding a plate, that is learned and remembered.
+        
         local gained = 0
         local cap = CONFIG.ManualCook.PlateCarryMax or 6
         while cooksActive(run) and heldFoodCount() < cap do
@@ -7851,8 +7267,7 @@ end
                 task.wait(0.05)
                 pollT += 0.05
             end
-            -- hold fallback only for the FIRST pickup: a refused additional
-            -- pickup shows a notice per fire, so batching probes cost one fire
+            
             if heldFoodCount() <= beforeCount and beforeCount == 0 and prompt.Enabled then
                 standAtPoint(promptPos, true, promptReach(prompt))
                 fireHoldPrompt(prompt)
@@ -7864,8 +7279,7 @@ end
             end
             if heldFoodCount() <= beforeCount then
                 if beforeCount > 0 then
-                    -- one refusal may be a stale prompt, not a stacking limit:
-                    -- only unlearn batching after two in a row
+                    
                     counterStackFails += 1
                     if counterStackFails >= 2 then
                         counterStackWorks = false
@@ -7901,8 +7315,6 @@ end
         return servedPlate, servedPlate and nil or "counter dish not served"
     end
 
-    -- The display dish for the seated customers who are still waiting (lugaw first: its scoop is proven).
-    -- Only dishes that can actually be scooped right now count: stocked and not on fail cooldown.
     function waitingDish()
         local plot = getPlot()
         local npcs = plot and Workspace:FindFirstChild("ClientNPCs")
@@ -7923,8 +7335,7 @@ end
             if (counts[dish] or 0) <= 0 or os.clock() < (scoopFailAt[dish] or 0) then
                 return false
             end
-            -- plates already in hand count toward this dish's demand: a dish
-            -- still "available" only while a seated waiter needs another one
+            
             local heldWanted = dish == "Lugaw"
                 and (heldFoodCountFor("LugawPlain") + heldFoodCountFor("LugawGoto"))
                 or heldFoodCountFor(ORDER_FOR_DISH[dish])
@@ -7938,8 +7349,7 @@ end
             if (tonumber(part:GetAttribute("TrayServings")) or 0) <= 0 then
                 return false
             end
-            -- the game's own reservations are the authority on who still needs a
-            -- plate: seated customers who already ate keep their order but reserve nothing
+            
             return (tonumber(part:GetAttribute("TrayReserved")) or 0) > 0
         end
         if available("Lugaw") then
@@ -7954,9 +7364,6 @@ end
         return best
     end
 
-    -- Exact orders of the customers who are seated right now (assigned a table)
-    -- and have not eaten yet. Scoops are gated on this so nothing is ever
-    -- picked for nobody -- or for a customer whose seat already shows served.
     local function seatedOrderCounts()
         local plot = getPlot()
         local npcs = plot and Workspace:FindFirstChild("ClientNPCs")
@@ -7989,7 +7396,6 @@ end
         return counts
     end
 
-    -- One scoop + serve turn. Caller holds the movement lock.
     local function serveTurn(run)
         local MC = CONFIG.ManualCook
         local held = heldFoodAccessory()
@@ -8008,19 +7414,17 @@ end
                     return true
                 end
                 if (promptCount or 0) == 0 and not heldSoftdrinkAccessory() then
-                    return false, "plate not served" -- no table wants this plate: do not scoop more of them
+                    return false, "plate not served" 
                 end
             end
             if allHeldPlatesDead() then
-                return false, "dead plate held" -- customer already ate: cooking may proceed, serving waits for despawn
+                return false, "dead plate held" 
             end
             local key = held:GetAttribute("OrderKey")
             if key ~= "LugawPlain" and key ~= "LugawGoto" and not heldSoftdrinkAccessory() then
                 return false, "plate not served"
             end
-            -- lugaw plate in hand: top up more lugaw plates below instead of just waiting.
-            -- (a held cup also falls through: disposal below frees the hands, since
-            -- Serve prompts stay disabled while a softdrink is held)
+            
         end
         local blocker = handBlockerName()
         if blocker then
@@ -8039,11 +7443,9 @@ end
         if not dish then
             return false, "no waiters"
         end
-        -- silog plates stack like lugaw (one per waiter still needing one);
-        -- the scoop loop below stops at the first refusal instead of firing again
+        
         if dish == "Lugaw" and heldFoodCount() > 0 then
-            -- lugaw top-up must also never fire while a silog plate is out
-            -- (same refusal notice): only lugaw plates may be topped up
+            
             local chHeld2 = LocalPlayer.Character
             if chHeld2 then
                 for _, child in ipairs(chHeld2:GetChildren()) do
@@ -8057,7 +7459,7 @@ end
             end
         end
         if dish ~= "Lugaw" and kaninStock() <= 0 then
-            return false, "no kanin" -- silog scoops refuse without kanin in the pot; cook it first
+            return false, "no kanin" 
         end
         if os.clock() < (scoopFailAt[dish] or 0) then
             return false, "scoop cooldown: " .. dish
@@ -8084,14 +7486,12 @@ end
         end
         local reachNow = promptReach(prompt)
         if rootNow and promptPos and (not reachNow or (rootNow.Position - promptPos).Magnitude > reachNow) then
-            standAtPoint(promptPos, nil, reachNow) -- first stand landed badly: step again before firing
+            standAtPoint(promptPos, nil, reachNow) 
         end
         if not prompt.Enabled then
-            task.wait(0.3) -- the game enables the prompt only while the spatula is held
+            task.wait(0.3) 
         end
-        -- scoop only for customers seated right now, matched by exact order:
-        -- lugaw plates up to the seated lugaw demand (and the game's reservations),
-        -- silog plates stack per waiter still needing that exact meal (batch below)
+        
         local seatedCounts = seatedOrderCounts()
         local carryCap = MC.PlateCarryMax or MC.LugawMulti or 6
         local target = 1
@@ -8117,7 +7517,7 @@ end
             if reserved <= 0 then
                 return false, "no reservations: " .. dish
             end
-            -- batch: stack one plate per waiter still needing this exact meal
+            
             target = heldFoodCount() + math.min(remaining, reserved, math.max(0, carryCap - heldFoodCount()))
             if target <= heldFoodCount() then
                 return false, "hands full"
@@ -8130,7 +7530,7 @@ end
         while heldFoodCount() < target and attempts < target + 2 and cooksActive(run) do
             attempts += 1
             if heldSoftdrinkAccessory() then
-                break -- a cup landed mid-batch: stop scooping, it is served first next
+                break 
             end
             local beforeCount = heldFoodCount()
             local beforeByKey = {}
@@ -8141,12 +7541,12 @@ end
             standAtPoint(promptPos, nil, promptReach(prompt))
             firePrompt(prompt)
             local plateWaited = 0
-            while heldFoodCount() <= beforeCount and plateWaited < 0.8 and cooksActive(run) do -- session 33: was 1.2 (exits on gain; cap only burns on misses)
+            while heldFoodCount() <= beforeCount and plateWaited < 0.8 and cooksActive(run) do 
                 task.wait(0.05)
                 plateWaited += 0.05
             end
             if heldFoodCount() <= beforeCount and gained > 0 then
-                break -- batch demand exhausted: stop firing (each refused fire shows a notice) and serve what we scooped
+                break 
             end
             if heldFoodCount() <= beforeCount then
                 pcall(function()
@@ -8168,18 +7568,16 @@ end
                 consecutiveMiss = 0
                 stats.manualcook.scooped += nowCount - beforeCount
                 if (tonumber(part:GetAttribute("TrayReserved")) or 0) <= 0 then
-                    target = heldFoodCount() -- reservations spent: stop stacking here
+                    target = heldFoodCount() 
                 end
                 if dish == "Lugaw" then
-                    -- stop topping up as soon as a subtype has no seated waiter left for it
+                    
                     for _, key in ipairs({"LugawPlain", "LugawGoto"}) do
                         if heldFoodCountFor(key) > beforeByKey[key] and heldFoodCountFor(key) >= (seatedCounts[key] or 0) then
                             target = heldFoodCount()
                         end
                     end
-                    -- stop when the game's reservations run out or a target repeats:
-                    -- a plate past demand is born dead (its customer eats another
-                    -- plate first) and then blocks the whole loop
+                    
                     if (tonumber(part:GetAttribute("TrayReserved")) or 0) <= 0 then
                         target = heldFoodCount()
                     end
@@ -8204,10 +7602,7 @@ end
                     end
                 end
             elseif dish ~= "Lugaw" then
-                -- silog scoop missed (stand/fire timing): stay put and try again; the while cap bounds the attempts.
-                -- But once plates are already in hand, two misses in a row mean the
-                -- stack is refused (or the tray/kanin ran out): stop topping up and
-                -- serve the batch we have instead of hammering the prompt.
+                
                 consecutiveMiss += 1
                 if (gained > 0 or heldAtEntry > 0) and consecutiveMiss >= 2 then
                     break
@@ -8217,7 +7612,7 @@ end
             end
         end
         if gained <= 0 then
-            -- a refusal here (e.g. plates already out) must back off, not hammer the prompt every cycle
+            
             scoopFailAt[dish] = os.clock() + (heldFoodCount() > 0 and 15 or MC.ScoopFailCooldown)
             if heldFoodCount() <= 0 then
                 return false, "scoop gave no plate: " .. dish
@@ -8234,15 +7629,7 @@ end
         return servedPlate, servedPlate and nil or "plate not served: " .. dish
     end
 
-    ------------------------------------------------------------------
-    -- Bussing: carry dirty dishes from the tables to the sink
-    ------------------------------------------------------------------
-    -- Verified live: firing a table's GetDirty prompt puts the dirty dish in
-    -- hand, and standing at the wash spot (CONFIG.Wash.StandPose) with it
-    -- deposits it into the sink by itself (HasDishes flips true; the Wash
-    -- feature then does the washing). Runs only when nothing needs cooking
-    -- or serving, so it never delays plates.
-    function heldDirtyAccessory() -- session 31: assigned to the forward declaration above (runSession's buss interleave uses it)
+    function heldDirtyAccessory() 
         local character = LocalPlayer.Character
         if not character then
             return nil
@@ -8268,7 +7655,7 @@ end
         return count
     end
 
-    function findDirtyPrompt(exclude) -- session 31: assigned to the forward declaration above
+    function findDirtyPrompt(exclude) 
         local plot = getPlot()
         local _, _, root = getCharacterParts()
         if not (plot and root) then
@@ -8284,7 +7671,7 @@ end
                     if pos then
                         local dist = (pos - root.Position).Magnitude
                         if dist < 6 then
-                            return descendant -- close enough: skip scanning the rest
+                            return descendant 
                         end
                         if dist < bestDist then
                             best, bestDist = descendant, dist
@@ -8296,8 +7683,6 @@ end
         return best
     end
 
-    -- Every enabled GetDirty prompt, nearest first, from ONE scan: a bussing
-    -- turn used to rescan all dining descendants before every single pickup.
     local function findDirtyPrompts()
         local plot = getPlot()
         local _, _, root = getCharacterParts()
@@ -8350,17 +7735,15 @@ end
         return prompt ~= nil and prompt:GetAttribute("HasDishes") == true
     end
 
-    -- One bussing turn: pick up to DirtyCarryMax dirty dishes and deposit them at the sink. Caller holds the lock.
-    function bussTurn(run) -- session 31: assigned to the forward declaration above
+    function bussTurn(run) 
         local MC = CONFIG.ManualCook
-        local carryMax = MC.DirtyCarryMax or 10 -- session 32: hands-full cap (see CONFIG.ManualCook.DirtyCarryMax); at/above it the pickup loop breaks on the first check and the turn goes straight to depositing
+        local carryMax = MC.DirtyCarryMax or 10 
         local heldBefore = heldDirtyCount()
         if heldBefore == 0 then
-            -- any equipped tool (the spatula left over from scooping) makes the game refuse dirty pickups
+            
             forceUnequipAll()
         end
-        -- fill the hands first (up to the carry max) from one nearest-first
-        -- scan, trying the next dish whenever one pickup refuses, then the sink
+        
         local failStreak = 0
         for _, prompt in ipairs(findDirtyPrompts()) do
             if heldDirtyCount() >= carryMax or not cooksActive(run) then
@@ -8370,7 +7753,7 @@ end
             standAtPoint(promptWorldPosition(prompt), nil, promptReach(prompt))
             firePrompt(prompt)
             local pickupWaited = 0
-            while heldDirtyCount() <= beforeCount and pickupWaited < 0.35 and cooksActive(run) do -- session 33: was 0.45 (exits on pickup; cap only burns on refusals)
+            while heldDirtyCount() <= beforeCount and pickupWaited < 0.35 and cooksActive(run) do 
                 task.wait(0.05)
                 pickupWaited += 0.05
             end
@@ -8397,8 +7780,7 @@ end
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         task.wait(CONFIG.Wash.SettleTime + stats.syncGuard.Extra())
-        -- session 27: with many dishes in hand the passive deposit can take longer than the old fixed 1.5s
-        -- (bulk deposit was instant for 5, but scale the wait with the load, capped, instead of assuming)
+        
         local depositWait = math.min(8, 1.5 + carrying * 0.4)
         local waited = 0
         while heldDirtyCount() > 0 and waited < depositWait and cooksActive(run) do
@@ -8406,7 +7788,7 @@ end
             waited += 0.05
         end
         if heldDirtyCount() > 0 and cooksActive(run) then
-            -- holding the Wash prompt deposits the carried dishes (and starts washing)
+            
             local washPrompt = sinkPart and sinkPart:FindFirstChild("Wash")
             if washPrompt then
                 pcall(function()
@@ -8424,7 +7806,7 @@ end
             end
         end
         if heldDirtyCount() > 0 then
-            -- fallback: a PutDirty prompt may appear at the sink while holding the dishes
+            
             local plot = getPlot()
             local sink = plot and plot:FindFirstChild("Sink")
             local putPrompt = nil
@@ -8448,7 +7830,7 @@ end
         end
         local deposited = carrying - heldDirtyCount()
         if deposited <= 0 then
-            scoopFailAt["Dirty"] = os.clock() + 20 -- never camp at the sink: back off and let the wash trip run
+            scoopFailAt["Dirty"] = os.clock() + 20 
             return false, "deposit failed"
         end
         stats.manualcook.bussed += deposited
@@ -8484,8 +7866,7 @@ end
                     cupSinceAt = 0
                 end
                 if (heldFoodAccessory() or heldSoftdrinkAccessory()) and os.clock() - lastPlateAttemptAt >= 1.5 then
-                    -- a plate (or a softdrink cup) is already in hand: delivering it comes before cooking more
-                    -- (at most one delivery scan every 3s; a stuck plate must not spin the loop)
+                    
                     if acquireMovement("manualcook", MC.MovementTimeout) then
                         setCookStatus(run, "serving customer")
                         local ok, done, errMsg = pcall(serveTurn, run)
@@ -8500,19 +7881,15 @@ end
                         setCookStatus(run, "waiting for movement")
                     end
                 else
-                    -- An empty component blocks Assign from seating customers (a silog
-                    -- meal needs every part on display), so that refill cook goes first;
-                    -- otherwise serving existing stock keeps plates flowing and cooking
-                    -- (which must stay at the stove for minutes) fills the gaps.
+                    
                     local plan = decidePlan()
                     if plan and os.clock() < trayFullUntil then
-                        plan = nil -- trays are full: serve stock down first instead of hammering Start
+                        plan = nil 
                     end
                     local sinkBusy = api.Wash.IsRunning() and sinkHasDishes()
                     local urgentCook = plan ~= nil and (plan == "Kanin" or menuStock(plan) <= 0)
                         and not plateBlocksCook() and not sinkBusy
-                    -- the front customer's meal first: if a part of it is missing,
-                    -- cook exactly that before anything else so Assign can seat them
+                    
                     local frontPlan = nil
                     if not plateBlocksCook() and os.clock() >= trayFullUntil then
                         if os.clock() - frontCacheAt >= 5 then
@@ -8542,16 +7919,14 @@ end
                                         break
                                     end
                                 end
-                                -- session 23: while the pot is already cooking there is nothing to press,
-                                -- so no kanin turn is planned (the rice lands in the pot by itself)
+                                
                                 local kaninCooking = riceCooking()
                                 if missingDish == "Kanin" then
                                     frontPlan = (not kaninCooking) and "Kanin" or nil
                                 elseif missingDish then
                                     frontPlan = (frontOrderCache == "LugawPlain" or frontOrderCache == "LugawGoto") and "MenuLugaw" or "MenuSilog"
                                     if frontPlan == "MenuSilog" and kaninStock() < MC.KaninMin then
-                                        -- MenuSilog cannot start without kanin in the pot:
-                                        -- cook kanin first instead of a refused start
+                                        
                                         frontPlan = (not kaninCooking) and "Kanin" or nil
                                     end
                                 end
@@ -8560,13 +7935,12 @@ end
                     end
                     local serveDish = nil
                     if MC.Scoop and not heldFoodAccessory() and counterDishPrompt() and (os.clock() >= (scoopFailAt["Counter"] or 0) or lastCounterHighlighted) then
-                        serveDish = "Counter" -- a finished dish in the pickup counter is served before anything else
+                        serveDish = "Counter" 
                     elseif MC.Scoop and (not handBlockerName() or heldSoftdrinkAccessory()) then
                         serveDish = waitingDish()
                     end
                     if serveDish and urgentCook then
-                        -- an urgent refill only preempts serving from its own menu;
-                        -- other menus' stocked dishes still get served first
+                        
                         if plan == "MenuLugaw" and serveDish == "Lugaw" then
                             serveDish = nil
                         elseif plan ~= "MenuLugaw" and serveDish ~= "Lugaw" and serveDish ~= "Counter" then
@@ -8574,15 +7948,15 @@ end
                         end
                     end
                     if serveDish and heldSoftdrinkAccessory() and os.clock() < (scoopFailAt["GiveAny"] or 0) then
-                        serveDish = nil -- cup disposal is cooling down: let cooking/washing proceed instead of spinning here
+                        serveDish = nil 
                     end
                     local heldNow = heldFoodAccessory()
                     if serveDish and heldNow then
                         local heldKey = heldNow:GetAttribute("OrderKey")
                         if heldKey ~= "LugawPlain" and heldKey ~= "LugawGoto" then
-                            serveDish = nil -- stuck non-lugaw plate: let cooking/bussing proceed; delivery retries above every few seconds
+                            serveDish = nil 
                         elseif serveDish ~= "Lugaw" then
-                            serveDish = nil -- a plate is already out: silog scoops need empty hands
+                            serveDish = nil 
                         end
                     end
                     local bussDue = false
@@ -8590,7 +7964,7 @@ end
                         if heldDirtyAccessory() and os.clock() >= (scoopFailAt["Dirty"] or 0) then
                             bussDue = true
                         elseif not heldFoodAccessory() and not handBlockerName() and os.clock() >= (scoopFailAt["Dirty"] or 0) then
-                            if os.clock() - lastBussScanAt >= 0.5 then -- session 33: was 2s (dirty-dish detection latency before bussing even starts)
+                            if os.clock() - lastBussScanAt >= 0.5 then 
                                 lastBussScanAt = os.clock()
                                 dirtyPromptCache = findDirtyPrompt()
                             end
@@ -8600,15 +7974,13 @@ end
                         end
                     end
                     if bussDue and heldForHighlighted() then
-                        bussDue = false -- a highlighted customer is waiting on the held item: serve it first
+                        bussDue = false 
                     end
                     if bussDue then
-                        serveDish = nil -- dirty dishes always go first: pickup/deposit before serving, counter dishes or cooking
+                        serveDish = nil 
                         urgentCook = false
                     end
-                    -- serving and bussing always go before a long cook: a menu
-                    -- session monopolizes the loop for minutes, while stocked
-                    -- dishes and dirty tables can be cleared in seconds
+                    
                     if frontPlan and not serveDish and not bussDue then
                         if acquireMovement("manualcook", MC.MovementTimeout) then
                             setCookStatus(run, frontPlan == "Kanin" and "cooking kanin" or ("cooking " .. frontPlan))
@@ -8620,8 +7992,7 @@ end
                                 setCookStatus(run, "error")
                                 nextTry = os.clock() + MC.StartRetryDelay
                             elseif tostring(errMsg) == "yielded" then
-                                -- session 24: the session stepped aside for the Ang Pao Rain or the
-                                -- goblin fight; nothing was lost, retry right after the cooldown
+                                
                                 setCookStatus(run, "stepped aside, resuming")
                                 nextTry = os.clock() + MC.CookCooldown
                             elseif not done then
@@ -8641,12 +8012,11 @@ end
                     elseif serveDish then
                         if acquireMovement("manualcook", math.max(MC.MovementTimeout, 8)) then
                             setCookStatus(run, heldSoftdrinkAccessory() and "giving softdrink" or (serveDish == "Counter" and "serving counter dish" or ("scooping " .. serveDish)))
-                            -- stay on the lock for a run of plates: releasing between plates
-                            -- lets other features teleport the character away mid-sequence
+                            
                             local yielded = false
                             for _ = 1, 12 do
                                 if stats.movementYield.shouldYield("manualcook", 2) then
-                                    yielded = true -- an angpao batch or an event needs the character between plates
+                                    yielded = true 
                                     break
                                 end
                                 local ok, done, errMsg = pcall(serveTurn, run)
@@ -8704,8 +8074,7 @@ end
                                 setCookStatus(run, "error")
                                 nextTry = os.clock() + MC.StartRetryDelay
                             elseif tostring(errMsg) == "yielded" then
-                                -- session 24: the session stepped aside for the Ang Pao Rain or the
-                                -- goblin fight; nothing was lost, retry right after the cooldown
+                                
                                 setCookStatus(run, "stepped aside, resuming")
                                 nextTry = os.clock() + MC.CookCooldown
                             elseif not done then
@@ -8723,7 +8092,7 @@ end
                                 setCookStatus(run, "waiting for movement")
                             end
                         elseif (MC.Scoop or MC.Bussing) and heldSoftdrinkAccessory() then
-                            -- no waiter and nothing to cook, but a stray cup blocks the hands (also for the wash): clear it now
+                            
                             if acquireMovement("manualcook", MC.MovementTimeout) then
                                 setCookStatus(run, "giving softdrink")
                                 local ok, done, errMsg = pcall(serveTurn, run)
@@ -8758,8 +8127,6 @@ end
         end
     end
 
-    -- The loop must never die silently (a frozen "cooking ..." status with no
-    -- state events is the symptom): log the error and restart the same run.
     local function spawnCookLoop(runId)
         task.spawn(function()
             local ok, err = pcall(cookLoop, runId)
@@ -8819,9 +8186,6 @@ end
     end
 end)()
 
-----------------------------------------------------------------------
--- Auto garbage: picks up the bags at the plot's GarbageSpot and throws them into the garbage truck
-----------------------------------------------------------------------
 do
     local CollectionService = game:GetService("CollectionService")
     local Modules = ReplicatedStorage:WaitForChild("Modules", 10)
@@ -8847,7 +8211,6 @@ do
         end
     end
 
-    -- Returns whether a garbage bag is held, and the name of any other item that blocks picking one up.
     local function carrying()
         local character = LocalPlayer.Character
         local garbage, other = false, nil
@@ -8883,8 +8246,6 @@ do
         return truck, truck ~= nil and truck:GetAttribute("Leaving") ~= true
     end
 
-    -- The truck drives in (attributes DriveStart / DriveDuration on the model); the server refuses throws until it has parked.
-    -- Returns true when it has parked, otherwise the seconds that are left.
     local function truckParked(truck)
         local start, duration = truck:GetAttribute("DriveStart"), truck:GetAttribute("DriveDuration")
         if type(start) ~= "number" or type(duration) ~= "number" then
@@ -8904,7 +8265,6 @@ do
         return math.clamp(math.floor(tonumber(plot:GetAttribute("GarbageBags")) or 0), 0, 5)
     end
 
-    -- Estimated seconds until the truck arrives, from the day/night clock (nil when it cannot be worked out).
     local function secondsUntilTruck()
         if not (okGarbage and okTime) then
             return nil
@@ -8931,7 +8291,6 @@ do
         return nil
     end
 
-    -- The game refreshes prompt states every 0.5s (and on hand changes), so a prompt can lag behind the world.
     local function waitForPrompt(run, action, scope, timeout)
         local waited = 0
         while true do
@@ -8959,7 +8318,6 @@ do
         return condition()
     end
 
-    -- Teleports next to the prompt unless the character is already well inside its reach.
     local function standAt(prompt)
         local G = CONFIG.Garbage
         local position = promptPosition(prompt)
@@ -8972,7 +8330,7 @@ do
             task.wait(G.SettleTime + stats.syncGuard.Extra())
         end
         local _, _, settled = getCharacterParts()
-        local now = promptPosition(prompt) -- the truck may have moved while the position synced
+        local now = promptPosition(prompt) 
         return settled ~= nil and now ~= nil and (settled.Position - now).Magnitude <= prompt.MaxActivationDistance - 0.5
     end
 
@@ -8991,7 +8349,6 @@ do
         return false
     end
 
-    -- Puts a held bag back on the plot so the hands are free again (used when the truck left or throwing keeps failing).
     local function putBack(run, plot)
         local G = CONFIG.Garbage
         local prompt = waitForPrompt(run, "PutBack", plot, G.PromptTimeout)
@@ -9165,19 +8522,13 @@ do
     end
 end
 
-----------------------------------------------------------------------
--- Auto wash dishes: stands at the sink, points the camera at it and holds the Wash prompt until the sink is empty
-----------------------------------------------------------------------
 do
-    local COUNTER_ATTRIBUTE = "MayorsPermit_DishesWashed" -- the game's own wash counter on the player (Mayor's Permit track, target 3000).
-    -- Session 26: verified live that this attribute can stay 0 forever while sinks empty (server-side credit this
-    -- client never sees move), so it is now only ONE progress signal - trusted once it has actually moved this
-    -- session (stats.wash.counterSeen); the game's in-hand Sponge is the fallback signal in holdWash below.
-
+    local COUNTER_ATTRIBUTE = "MayorsPermit_DishesWashed" 
+    
     local washRunning = false
     local washRun = 0
-    local savedCamera = nil -- {type, cframe} while the camera is borrowed
-    local camTween = nil -- session 18: running camera tween of a wash trip
+    local savedCamera = nil 
+    local camTween = nil 
 
     local function washActive(run)
         return washRunning and run == washRun and not isStale()
@@ -9200,7 +8551,6 @@ do
         return nil, nil
     end
 
-    -- The game's client enables the prompt only while dishes wait and the hands are free, so Enabled covers both.
     local function washReady(prompt)
         return prompt.Parent ~= nil and prompt.Enabled and prompt:GetAttribute("HasDishes") == true
     end
@@ -9215,7 +8565,6 @@ do
         end
     end
 
-    -- Session 11: stand spot and camera of a wash trip (CONFIG.Wash.StandPose / Camera)
     local function placeAtSink(root, part)
         local pose = CONFIG.Wash.StandPose
         if typeof(pose) == "table" and typeof(pose.Offset) == "Vector3" then
@@ -9228,14 +8577,13 @@ do
 
     local TweenService = game:GetService("TweenService")
 
-    -- Moves the borrowed camera to target; the first call of a trip glides there from wherever the camera is.
     local function glideCamera(target, duration)
         local camera = Workspace.CurrentCamera
         if not camera then
             return
         end
         if not savedCamera then
-            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} -- v126 anti-poison: never save Scriptable as the restore type
+            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} 
             camera.CameraType = Enum.CameraType.Scriptable
             if duration > 0 then
                 camTween = TweenService:Create(camera, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {CFrame = target})
@@ -9259,8 +8607,6 @@ do
         returnCamera()
     end
 
-    -- Third-person shot: behind and above the stand spot, looking at a point just ahead of the character. The camera is pulled in
-    -- when a wall is in the way, and a shot is only used when the sink stays near the middle of the frame (the hold needs it on screen).
     local function shoulderShot(part)
         local C = CONFIG.Wash.Camera
         if type(C) ~= "table" or C.Enabled == false then
@@ -9291,7 +8637,7 @@ do
             ignore[#ignore + 1] = npcs
         end
         params.FilterDescendantsInstances = ignore
-        -- The shot from `side`, at least minDistance from the focus and with the sink in frame, or nil.
+        
         local function candidate(side, minDistance)
             local desired = stand - dir * C.Back + right * side + Vector3.new(0, C.Height, 0)
             local offset = desired - focus
@@ -9319,9 +8665,7 @@ do
                 return cf
             end
         end
-        -- session 22: the shoulder lock is the only wash camera, so when a wall right behind the
-        -- character keeps every side under the minimum distance, the same shot is used closer in
-        -- instead of switching to another view.
+        
         for _, side in ipairs({C.Side, -C.Side, 0}) do
             local cf = candidate(side, 1.0)
             if cf then
@@ -9333,9 +8677,6 @@ do
 
     local lastShoulderWarn = 0
 
-    -- Aims the borrowed camera at the sink and returns the pose it was sent to, or nil while the
-    -- shoulder shot cannot be placed (session 22: that is the only wash camera, so the caller
-    -- then presses nothing).
     local function aimAtSink(part)
         local cf = shoulderShot(part)
         if not cf then
@@ -9349,8 +8690,6 @@ do
         return cf
     end
 
-    -- Holds the prompt until the sink is empty. Returns "done", "not ready", "never started", "timeout",
-    -- "no character" or "stopped".
     local function holdWash(run, prompt, part)
         local W = CONFIG.Wash
         local held = false
@@ -9366,10 +8705,10 @@ do
                 end
             end),
         }
-        local aimedPose = nil -- the pose the camera was last sent to (a hold waits a beat after each new one)
+        local aimedPose = nil 
         local failedBegins, everHeld = 0, false
         local stalls, lastCounter, lastProgress = 0, nil, os.clock()
-        local spongeSeen, counterDeadLogged = false, false -- session 26: see the held branch below
+        local spongeSeen, counterDeadLogged = false, false 
         local startedAt = os.clock()
 
         local ok, result = pcall(function()
@@ -9382,25 +8721,18 @@ do
                     return everHeld and "done" or "not ready"
                 end
                 if stats.eventLock.Blocks("wash") or stats.movementYield.hasUrgentWaiters("wash") or stats.movementYield.shouldYield("wash") then
-                    return "yielded" -- a live Ang Pao Rain / goblin invasion, or (session 30) the map angpao
-                    -- collector waiting: map angpaos are collected FIRST. hasUrgentWaiters bypasses
-                    -- shouldYield's 1.5s grace so a fresh wash trip steps aside instantly for angpao(0);
-                    -- shouldYield("wash") fires only for waiters strictly above wash(1) - never for
-                    -- trident(2)/manualcook(3)/kitchen, so a sink still finishes without the old session-25 bug
-                    -- ("step aside after 2-3 dishes for ANY waiter", then re-arm StartDelay), and washLoop
-                    -- resumes this sink immediately after the angpao turn (readySince is kept on "yielded").
-                    -- session 35: grace bypass added for super-fast angpao collection.
+                    return "yielded" 
+                    
                 end
                 if os.clock() - startedAt > W.MaxWashSeconds then
                     return "timeout"
                 end
-                -- the server only accepts the hold inside the prompt's activation distance
+                
                 if (root.Position - part.Position).Magnitude > prompt.MaxActivationDistance - 1 then
                     placeAtSink(root, part)
                     task.wait(W.SettleTime + stats.syncGuard.Extra())
                 end
-                -- session 22: the locked shoulder camera is the only wash camera. While the shot
-                -- cannot be placed nothing is pressed; a hold that is already running is left alone.
+                
                 local pose = aimAtSink(part)
                 if not pose and not held then
                     setWashStatus(run, "waiting for the camera")
@@ -9412,16 +8744,7 @@ do
                     task.wait(math.max(W.AimSettle, (W.Camera and W.Camera.TweenIn or 0) + 0.05))
                 end
                 if held then
-                    -- session 21: a hold can register locally while the server never starts washing (it then sat out the whole
-                    -- 30s HoldDuration), so a hold without progress is restarted.
-                    -- session 26: progress signals, best first: (a) the MayorsPermit_DishesWashed counter increased
-                    -- (server credited a dish), (b) the game's Sponge appeared in hand (BussingClientController
-                    -- beginWash ran: wash animation + sponge clone + PropEquipEvent("Sponge", true)). On setups like
-                    -- the live one the counter NEVER moves (stays 0 even as sinks empty - verified in game), so the
-                    -- old counter-only watchdog restarted every hold every ProgressTimeout and gave up after
-                    -- MaxStalls. Now the counter is trusted only once it has actually moved this session
-                    -- (stats.wash.counterSeen); until then a sponge-seen hold is trusted and left alone, and only a
-                    -- sponge-less hold (beginWash never ran = fake local hold) counts as a stall.
+                    
                     if not spongeSeen and character and character:FindFirstChild("Sponge") then
                         spongeSeen = true
                         lastProgress = os.clock()
@@ -9457,8 +8780,7 @@ do
                             end
                             lastProgress = os.clock()
                         else
-                            -- counter-dead mode with the sponge in hand: the game accepted this hold; leave it
-                            -- running until the sink empties, the game ends it (HoldDuration), or the trip cap hits
+                            
                             lastProgress = os.clock()
                             task.wait(W.HoldPoll)
                         end
@@ -9466,7 +8788,7 @@ do
                         task.wait(W.HoldPoll)
                     end
                 else
-                    -- also runs again when the game ended a hold by itself (HoldDuration) while dishes remain
+                    
                     prompt:InputHoldBegin()
                     local waited = 0
                     while not held and waited < W.BeginConfirm and washActive(run) do
@@ -9476,7 +8798,7 @@ do
                     if held then
                         everHeld = true
                         failedBegins = 0
-                        spongeSeen = false -- fresh hold: the sponge check above re-arms it within a frame or two
+                        spongeSeen = false 
                         lastCounter = tonumber(LocalPlayer:GetAttribute(COUNTER_ATTRIBUTE))
                         lastProgress = os.clock()
                     elseif washActive(run) then
@@ -9522,10 +8844,7 @@ do
             end
         end
         returnWashCamera()
-        -- session 26: count what the game credited (the counter also counts a hired Dishwasher's dishes, so this
-        -- can include those washed during the hold). When the counter never moves in this setup and the sink
-        -- verifiably emptied, fall back to the verified wash rate (~2.5 dishes/sec of holding, minus ~1s of
-        -- camera/settle time inside the trip) so the stat isn't stuck at 0 - an estimate, labelled as such here.
+        
         local counterAfter = tonumber(LocalPlayer:GetAttribute(COUNTER_ATTRIBUTE))
         if counterBefore and counterAfter and counterAfter > counterBefore then
             stats.wash.washed += counterAfter - counterBefore
@@ -9575,9 +8894,7 @@ do
                     setWashStatus(run, "washing")
                     local ok, result = pcall(washTrip, run, part, prompt)
                     releaseMovement("wash", result == "yielded" and 0.3 or nil)
-                    -- session 25: only a FINISHED sink resets readySince. A trip cut short by a live event
-                    -- (or refused by the sink) still has dishes waiting, so the next trip resumes at once
-                    -- instead of re-arming StartDelay and washing another 2-3 dishes before giving up again.
+                    
                     if result == "done" then
                         readySince = nil
                     end
@@ -9633,24 +8950,21 @@ do
     end
 end
 
-----------------------------------------------------------------------
--- Auto carol: sings at every bahay of the Angpao Caroling event and taps every note on time
-----------------------------------------------------------------------
 do
     local RunService = game:GetService("RunService")
 
     local carolRunning = false
     local carolRun = 0
     local carolConns = {}
-    local carolEventsFor = nil      -- the Start remote the handlers are connected to
+    local carolEventsFor = nil      
     local guardConn = nil
-    local guardPosition = nil       -- while singing, the character is held here
+    local guardPosition = nil       
     local song = {started = false, result = nil, notes = nil}
-    local failedHouses = {}         -- bahay name -> os.clock() until which it is skipped
-    local tapRun = nil              -- the tapper of the song that is playing
-    local gameTap = nil             -- the controller's own tap(noteIndex)
-    local frameStep = 1 / 60        -- smoothed frame time
-    local carolModule = nil         -- {Config, Start, Tap, Result}
+    local failedHouses = {}         
+    local tapRun = nil              
+    local gameTap = nil             
+    local frameStep = 1 / 60        
+    local carolModule = nil         
 
     local function carolActive(run)
         return carolRunning and run == carolRun and not isStale()
@@ -9662,7 +8976,6 @@ do
         end
     end
 
-    -- Finds the event's config module and remotes; nil while the game does not have them (nothing is invented).
     local function resolveCarol()
         if carolModule then
             return carolModule
@@ -9685,9 +8998,6 @@ do
         return carolModule
     end
 
-    ------------------------------------------------------------------
-    -- Pure logic (checked by api.Carol.SelfTest without the game)
-    ------------------------------------------------------------------
     local function computeNoteTimes(data)
         if type(data) ~= "table" then
             return nil
@@ -9706,14 +9016,10 @@ do
         return notes
     end
 
-    -- Fire in this frame when it is at least as close to the target as the next frame is expected to be.
     local function shouldFireThisFrame(now, target, step)
         return now + step * 0.5 >= target
     end
 
-    ------------------------------------------------------------------
-    -- Reaching the game's own tap() and its session table (no globals exist, so it goes through upvalues)
-    ------------------------------------------------------------------
     local function debugName(f)
         local ok, name = pcall(debug.info, f, "n")
         return ok and name or nil
@@ -9729,7 +9035,6 @@ do
         return ok and type(ups) == "table" and ups or nil
     end
 
-    -- Start.OnClientEvent handler of AngpaoCarolController -> startSong -> tap
     local function findGameTap(startRemote)
         if type(getconnections) ~= "function" then
             return nil
@@ -9755,7 +9060,6 @@ do
         return nil
     end
 
-    -- The session is an upvalue of tap(); it is nil between songs, so it is looked up every time.
     local function readGameSession()
         if type(gameTap) ~= "function" then
             return nil
@@ -9768,9 +9072,6 @@ do
         return nil
     end
 
-    ------------------------------------------------------------------
-    -- Tapper
-    ------------------------------------------------------------------
     local function endTapRun()
         local run = tapRun
         if run and run.conn then
@@ -9779,7 +9080,6 @@ do
         end
     end
 
-    -- One tap. The game's own tap(noteIndex) fires the remote and judges the note on the HUD; the remote alone is the fallback.
     local function sendTap(run, noteIndex)
         local session = readGameSession()
         if session and not session.over and type(session.notes[noteIndex]) == "number" then
@@ -9789,7 +9089,7 @@ do
                 gameTap = nil
                 log("Auto carol: the game's tap() errored, using the remote instead: " .. tostring(err))
             end
-            if session.lastTap ~= lastTapBefore then -- tap() sets lastTap right before it fires the remote
+            if session.lastTap ~= lastTapBefore then 
                 run.viaGame += 1
                 run.devs[noteIndex] = session.lastTap - run.notes[noteIndex]
                 return
@@ -9802,7 +9102,6 @@ do
         end
     end
 
-    -- Compares my note times with the ones the game's HUD uses; when they differ the game's list wins.
     local function verifyAgainstGame(run)
         run.verified = true
         local session = readGameSession()
@@ -9872,9 +9171,6 @@ do
         end
     end
 
-    ------------------------------------------------------------------
-    -- Remote events
-    ------------------------------------------------------------------
     local function onCarolStart(data)
         local module = carolModule
         if not (carolRunning and module) then
@@ -9945,9 +9241,6 @@ do
         pickupRunningSong(module)
     end
 
-    ------------------------------------------------------------------
-    -- Walking to a bahay and singing
-    ------------------------------------------------------------------
     local function finishedHouses(module)
         local set = {}
         for name in string.gmatch(tostring(LocalPlayer:GetAttribute(module.Config.Attr.Done) or ""), "[^,]+") do
@@ -9987,7 +9280,6 @@ do
         end
     end
 
-    -- One song. Returns a short outcome text; the caller releases the movement lock and the hold.
     local function carolTurn(run, module, house)
         local C = CONFIG.Carol
         local prompt = house:FindFirstChild("CarolPrompt")
@@ -10009,7 +9301,7 @@ do
         local outcome
         for attempt = 1, C.MaxPromptAttempts do
             if song.started or not carolActive(run) or stats.eventLock.Blocks("carol") then
-                break -- session 25: a live rain/goblin invasion takes the character; don't start a song into it
+                break 
             end
             if prompt.Enabled then
                 triggerPrompt(prompt, attempt)
@@ -10037,7 +9329,7 @@ do
                 outcome = "no reward"
                 failedHouses[house.Name] = os.clock() + C.FailCooldown
             elseif stats.eventLock.Blocks("carol") then
-                outcome = "yielded" -- session 25: a live event took the character mid-song; retry later, no house cooldown
+                outcome = "yielded" 
             elseif carolActive(run) then
                 outcome = "no result"
                 failedHouses[house.Name] = os.clock() + C.FailCooldown
@@ -10089,8 +9381,7 @@ do
                     setCarolStatus(run, "no bahay available")
                 elseif acquireMovement("carol", C.MovementTimeout) then
                     if stats.movementYield.hasUrgentWaiters("carol") then
-                        -- session 24: a song pins the character for up to 90s; let the rains, the goblin
-                        -- fight, an angpao batch or a serve turn go first instead of starting a lost song
+                        
                         releaseMovement("carol")
                         setCarolStatus(run, "letting a higher-priority feature go first")
                         task.wait(0.5)
@@ -10128,14 +9419,14 @@ do
         end
         carolRunning = true
         carolRun += 1
-        -- Holds the character on the bahay while singing, so a script that is not part of this one cannot pull it away.
+        
         guardConn = RunService.Heartbeat:Connect(function()
             local position = guardPosition
             if not position then
                 return
             end
             if stats.eventLock.Blocks("carol") then
-                return -- session 25: a live rain/goblin invasion is moving the character on purpose; don't yank it back every frame (the song wait abandons the song)
+                return 
             end
             local _, _, root = getCharacterParts()
             if root and (root.Position - position).Magnitude > CONFIG.Carol.GuardRadius then
@@ -10189,40 +9480,24 @@ do
             end
         end
         results.worstFrameErrorMs = worst * 1000
-        results.framePolicyOk = worst < 0.05 -- half of the game's Perfect window (0.1 s)
+        results.framePolicyOk = worst < 0.05 
         results.ok = results.noteFormula and results.rejectsBadPayload and results.framePolicyOk
         return results
     end
 end
 
-----------------------------------------------------------------------
--- Events: Protect the Christmas Tree (auto defeat the goblins with the Candy Cane)
--- Verified from the game's own scripts and the live game (place version 512):
---   ReplicatedStorage.Modules.ProtectXmasConfig: LiveFolderName "ProtectXmasGoblins", TargetAttribute "XmasGoblin", RemotesName "ProtectXmasRemotes",
---     GoblinHP 20, PlayerHitDamage 1, WeaponMultiplier {CandyCane = 2}, MaxAlive 150, Attr.HP "HP", Attr.TreeCenter "ProtectXmasTreeCenter"
---   Tool "CandyCane" (Backpack) -> MeleeWeapon.setup(tool, "CandyCane"); Tool.Activated -> guid = HttpService:GenerateGUID(false);
---     NPCRemotes.RunawaySwing:FireServer("CandyCane", guid); the animation's Hit marker then fires, for every goblin model whose parts overlap
---     a box of size (8, 6, 10) centered 4 studs in front of HumanoidRootPart: ProtectXmasRemotes.Hit:FireServer(goblin, "melee", "CandyCane", guid)
---   So one swing already hits every goblin inside the box; what limits the damage is how many goblins are in the box and how often a swing is accepted.
---   v103: weapon resolution is V2 cane (tool attribute CaneTier==2) > V1 cane > best owned melee (GoldenPan/VIPPan/DevPan/GoldenSpatula/Pan/Spatula) so the fight works with NO cane owned (it previously idled forever on "no CandyCane in the Backpack"); swing/hit remotes send the resolved weapon's setup key. V2 keeps its Inspect/orbit attack alive via the CandyCaneTwirl remote + the tool's TwirlAt attribute (server-driven orbit hits, Range 45/Every 0.5 in MeleeWeaponConfig). Follow positioning is now cluster-based (stand spot covering the most goblins) instead of nearest-single-goblin. NOT live-verified against goblins in v103 (event was not running during the patch); watch stats.xmas.path/status + rings on the next invasion.
--- NOT verified (server code cannot be read): the swing cooldown the server enforces, how far a hit may reach, and whether it takes a Hit sent in the
---   same frame as its swing. The tuner measures this live from the goblins' HP attribute; "Auto" falls back to the game's own swing.
--- The whole feature lives in this closure (no new main-scope locals: the main chunk is close to Luau's limit of 200).
-----------------------------------------------------------------------
 api.Events = {Xmas = {}}
 do
     local XC = CONFIG.Events.Xmas
-    MOVEMENT_PRIORITY.xmas = -1 -- session 25: this used to override the ladder to 1, which silently broke every hard-coded yield threshold (cook-session discard at <=-1 never fired for goblins). -1 = only the Ang Pao Rain (-2) outranks the fight; wash sits at 0, below it. The hard event lock (stats.eventLock) makes it exclusive while goblins are alive.
+    MOVEMENT_PRIORITY.xmas = -1 
 
     local xmasRunning = false
     local xmasRun = 0
-    local gameCfg = nil          -- ProtectXmasConfig (required once)
-    local forcedNative = false   -- "Auto" gave up on the direct path
-    local delayIndex = 1         -- index into XC.HitDelays
+    local gameCfg = nil          
+    local forcedNative = false   
+    local delayIndex = 1         
     local tuner = nil
 
-    -- the game lands hits SwingLandAt seconds after the swing starts; start there
-    -- instead of wasting the first bands learning it the hard way
     local function bestDelayIndex(landAt)
         local bestI, bestD = 1, math.huge
         for i, v in ipairs(XC.HitDelays) do
@@ -10240,12 +9515,8 @@ do
         stats.xmas.rings[i] = {n = 0, k = 0}
     end
 
-    --[[PURE-BEGIN]]
-    -- The game's hit box: size (8, 6, 10), centered 4 studs in front of the character. Points are shrunk by BOX_MARGIN so a goblin that walks
-    -- half a stud while the swing is in the air is still counted.
     local BOX_HALF_X, BOX_HALF_Y, BOX_HALF_Z, BOX_FORWARD, BOX_MARGIN = 4, 3, 5, 4, 0.3
 
-    -- player at (px, py, pz) looking along the horizontal unit vector (dx, dz); goblin at (gx, gy, gz)
     local function boxCovers(px, py, pz, dx, dz, gx, gy, gz)
         local rx, rz = gx - (px + dx * BOX_FORWARD), gz - (pz + dz * BOX_FORWARD)
         local along = rx * dx + rz * dz
@@ -10274,8 +9545,6 @@ do
         return score, count
     end
 
-    -- goblins: array of {x, y, z, w}; cur: {x, y, z, dx, dz} (where the player stands now) or nil
-    -- returns best {px, py, pz, dx, dz, score, count} or nil, then the score and count of the current spot
     local function planSpot(goblins, cur, opts)
         local mode, reach = opts.mode or "game", opts.reach or 10
         local curScore, curCount = 0, 0
@@ -10315,7 +9584,7 @@ do
                     local score, count = scoreSpot(goblins, px, ctr[2], pz, dx, dz, mode, reach)
                     local adjusted = score
                     if cur then
-                        adjusted -= 1e-4 * math.sqrt((px - cur.x) ^ 2 + (pz - cur.z) ^ 2) -- ties go to the shorter jump
+                        adjusted -= 1e-4 * math.sqrt((px - cur.x) ^ 2 + (pz - cur.z) ^ 2) 
                     end
                     if not best or adjusted > best.adjusted then
                         best = {px = px, py = ctr[2], pz = pz, dx = dx, dz = dz, score = score, count = count, adjusted = adjusted}
@@ -10326,12 +9595,10 @@ do
         return best, curScore, curCount
     end
 
-    -- jump only when the new spot is clearly better, or when nothing is in the box now
     local function shouldJump(curScore, bestScore, gain)
         return bestScore > 0 and (curScore <= 0 or bestScore >= curScore + gain)
     end
 
-    -- Distance bands for the reach learner. ring 1 = within rings[1] studs, ..., the last ring = beyond rings[#rings]
     local function ringOf(dist, rings)
         for i = 1, #rings do
             if dist <= rings[i] then
@@ -10341,7 +9608,6 @@ do
         return #rings + 1
     end
 
-    -- unknown until `minSamples` goblins were judged in the band; then open (>= 50% lost HP), closed (< 15%) or partial
     local function ringState(ring, minSamples)
         if not ring or ring.n < minSamples then
             return "unknown"
@@ -10361,14 +9627,12 @@ do
         if ok then
             ring.k += 1
         end
-        if ring.n > 60 then -- old evidence fades, so a band can open or close again
+        if ring.n > 60 then 
             ring.n /= 2
             ring.k /= 2
         end
     end
 
-    -- Swing-interval tuner. Every `sample` swings it looks at how many of them took damage off a goblin:
-    -- while at least 80% do it shortens the interval by 15%; at the first window below that it locks on the last good interval.
     local function newTuner(startInterval)
         return {interval = startInterval, phase = "probe", n = 0, k = 0, lastGood = nil}
     end
@@ -10404,7 +9668,7 @@ do
             t.interval = math.min(maxI, t.interval * 1.4)
             return "slower"
         end
-        if rate < 0.6 then -- locked, but the server stopped taking this pace
+        if rate < 0.6 then 
             t.phase = "probe"
             t.lastGood = nil
             t.interval = math.min(maxI, t.interval * 1.25)
@@ -10412,13 +9676,11 @@ do
         end
         return "hold"
     end
-    --[[PURE-END]]
-
+    
     local function finite(n)
         return type(n) == "number" and n == n and n > -1e6 and n < 1e6
     end
 
-    -- Resolves the event's config and remotes from the live game; nil while the game does not have them (nothing is invented).
     local function resolveXmas()
         if not gameCfg then
             local modules = ReplicatedStorage:FindFirstChild("Modules")
@@ -10442,7 +9704,7 @@ do
         end
         local attr = type(gameCfg.Attr) == "table" and gameCfg.Attr or {}
         return {
-            folder = Workspace:FindFirstChild(gameCfg.LiveFolderName), -- only exists while the event runs
+            folder = Workspace:FindFirstChild(gameCfg.LiveFolderName), 
             hit = hit,
             swing = swing,
             swingLandAt = tonumber(gameCfg.SwingLandAt) or 0.35,
@@ -10481,7 +9743,7 @@ do
                     if finite(p.X) and finite(p.Y) and finite(p.Z) then
                         local w = 1
                         if tree and (Vector3.new(p.X, 0, p.Z) - Vector3.new(tree.X, 0, tree.Z)).Magnitude <= XC.TreeNear then
-                            w = XC.TreeWeight -- goblins at the tree are the ones hurting it
+                            w = XC.TreeWeight 
                         end
                         list[#list + 1] = {x = p.X, y = p.Y, z = p.Z, w = w, model = model, hp = type(hp) == "number" and hp or nil}
                     end
@@ -10500,7 +9762,6 @@ do
         return look.X / len, look.Z / len
     end
 
-    -- v103: resolved weapon state (set by equipCane; read by swingOnce + the loop status)
     local weaponKey, weaponTier, weaponLabel = XC.WeaponName, 1, XC.WeaponName
     local twirlRemote = nil
 
@@ -10514,9 +9775,8 @@ do
         return nil
     end
 
-    -- v103/v149: CandyCane by CaneTier (the marker the game's CandyCane module checks), then the best owned melee. Previously a missing cane meant no fight at all.
     local function equipCane(character, humanoid)
-        -- v152: highest-tier owned cane wins (scan character + Backpack; held wins ties) - V1-only players get V1, V2 owners V2, V3 owners V3, regardless of which cane is currently held or first in the Backpack.
+        
         local cane = nil
         do
             local bestTier = -1
@@ -10542,7 +9802,7 @@ do
             end
         end
         local tool, key, tier, label = cane, XC.WeaponName, 1, XC.WeaponName .. " V1"
-        if cane then -- v151: tier always from CaneTier (PreferCaneV2 kept for config compat; a single cane tool leaves nothing to prefer between)
+        if cane then 
             local ct = tonumber(cane:GetAttribute("CaneTier")) or 1
             if ct >= 3 then
                 tier, label = 3, XC.WeaponName .. " V3 (twirl+drones)"
@@ -10560,7 +9820,7 @@ do
         weaponKey, weaponTier, weaponLabel = key, tier, label
         if tool.Parent ~= character then
             humanoid:EquipTool(tool)
-            task.wait(0.4) -- the game's Equipped handler needs this long to set the swing up
+            task.wait(0.4) 
         end
         return tool
     end
@@ -10583,7 +9843,6 @@ do
         return "fast"
     end
 
-    -- the Auto path gives up on the direct swing step by step: first a later Hit, then the game's own swing
     local function advanceFallback()
         local S = stats.xmas
         if XC.Method ~= "auto" then
@@ -10618,7 +9877,6 @@ do
         end
     end
 
-    -- looks at the targeted goblins a moment later: any HP drop (or a goblin that is gone) means the swing was accepted
     local function scheduleVerdict(run, r, targets, wait)
         local before, ringOfModel = {}, {}
         local seen = 0
@@ -10630,7 +9888,7 @@ do
             end
         end
         if seen == 0 then
-            return -- HP is not readable: nothing to judge
+            return 
         end
         task.delay(wait, function()
             if not (xmasRunning and run == xmasRun and not isStale()) then
@@ -10691,7 +9949,7 @@ do
                 if a.w ~= b.w then
                     return a.w > b.w
                 end
-                return (a.hp or 20) < (b.hp or 20) -- nearly dead ones first
+                return (a.hp or 20) < (b.hp or 20) 
             end)
             for i = #list, XC.MaxHitsPerSwing + 1, -1 do
                 list[i] = nil
@@ -10700,7 +9958,6 @@ do
         return list
     end
 
-    -- bands the server accepted / judged, for the Events tab
     function api.Events.Xmas.RingText()
         local parts, from = {}, 0
         for i = 1, #XC.Rings + 1 do
@@ -10720,7 +9977,7 @@ do
         S.path = path
         local ping = pingSeconds()
         if path == "native" then
-            tool:Activate() -- the game's own handler sends the swing and a Hit for everything in its box
+            tool:Activate() 
             S.hitMsgs += #targets
             scheduleVerdict(run, r, targets, 0.45 + ping * 2)
             return
@@ -10728,7 +9985,7 @@ do
         local delayS = XC.HitDelays[delayIndex] or 0
         S.hitDelay = delayS
         local guid = HttpService:GenerateGUID(false)
-        r.swing:FireServer(weaponKey, guid)   -- v103: resolved weapon (CandyCane / Pan / Spatula...) instead of hardcoded cane
+        r.swing:FireServer(weaponKey, guid)   
         local function sendHits()
             if not (xmasRunning and run == xmasRun) then
                 return
@@ -10736,7 +9993,7 @@ do
             for i = 1, #targets do
                 local model = targets[i].model
                 if model.Parent then
-                    r.hit:FireServer(model, "melee", weaponKey, guid)   -- v103: resolved weapon key
+                    r.hit:FireServer(model, "melee", weaponKey, guid)   
                     S.hitMsgs += 1
                 end
             end
@@ -10757,17 +10014,18 @@ do
         local haveLock, origin, tool = false, nil, nil
         local emptySince = nil
         local nextSwing, settleUntil = 0, 0
-        local nextShoot = 0 -- v150: SnowPistol timer (independent of the swing timer)
-        -- session 25: lock-step follow state (replaces the teleport planner + tree post)
-        local followTarget = nil        -- goblin model being followed
-        local followDir = nil           -- its last run direction (horizontal unit Vector3)
+        local nextShoot = 0 
+        
+        local followTarget = nil        
+        local followDir = nil           
         local followSince = 0
         local lastStepAt = os.clock()
-        local planBest, planAt, planAdoptedAt = nil, 0, 0  -- v149: adopted stand spot + last planSpot time + adoption time (10Hz recompute with hysteresis)
-        local lastTwirlSent = 0          -- v149: twirl keepalive send spacing
-        local lastFollowPos = setmetatable({}, {__mode = "k"}) -- model -> {pos, at}, for run-direction sampling
+        local planBest, planAt, planAdoptedAt = nil, 0, 0  
+        local gobCache, gobCacheAt = {}, 0 
+        local lastTwirlSent = 0          
+        local lastFollowPos = setmetatable({}, {__mode = "k"}) 
 
-        local function finishFight() -- the one cleanup path: used when the goblins are gone and when the feature stops
+        local function finishFight() 
             if haveLock then
                 local _, humanoid, root = getCharacterParts()
                 if humanoid then
@@ -10793,9 +10051,31 @@ do
                 continue
             end
             if r.folder then
-                stats.eventLock.goblinFolder = r.folder.Name -- session 25: the hard lock watches this folder for live goblins
+                stats.eventLock.goblinFolder = r.folder.Name 
             end
-            local goblins = collectGoblins(r)
+            
+            local goblins
+            do
+                local scanAt = os.clock()
+                if scanAt - gobCacheAt >= 0.1 then
+                    gobCache = collectGoblins(r)
+                    gobCacheAt = scanAt
+                    for _, g in ipairs(gobCache) do
+                        local prev = lastFollowPos[g.model]
+                        if prev then
+                            local age = scanAt - prev.at
+                            if age > 0.05 and age < 2 then
+                                local move = Vector3.new(g.x - prev.pos.X, 0, g.z - prev.pos.Z)
+                                if move.Magnitude > 0.05 and move.Magnitude / age > 0.5 then
+                                    g.dirx, g.dirz = move.Unit.X, move.Unit.Z
+                                end
+                            end
+                        end
+                        lastFollowPos[g.model] = {pos = Vector3.new(g.x, g.y, g.z), at = scanAt}
+                    end
+                end
+                goblins = gobCache
+            end
             S.alive = #goblins
             if #goblins == 0 then
                 if haveLock then
@@ -10813,8 +10093,7 @@ do
             emptySince = nil
 
             if haveLock and stats.movementYield.shouldYield("xmas") then
-                -- session 24: an Ang Pao/Gift Rain outranks the fight (its drops despawn);
-                -- step aside and rejoin the fight once the rain turn is done
+                
                 finishFight()
                 S.status = "yielded to a rain"
                 task.wait(0.5)
@@ -10824,7 +10103,7 @@ do
             local character, humanoid, root = getCharacterParts()
             if not character then
                 S.status = "no character"
-                if haveLock then -- dead or respawning: give the other features their turn back
+                if haveLock then 
                     releaseMovement("xmas")
                     haveLock, origin, tool = false, nil, nil
                 end
@@ -10842,7 +10121,8 @@ do
                 nextSwing, settleUntil, nextShoot = 0, 0, 0
                 followTarget, followDir = nil, nil
                 followSince, lastStepAt = 0, os.clock()
-                planBest, planAt, planAdoptedAt, lastTwirlSent = nil, 0, 0, 0 -- v149
+                planBest, planAt, planAdoptedAt, lastTwirlSent = nil, 0, 0, 0 
+                gobCache, gobCacheAt = {}, 0 
                 if not active() then
                     break
                 end
@@ -10850,7 +10130,7 @@ do
             if not tool or tool.Parent ~= character then
                 tool = equipCane(character, humanoid)
                 if not tool then
-                    S.status = "no melee weapon in the Backpack"   -- v103: cane preferred (V2>V1), any owned melee falls back
+                    S.status = "no melee weapon in the Backpack"   
                     task.wait(1)
                     continue
                 end
@@ -10860,7 +10140,6 @@ do
                 end
             end
 
-            -- v151: re-read cane tier every tick - transform/upgrade changes CaneTier (and GunsOut) in-hand, and the twirl/shoot gates below must track the tool actually held (V1/V2/V3 alike), not the tier captured at equip time.
             if tool and tool.Name == XC.WeaponName then
                 local ct = tonumber(tool:GetAttribute("CaneTier")) or weaponTier
                 if ct ~= weaponTier then
@@ -10868,7 +10147,7 @@ do
                     weaponLabel = (ct >= 3 and XC.WeaponName .. " V3 (twirl+drones)") or (ct == 2 and XC.WeaponName .. " V2 (orbit)") or (XC.WeaponName .. " V1")
                 end
             end
-            -- v103/v149/v151: keep the cane's twirl/Inspect attack alive for EVERY tier (the game's twirl action fires for V1/V2/V3 alike - CandyCane module onAction; server sets the tool's TwirlAt on accepted twirls). Windows from MeleeWeaponConfig.CandyCane: V3 Inspect.Seconds 3.15 (drones Range45/Every0.4 above it), V2 3.8 (orbit Attack Range45/Every0.5), V1 twirl.Seconds 1.2 (spin, local Cooldown 2s). Refire by TwirlAt age (V2/V3 at window-0.5 with >=1s spacing; V1 at window with >=2s spacing, matching the game's own gates) so an ignored refire cannot spam the remote. ADDITIVE server damage on top of our direct swings; positioning stays box-mode (see planSpot call below).
+            
             if tool and tool.Parent == character then
                 local twWindow = (weaponTier >= 3 and 3.15) or (weaponTier == 2 and 3.8) or 1.2
                 local twAgeLimit = weaponTier >= 2 and (twWindow - 0.5) or twWindow
@@ -10884,46 +10163,16 @@ do
                 end
             end
 
-            -- session 25: LOCK-STEP FOLLOW (replaces the teleport planner + tree post, which hopped the
-            -- character to a new spot every JumpGap seconds and dropped it out of swing range between hops).
-            -- Every frame the character tweens in small CFrame steps (same pattern as the angpao tween mode,
-            -- well under the sync guard's 12-stud teleport threshold) to a stand spot just BEHIND one followed
-            -- goblin, facing it, so the goblin stays inside the swing box while both move. A teleport happens
-            -- only when that spot is farther than FollowTeleportDistance (first contact / far portal spawn).
             local now = os.clock()
             local dt = math.clamp(now - lastStepAt, 0, 0.1)
             lastStepAt = now
-            -- run direction per goblin, sampled from consecutive positions
-            for _, g in ipairs(goblins) do
-                local prev = lastFollowPos[g.model]
-                if prev then
-                    local age = now - prev.at
-                    if age > 0.05 and age < 2 then
-                        local move = Vector3.new(g.x - prev.pos.X, 0, g.z - prev.pos.Z)
-                        if move.Magnitude > 0.05 and move.Magnitude / age > 0.5 then
-                            g.dirx, g.dirz = move.Unit.X, move.Unit.Z
-                        end
-                    end
-                end
-                lastFollowPos[g.model] = {pos = Vector3.new(g.x, g.y, g.z), at = now}
-            end
-            -- follow target (v130: planSpot-driven middle-of-group positioning replaces v103
-            -- stand-behind-one-goblin scoring, which chased the cluster edge and whiffed the
-            -- stream beside it. planSpot scores per-goblin + 6-stud local-centroid centers x
-            -- 8 facings (V1 swing box) or radius-45 coverage (V2 orbit); the character
-            -- lock-steps to the best-coverage spot, facing the covered cluster.)
+            
             local curDirX, curDirZ = 0, 1
             if followDir then
                 curDirX, curDirZ = followDir.X, followDir.Z
             end
             local cur = {x = root.Position.X, y = root.Position.Y, z = root.Position.Z, dx = curDirX, dz = curDirZ}
-            -- v149: planSpot at 10Hz with hysteresis adoption (box mode for every tier: direct
-            -- swings at the tuned ~0.14s cadence out-damage the 0.4-0.5s orbit/drone ticks, and
-            -- twirl above adds those on top). Recomputing every 0.03s tick cost ~120k box checks
-            -- per call at 150 goblins and flipped facing between equal spots (whiffed swings);
-            -- now a new candidate replaces the adopted stand only when it beats the CURRENT
-            -- spot's score by >= 1 goblin-weight, the current spot covers nothing, or the plan
-            -- is older than 0.5s. Between recomputes we keep stepping to the adopted stand.
+            
             if not planBest or now - planAt >= 0.1 then
                 local cand, curScore, curCount = planSpot(goblins, cur, {mode = "game", maxAnchors = 60})
                 if cand and (not planBest or curCount <= 0 or cand.score >= curScore + 1 or now - planAdoptedAt >= 0.5) then
@@ -10941,8 +10190,8 @@ do
                 local delta = stand - root.Position
                 if delta.Magnitude > (XC.FollowTeleportDistance or 40) then
                     teleportTo(root, stand, facePoint)
-                    S.jumps += 1 -- counts the rare long-range teleports; follow steps are not jumps
-                    settleUntil = now + XC.SettleTime + stats.syncGuard.Extra() -- let the server see the new spot before swinging from it
+                    S.jumps += 1 
+                    settleUntil = now + XC.SettleTime + stats.syncGuard.Extra() 
                 elseif delta.Magnitude > 0.05 then
                     local stepLen = (XC.FollowSpeed or 60) * math.max(dt, 0.01)
                     local newPos = delta.Magnitude <= stepLen and stand or root.Position + delta.Unit * stepLen
@@ -10974,12 +10223,7 @@ do
                     swingOnce(run, r, tool, targets)
                 end
             end
-            -- v150: V3 SnowPistol guns (tier>=3, GunsOut). The game's own Activated handler aims at
-            -- Mouse.Hit, alternates pistols, and ThrowWeapon-fireOwns a 170-stud/s projectile on a
-            -- 0.45s gate; server splash damages up to 5 goblins within 7 studs of impact. Aim
-            -- (shared aimState Mouse.Hit spoof) at the densest splash centre among predicted
-            -- goblin positions (sampled run direction x WalkSpeed 10 x projectile travel time).
-            -- Independent of the swing cooldown above - both damage streams stack.
+            
             if XC.ShootV3 ~= false and weaponTier >= 3 and tool and tool.Parent == character
                 and tool:GetAttribute("GunsOut") == true and now >= nextShoot then
                 local preds = {}
@@ -11024,9 +10268,9 @@ do
                     end
                 end
             end
-            if now - (S._statusAt or 0) >= 0.25 then   -- throttled: this loop ticks every 0.03s; the UI label does not need 33 formats/s
+            if now - (S._statusAt or 0) >= 0.25 then   
                 S._statusAt = now
-                S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)   -- v103: weapon shown in status; v150: pistol shots
+                S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)   
             end
             task.wait(0.03)
         end
@@ -11044,7 +10288,7 @@ do
         end
         xmasRunning = true
         xmasRun += 1
-        stats.eventLock.xmasOn = true -- session 25: while this feature runs, live goblins hard-lock the character to the fight
+        stats.eventLock.xmasOn = true 
         forcedNative = false
         delayIndex = bestDelayIndex(gameCfg and tonumber(gameCfg.SwingLandAt) or 0.35)
         tuner = newTuner(math.clamp(XC.SwingInterval, XC.MinInterval, XC.MaxInterval))
@@ -11061,7 +10305,7 @@ do
         xmasRunning = false
         stats.eventLock.xmasOn = false
         stats.xmas.status = "stopping"
-        pcall(function() -- v126: never leave the camera Scriptable after the goblin event
+        pcall(function() 
             local camera = Workspace.CurrentCamera
             if camera and camera.CameraType == Enum.CameraType.Scriptable then
                 camera.CameraType = Enum.CameraType.Custom
@@ -11073,7 +10317,6 @@ do
         return xmasRunning
     end
 
-    -- Tuner restart after the person changes the swing settings
     function api.Events.Xmas.ResetTuner()
         forcedNative = false
         delayIndex = bestDelayIndex(gameCfg and tonumber(gameCfg.SwingLandAt) or 0.35)
@@ -11081,7 +10324,6 @@ do
         stats.xmas.interval = tuner.interval
     end
 
-    -- Checks the pure logic without the game (planner, hit box, tuner against a simulated server)
     function api.Events.Xmas.SelfTest()
         local results = {}
         results.boxInside = boxCovers(0, 0, 0, 1, 0, 4, 0, 0) and boxCovers(0, 0, 0, 1, 0, 8.6, 0, 2.5) and not boxCovers(0, 0, 0, 1, 0, 8.8, 0, 2.5)
@@ -11152,39 +10394,18 @@ do
     end
 end
 
-----------------------------------------------------------------------
--- Admin Abuse: Ang Pao Rain collector, Gift Rain collector, Piso Deals buyer, shop deals buyer, merchant deals buyer
--- Verified from the game's own controllers (GiftRainController, SantaSleighController, PisoController, ShopController,
--- MerchantController) and the live game:
---   Ang Pao Rain (admin command angpaorain): RS.Remotes.GiftRainRemotes {Spawned, Removed, Reward, Collect, GetGifts, Shot, Cutscene}
---     config RS.Modules.GiftRainConfig (PickupRadius 6, ServerPickupSlack 6, RunningAttribute "GiftRainRunning")
---   Gift Rain (admin command giftrain, the Santa sleigh): RS.Remotes.SantaSleighRemotes {Spawned, Removed, Reward, Collect, GetGifts, Confirm, Cutscene}
---     config RS.Modules.SantaSleighConfig (PickupRadius 6, ServerPickupSlack 6, RunningAttribute "SantaSleighRunning", RollSeconds 3)
---   both rains: a record is {Id, Position, From, LaunchAt, LandAt, Flight}; Spawned and GetGifts deliver records, Removed delivers "all" or {Id...}
---     the game itself fires Collect(Id) once the character is within PickupRadius of Position and Workspace:GetServerTimeNow() >= LandAt
---   Gift Rain reward: Reward {Tier, TableName, ...} -> the game's roll UI -> its "GiftConfirm" button -> Confirm:FireServer()
---   Piso Deals event: RS.Remotes.PisoRemotes: GetPisoStock() -> {Items = {{Category, Key, Name, Stock, Price, ...}}, TimeRemaining, IsActive}
---     BuyPisoItem(Category, Key) -> ok, message; PisoRestocked fires on every restock; PisoEventConfig.PISO_PRICE = 1
---   regular shop: RS.Remotes.ShopRemotes: GetShopInfo() -> {Tables, Chairs, Stoves, Paints, Materials, Tiles} lists of
---     {SystemType, Category, Key, Stock}; BuyFurniture(SystemType, Category, Key, Price) -> ok, message; ShopRestocked on restock
---     prices come from TableConfig.Price / ChairConfig.Price / StoveConfig.Price / PaintConfig.Cost / MaterialConfig.Cost / TileConfig.Cost;
---     a tile costs 1 while Workspace:GetAttribute("PisoSaleTiles") is true, unless the tile is a Remover
---   Marcus merchant: RS.Remotes.MerchantRemotes: GetMerchantStock() -> array of {Category, Key, Name, Price, Stock, Owned, ...};
---     BuyMerchantItem(Key) -> ok, message; MerchantStockUpdated fires when the stock changes; Owned items are skipped
--- All of it lives in one closure, because the main chunk is close to Luau's limit of 200 local variables.
-----------------------------------------------------------------------
 api.AdminAbuse = (function()
     local AA = CONFIG.AdminAbuse
     local Modules = ReplicatedStorage:FindFirstChild("Modules")
-    local module = {Rain = {}, Gift = {}, Piso = {}, ShopDeals = {}, MerchantDeals = {}}
+    local module = {Rain = {}, Gift = {}, Double = {}, Piso = {}, ShopDeals = {}, MerchantDeals = {}}
 
     stats.adminRain = {collected = 0, skipped = 0, rejected = 0, hops = 0, standConsumed = 0, stallExits = 0, removedEvent = 0, syncDropped = 0, waiting = 0, status = "idle"}
     stats.adminGift = {collected = 0, skipped = 0, rejected = 0, hops = 0, standConsumed = 0, stallExits = 0, removedEvent = 0, syncDropped = 0, confirmed = 0, waiting = 0, status = "idle"}
+    stats.adminDouble = {used = 0, status = "idle", active = false, count = 0}
     stats.adminPiso = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminShop = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminMerchant = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
 
-    -- InvokeServer that can never hang a loop: returns (pcallOk, firstResult, secondResult) or (false, "timed out")
     local function invoke(remote, timeout, ...)
         local args = table.pack(...)
         local done, results = false, nil
@@ -11204,15 +10425,12 @@ api.AdminAbuse = (function()
         return table.unpack(results, 1, results.n)
     end
 
-    ------------------------------------------------------------------
-    -- One collector for both rains (they share the same remote layout)
-    ------------------------------------------------------------------
     local function makeCollector(spec)
         local C = AA[spec.key]
         local S = spec.stats
         local self = {}
         local running, loopAlive, confirmAlive = false, false, false
-        local gifts, giftCount = {}, 0          -- [Id] = {Id, Pos, LandAt, skipUntil}
+        local gifts, giftCount = {}, 0          
         local conns = {}
         local rewardTick = 0
         local remotes = nil
@@ -11250,7 +10468,6 @@ api.AdminAbuse = (function()
             return found
         end
 
-        -- the game's own numbers: running attribute, pickup reach, roll time
         local function readGameConfig()
             local cfgModule = Modules and spec.configModule and Modules:FindFirstChild(spec.configModule)
             if not cfgModule then
@@ -11262,7 +10479,7 @@ api.AdminAbuse = (function()
             end
             if type(cfg.RunningAttribute) == "string" then
                 runningAttr = cfg.RunningAttribute
-                -- session 25: teach the hard event lock the game's real attribute name for this rain
+                
                 if spec.owner == "adminrain" then
                     stats.eventLock.rainAttr = runningAttr
                 elseif spec.owner == "admingift" then
@@ -11273,13 +10490,12 @@ api.AdminAbuse = (function()
                 rollSeconds = cfg.RollSeconds
             end
             if type(cfg.PickupRadius) == "number" then
-                -- the server accepts PickupRadius + ServerPickupSlack; keep 3 studs of margin for the stand offset
+                
                 local reach = cfg.PickupRadius + (type(cfg.ServerPickupSlack) == "number" and cfg.ServerPickupSlack or 0)
-                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 2)) -- v148: margin 1.5 -> 2 (effective 10.0 of 12: keeps covered neighbours inside server reach despite sync lag)
+                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 2)) 
             end
         end
 
-        -- session 24: true while the game's own event attribute says the rain is live
         local function eventLive()
             return Workspace:GetAttribute(runningAttr) == true
         end
@@ -11300,12 +10516,6 @@ api.AdminAbuse = (function()
             giftCount += 1
         end
 
-        -- v148 instrumentation: S.removedEvent counts gifts dropped by server Removed events
-        -- (consumed OR despawned - server sends the same event for both), S.syncDropped counts
-        -- gifts dropped by GetGifts sync (server list no longer has them: consumed/despawned
-        -- whose Removed we missed or that expired between syncs). collected (Reward events)
-        -- vs standConsumed (covered gifts absent at stand exit) vs removedEvent/syncDropped
-        -- together show next rain whether stands actually consume or gifts just despawn.
         local function removeId(id, bySync)
             if gifts[id] then
                 gifts[id] = nil
@@ -11324,7 +10534,6 @@ api.AdminAbuse = (function()
             giftCount = 0
         end
 
-        -- GetGifts is the server's full list: add what is missing, drop what is gone
         local function sync()
             if syncBusy or not remotes then
                 return
@@ -11399,7 +10608,6 @@ api.AdminAbuse = (function()
             end))
         end
 
-        -- any landed, non-parked gift? (cheap gate for the loop's idle check)
         local function anyLanded()
             local serverNow = Workspace:GetServerTimeNow()
             local clock = os.clock()
@@ -11411,14 +10619,6 @@ api.AdminAbuse = (function()
             return false
         end
 
-        -- v147/v148: greedy stand selection. Candidates are every landed gift's Pos (v148
-        -- dropped pair-midpoint candidates: midpoint stands put both gifts at the very edge
-        -- of the 12-stud server reach where silent refusals cluster, and at ~0.14s/hop two
-        -- certain single hops beat one borderline double). The winning stand covers the most
-        -- landed gifts; ties go to the set with the oldest member (despawn urgency - all
-        -- members of a 60-drop shot land within ~1.5s of each other, so coverage beats
-        -- fine-grained urgency), then to the nearest stand. Returns (centerPos,
-        -- coveredGifts) or nil when nothing has landed.
         local function bestStand(fromPos)
             local serverNow = Workspace:GetServerTimeNow()
             local clock = os.clock()
@@ -11455,19 +10655,6 @@ api.AdminAbuse = (function()
             return bestPos, bestSet
         end
 
-        -- v147: sweep ONE stand spot. Teleport (calm.Land, unchanged) -> one frame -> fire the
-        -- whole covered set -> resend every ResendGap until every covered gift is consumed
-        -- (gone from gifts: Removed landed, or the periodic GetGifts sync dropped it after a
-        -- Reward whose Removed was missed), or until no covered gift has been consumed for
-        -- StallSeconds, hard-capped by AttemptSeconds per stand. Returns (consumedCount,
-        -- leftoverGifts). Cadence basis is the map-angpao pickup (v146), re-measured live on
-        -- v618 before this change: teleport->consume ~0.13s median at 33ms ping, usually on
-        -- the first send, distance-independent - so dense resends are the whole game and any
-        -- per-refusal tax is pure loss: a "still syncing" refusal now costs only a 0.05s
-        -- breather (counted in stats.rejected), NOT Backoff+Extra() (Extra pins at its cap
-        -- under constant teleports and taxed ~0.47s per refusal in v146). The game's own
-        -- controller also fires Collect every 0.4s while we stand within PickupRadius (6),
-        -- stacking with our rounds. Duplicate sends of a consumed id credit once (v139).
         local function pickupStand(root, centerPos, covered)
             placeKeepingRotation(root, stats.calm.Land(centerPos + C.StandOffset, root.Parent, centerPos, 8))
             task.wait()
@@ -11489,7 +10676,7 @@ api.AdminAbuse = (function()
             while present > 0 and running and not isStale() and root.Parent and os.clock() < deadline do
                 if os.clock() - lastProgress >= stall then
                     stalled = true
-                    break -- nothing consumed for a full stall window: hop on, leftover gets parked by session
+                    break 
                 end
                 local tickBefore = rewardTick
                 local sentAt = os.clock()
@@ -11510,10 +10697,10 @@ api.AdminAbuse = (function()
                     end
                     if rewardTick > tickBefore then
                         paid = true
-                        break -- a covered gift paid: Removed is imminent (or, Gift Rain, follows its roll) - restart the round now
+                        break 
                     end
                     if recount() < present then
-                        break -- a covered gift was consumed: start the next round on this frame
+                        break 
                     end
                     task.wait()
                 end
@@ -11522,14 +10709,14 @@ api.AdminAbuse = (function()
                     present = nowPresent
                     lastProgress = os.clock()
                 elseif paid then
-                    lastProgress = os.clock() -- paid but not yet Removed: do not let the stall timer abandon this stand
+                    lastProgress = os.clock() 
                 end
                 if present == 0 then
                     break
                 end
                 if rejected or guard.RejectedSince(sentAt) then
                     S.rejected = (S.rejected or 0) + 1
-                    task.wait(0.05) -- sync refusal: breather only (v147: no Backoff+Extra tax, see header)
+                    task.wait(0.05) 
                 end
             end
             local consumed, leftover = 0, {}
@@ -11540,14 +10727,13 @@ api.AdminAbuse = (function()
                     consumed += 1
                 end
             end
-            S.standConsumed = (S.standConsumed or 0) + consumed -- v148: covered gifts absent at stand exit (consumed, despawned, or sync-dropped while standing)
+            S.standConsumed = (S.standConsumed or 0) + consumed 
             if stalled then
                 S.stallExits = (S.stallExits or 0) + 1
             end
             return consumed, leftover
         end
 
-        -- one collecting turn; the caller holds the movement lock
         local function session()
             local _, _, root = getCharacterParts()
             if not root then
@@ -11557,17 +10743,16 @@ api.AdminAbuse = (function()
             local startedAt = os.clock()
             local collected, failed = 0, 0
             while running and not isStale() do
-                -- session 24: while the event is live one turn sweeps everything that has landed
-                -- (nothing outranks the rain), otherwise the short cap keeps the lock available
+                
                 local cap = eventLive() and (C.ActiveSessionSeconds or C.MaxSessionSeconds) or C.MaxSessionSeconds
                 if collected + failed > 0 and os.clock() - startedAt >= cap then
                     break
                 end
                 local _, _, nowRoot = getCharacterParts()
                 if nowRoot ~= root then
-                    return collected, failed  -- respawned: nothing to restore
+                    return collected, failed  
                 end
-                -- v147: greedy best-coverage stand, then sweep it (see bestStand/pickupStand).
+                
                 local centerPos, covered = bestStand(root.Position)
                 if not centerPos then
                     break
@@ -11631,7 +10816,7 @@ api.AdminAbuse = (function()
                         task.wait(C.SessionGap)
                     end
                 else
-                    task.wait(0.05) -- session 35: was 0.2 (retry latency after a lost movement queue)
+                    task.wait(0.05) 
                 end
             end
             loopAlive = false
@@ -11640,12 +10825,6 @@ api.AdminAbuse = (function()
             log(spec.label .. " collector stopped. paid=" .. S.collected .. " skipped=" .. S.skipped)
         end
 
-        ----------------------------------------------------------------
-        -- Gift Rain reward confirmation (only when spec.autoConfirm)
-        -- The game rolls the reward for RollSeconds, shows its "GiftConfirm" button and fires Confirm when it is pressed.
-        -- The button is pressed through its own Activated connections, so the game's reveal queue moves on by itself;
-        -- Confirm is only fired directly when the game never built the button (no reveal UI at all).
-        ----------------------------------------------------------------
         local function findConfirmButton()
             if confirmButton and confirmButton.Parent then
                 return confirmButton
@@ -11707,7 +10886,7 @@ api.AdminAbuse = (function()
             remotes = found
             readGameConfig()
             running = true
-            -- session 25: while this collector runs, its live attribute hard-locks the character to it
+            
             if spec.owner == "adminrain" then
                 stats.eventLock.rainOn = true
             elseif spec.owner == "admingift" then
@@ -11768,9 +10947,64 @@ api.AdminAbuse = (function()
         module.Gift[name] = gift[name]
     end
 
-    ------------------------------------------------------------------
-    -- Piso Deals: buy every event item that costs 1..CONFIG.AdminAbuse.Piso.MaxPrice
-    ------------------------------------------------------------------
+    do
+        local DC = AA.Double
+        local DS = stats.adminDouble
+        local running, loopAlive = false, false
+        local useRemote = nil
+        local function doubleLoop()
+            loopAlive = true
+            DS.status = "watching"
+            while running and not isStale() do
+                local count = tonumber(LocalPlayer:GetAttribute("AngpaoPotionCount")) or 0
+                local boostEnd = tonumber(LocalPlayer:GetAttribute("AngpaoBoostEndTime")) or 0
+                local active = boostEnd > Workspace:GetServerTimeNow()
+                DS.count = count
+                DS.active = active
+                local rainLive = Workspace:GetAttribute(stats.eventLock.rainAttr) == true
+                if rainLive and not active and count > 0 then
+                    useRemote = useRemote or Remotes:FindFirstChild("UseBoostEvent")
+                    if useRemote and useRemote:IsA("RemoteEvent") then
+                        if pcall(function() useRemote:FireServer("AngpaoPotion") end) then
+                            DS.used += 1
+                            DS.status = "used x2 Angpao potion"
+                            task.wait(DC.SettleAfterUse or 1.5)
+                        else
+                            DS.status = "use failed (remote error)"
+                            task.wait(2)
+                        end
+                    else
+                        DS.status = "UseBoostEvent not found"
+                        task.wait(2)
+                    end
+                elseif rainLive then
+                    DS.status = active and "x2 active" or "no potions left"
+                    task.wait(DC.Poll or 1)
+                else
+                    DS.status = "waiting for Ang Pao Rain"
+                    task.wait(DC.Poll or 1)
+                end
+            end
+            loopAlive = false
+            DS.status = "stopped"
+        end
+        function module.Double.Start()
+            if running then return end
+            running = true
+            if not loopAlive then task.spawn(doubleLoop) end
+        end
+        function module.Double.Stop()
+            running = false
+            if not loopAlive then DS.status = "stopped" end
+        end
+        function module.Double.IsRunning()
+            return running
+        end
+        function module.Double.IsEventActive()
+            return Workspace:GetAttribute(stats.eventLock.rainAttr) == true
+        end
+    end
+
     local PC = AA.Piso
     local PS = stats.adminPiso
     local pisoRunning, pisoLoopAlive, pisoRestocked = false, false, false
@@ -11813,7 +11047,6 @@ api.AdminAbuse = (function()
         return table.concat(parts, "|")
     end
 
-    -- one pass over a stock list; shouldStop() ends it early
     local function buyPass(r, stock, failures, shouldStop)
         local bought, failed = 0, 0
         for _, item in ipairs(stock.Items) do
@@ -11887,7 +11120,7 @@ api.AdminAbuse = (function()
                     local _, failed = buyPass(r, stock, failures, shouldStop)
                     PS.status = "watching"
                     if failed > 0 then
-                        failures = {}  -- retried after RetryDelay (for example once cash is back)
+                        failures = {}  
                     else
                         waitFor = math.clamp((tonumber(stock.TimeRemaining) or 0) + 1, 1, PC.MaxWait)
                     end
@@ -11895,7 +11128,7 @@ api.AdminAbuse = (function()
             end
             pisoSleep(waitFor)
             if pisoRestocked then
-                task.wait(0.3)  -- let the server finish its restock before reading the list
+                task.wait(0.3)  
             end
         end
         pisoLoopAlive = false
@@ -11951,7 +11184,6 @@ api.AdminAbuse = (function()
         return pisoRunning
     end
 
-    -- one manual pass (the UI button); returns bought, failed, note
     function module.Piso.BuyNow()
         local r = pisoRemotes or resolvePiso()
         if not r then
@@ -11971,11 +11203,6 @@ api.AdminAbuse = (function()
         return bought, failed, nil
     end
 
-    ------------------------------------------------------------------
-    -- Regular shop deals: buy every item in all six categories priced 1..SC.MaxPrice.
-    -- Prices come from the same config modules the game's ShopController reads, and a tile costs 1
-    -- while Workspace.PisoSaleTiles is true (the Tiles â‚±1 Sale), unless it is a Remover tile.
-    ------------------------------------------------------------------
     local SC = AA.ShopDeals
     local SS = stats.adminShop
     local shopRunning, shopLoopAlive, shopRestocked = false, false, false
@@ -12071,7 +11298,6 @@ api.AdminAbuse = (function()
         return table.concat(parts, "|")
     end
 
-    -- one pass over the shop lists; shouldStop() ends it early
     local function shopBuyPass(r, info, failures, shouldStop)
         local bought, failed = 0, 0
         for _, category in ipairs(SHOP_CATEGORIES) do
@@ -12152,7 +11378,7 @@ api.AdminAbuse = (function()
             end
             shopSleep(waitFor)
             if shopRestocked then
-                task.wait(0.3)  -- let the server finish its restock before reading the lists
+                task.wait(0.3)  
             end
         end
         shopLoopAlive = false
@@ -12208,7 +11434,6 @@ api.AdminAbuse = (function()
         return shopRunning
     end
 
-    -- one manual pass (the UI button); returns bought, failed, note
     function module.ShopDeals.BuyNow()
         local r = shopRemotes or resolveShop()
         if not r then
@@ -12225,10 +11450,6 @@ api.AdminAbuse = (function()
         return bought, failed, nil
     end
 
-    ------------------------------------------------------------------
-    -- Marcus merchant event: buy every merchant item priced 1..MC.MaxPrice
-    -- GetMerchantStock returns {Category, Key, Name, Price, Stock, Owned, ...}; Owned items are skipped.
-    ------------------------------------------------------------------
     local MC = AA.MerchantDeals
     local MS = stats.adminMerchant
     local merchantRunning, merchantLoopAlive, merchantUpdated = false, false, false
@@ -12272,7 +11493,6 @@ api.AdminAbuse = (function()
         return table.concat(parts, "|")
     end
 
-    -- one pass over the merchant stock; returns bought, failed, stockCount
     local function merchantBuyPass(r, stock, failures, shouldStop)
         local bought, failed, stockCount = 0, 0, 0
         for _, item in ipairs(stock) do
@@ -12360,7 +11580,7 @@ api.AdminAbuse = (function()
             end
             merchantSleep(waitFor)
             if merchantUpdated then
-                task.wait(0.3)  -- let the server finish its update before reading the stock
+                task.wait(0.3)  
             end
         end
         merchantLoopAlive = false
@@ -12416,7 +11636,6 @@ api.AdminAbuse = (function()
         return merchantRunning
     end
 
-    -- one manual pass (the UI button); returns bought, failed, note
     function module.MerchantDeals.BuyNow()
         local r = merchantRemotes or resolveMerchant()
         if not r then
@@ -12438,62 +11657,48 @@ api.AdminAbuse = (function()
 
     function module.StopAll()
         module.Rain.Stop()
+        module.Double.Stop()
         module.Gift.Stop()
         module.Piso.Stop()
         module.ShopDeals.Stop()
         module.MerchantDeals.Stop()
     end
 
-    -- for tests: build a collector against fake remotes (spec.remotesOverride) without touching the real game
     module.Internal = {MakeCollector = makeCollector, Invoke = invoke}
 
     return module
 end)()
 
-----------------------------------------------------------------------
--- Auto quests: claims every finished quest and chest, and does whatever the open quests ask for
--- Verified live (Christmas quests, place 116497287371701):
---   RS.Remotes.ChristmasQuestRemotes: GetQuests (RF) -> {Quests = {{Id, Name, Goal, Progress, Claimed, Points, Angpao, Unit?}},
---     Chests = {{Points, Angpao, Claimed}}, Points = weekly points, DailyResetIn, WeeklyResetIn}; QuestsUpdated (RE) pushes the same table
---   ClaimQuest:InvokeServer(id) / ClaimChest:InvokeServer(index) -> accepted, message, newState (the game's own claim() reads exactly this)
---   claimable quest = Progress >= Goal and not Claimed; claimable chest = Points <= state.Points and not Claimed
---   RS.Modules.ChristmasQuestConfig.GetQuest(id).Stat -> Serve, Dishes, Ihaw, Runaway, AngpaoPickup, Trash, Playtime
---   progress is counted by the server while the normal restaurant work is done, so "doing" a quest = running the matching feature
---   Trash: Workspace.GlobalTrashSpawner.<Type>.<Part>.Proximity (attribute IsTrash, HoldDuration 2.2, MaxActivationDistance 5);
---   standing ~3.6 studs away with the camera on it, InputHoldBegin makes it fire Triggered and the Trash quest counts it
--- Halloween uses the same remote shapes (HalloweenRemotes, gate: ReplicatedStorage attribute HalloweenActive) but its event was
--- not running when this was written, so that path is untested. Halloween "Candy" quests (candy from customers) cannot be automated.
-----------------------------------------------------------------------
 CONFIG.AutoQuest = {
-    Enabled = false,           -- v136: quest options all off by default (user request); module only runs when an option is on
-    ClaimQuests = false,       -- claim every finished quest (off by default)
-    ClaimChests = false,       -- claim every chest whose weekly points are reached (off by default)
-    DoQuests = false,          -- switch on the helper features the open quests need, and off again when they are done (off by default)
-    CollectTrash = false,      -- sweep up trash for Trash quests (off by default)
-    UseGrocery = false,        -- Serve, Dishes and Ihaw quests also switch on "Auto buy ingredients" (it spends Cash) (off by default)
-    PollSeconds = 20,          -- full re-read of the quest list even without a server push
-    Tick = 1,                  -- seconds between evaluations
-    InvokeTimeout = 8,         -- a remote call that does not answer within this is abandoned
-    ReadRetrySeconds = 5,      -- wait before re-reading after a failed read
-    ClaimRetrySeconds = 6,     -- wait before retrying a refused claim
-    ClaimMaxFailures = 4,      -- refused claims of one quest/chest before the slow retry below
+    Enabled = false,           
+    ClaimQuests = false,       
+    ClaimChests = false,       
+    DoQuests = false,          
+    CollectTrash = false,      
+    UseGrocery = false,        
+    PollSeconds = 20,          
+    Tick = 1,                  
+    InvokeTimeout = 8,         
+    ReadRetrySeconds = 5,      
+    ClaimRetrySeconds = 6,     
+    ClaimMaxFailures = 4,      
     ClaimSlowRetry = 60,
-    ClaimGap = 0.6,            -- pause after each claim request: the server refuses a claim that follows another one too closely
-    ClaimDebounceRetry = 1,    -- retry delay after the server's "Please wait a moment!"
+    ClaimGap = 0.6,            
+    ClaimDebounceRetry = 1,    
     Trash = {
         SpawnerName = "GlobalTrashSpawner",
         PromptAttribute = "IsTrash",
-        CounterAttribute = "Permit_TrashCollected", -- LocalPlayer attribute that goes up by 1 per collected trash (verified live)
-        StandOffset = Vector3.new(0, 3, 2),        -- 3.6 studs from the prompt part; the prompt reaches 5
+        CounterAttribute = "Permit_TrashCollected", 
+        StandOffset = Vector3.new(0, 3, 2),        
         CameraOffsets = {Vector3.new(0, 4, 6), Vector3.new(6, 4, 0), Vector3.new(0, 4, -6), Vector3.new(-6, 4, 0)},
-        SettleTime = 0.2,          -- pause after the teleport so the server sees the new position
-        AimSettle = 0.2,           -- the camera stays on the new aim this long before the hold begins
-        BeginConfirm = 0.6,        -- seconds to wait for the hold to register
-        HoldPadding = 0.3,         -- wait this long past HoldDuration for the trigger
+        SettleTime = 0.2,          
+        AimSettle = 0.2,           
+        BeginConfirm = 0.6,        
+        HoldPadding = 0.3,         
         TriggerGrace = 0.6,
-        MaxPerTrip = 5,            -- trash collected in one turn of the movement lock
+        MaxPerTrip = 5,            
         MaxFailuresPerTrip = 2,
-        SkipSeconds = 20,          -- a trash that could not be collected is left alone this long
+        SkipSeconds = 20,          
         MovementTimeout = 15,
         RetryDelay = 3,
         Poll = 0.5,
@@ -12509,8 +11714,8 @@ api.AutoQuest = (function()
 
     local running = false
     local runId = 0
-    local started = {}      -- helper feature id -> true: switched on by this module, so this module may switch it off again
-    local suppressed = {}   -- helper feature id -> true: switched off by hand while a quest wanted it; left alone until no quest wants it
+    local started = {}      
+    local suppressed = {}   
     local trashWanted = false
     local savedCamera = nil
     local trashSkip = setmetatable({}, {__mode = "k"})
@@ -12542,8 +11747,6 @@ api.AutoQuest = (function()
         return running and run == runId and not isStale()
     end
 
-    -- InvokeServer in its own thread so a call that never answers cannot freeze the loop.
-    -- Returns the pcall flag followed by the remote's own return values.
     local function invoke(remote, timeout, ...)
         local args = table.pack(...)
         local done, packed = false, nil
@@ -12567,9 +11770,6 @@ api.AutoQuest = (function()
         return group ~= nil and type(group.IsRunning) == "function" and group.IsRunning() and true or false
     end
 
-    ------------------------------------------------------------------
-    -- Quest data
-    ------------------------------------------------------------------
     local function resolve(rt)
         if rt.remotes then
             return rt.remotes
@@ -12651,9 +11851,6 @@ api.AutoQuest = (function()
         return false
     end
 
-    ------------------------------------------------------------------
-    -- Claiming
-    ------------------------------------------------------------------
     local function attemptClaim(rt, key, remote, label, argument)
         local now = os.clock()
         if (rt.retryAt[key] or 0) > now then
@@ -12672,7 +11869,7 @@ api.AutoQuest = (function()
             return true, true
         end
         if called and type(message) == "string" and string.find(string.lower(message), "wait a moment", 1, true) then
-            -- the server's short claim cooldown, not a real refusal
+            
             rt.retryAt[key] = now + Q.ClaimDebounceRetry
             return false, true
         end
@@ -12686,7 +11883,6 @@ api.AutoQuest = (function()
         return false, true
     end
 
-    -- force = claim even when the auto-claim switches are off (the "claim now" button)
     local function claimPass(rt, keepGoing, force)
         if rt.busy or not rt.state or not rt.remotes then
             return 0
@@ -12739,14 +11935,10 @@ api.AutoQuest = (function()
         return claimedNow
     end
 
-    ------------------------------------------------------------------
-    -- What the open quests need
-    ------------------------------------------------------------------
     local function whole(n)
         return tostring(math.floor((tonumber(n) or 0) + 0.5))
     end
 
-    -- fills lines and the wanted-feature set; returns true while an open Trash quest exists
     local function analyse(rt, lines, want)
         local state = rt.state
         local needTrash = false
@@ -12836,16 +12028,13 @@ api.AutoQuest = (function()
         S.features = table.concat(names, ", ")
     end
 
-    ------------------------------------------------------------------
-    -- Trash sweeper (hold-prompt on the world's trash, through the movement lock)
-    ------------------------------------------------------------------
     local function borrowCamera(from, to)
         local camera = Workspace.CurrentCamera
         if not camera then
             return
         end
         if not savedCamera then
-            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} -- v126 anti-poison: never save Scriptable as the restore type
+            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} 
         end
         camera.CameraType = Enum.CameraType.Scriptable
         camera.CFrame = CFrame.lookAt(from, to)
@@ -12889,7 +12078,6 @@ api.AutoQuest = (function()
         return best
     end
 
-    -- "ok", "gone" (somebody else took it), "never started", "timeout", "no character" or "stopped"
     local function collectOne(run, prompt)
         local T = Q.Trash
         local part = prompt.Parent
@@ -12935,7 +12123,7 @@ api.AutoQuest = (function()
                     result = triggered and "ok" or "gone"
                     return
                 end
-                -- the server only accepts the hold inside the prompt's activation distance
+                
                 if (current.Position - part.Position).Magnitude > prompt.MaxActivationDistance - 1 then
                     placeKeepingRotation(current, stats.calm.Land(part.Position + T.StandOffset, current.Parent, part.Position, prompt.MaxActivationDistance - 1.5))
                     task.wait(T.SettleTime + stats.syncGuard.Extra())
@@ -12971,7 +12159,7 @@ api.AutoQuest = (function()
             error(err, 0)
         end
         if result == "ok" then
-            -- the player's own counter is the proof; a trigger that the counter did not see still counts as collected
+            
             local after = tonumber(LocalPlayer:GetAttribute(T.CounterAttribute))
             if not triggered and before and after and after <= before then
                 result = "gone"
@@ -13018,7 +12206,7 @@ api.AutoQuest = (function()
                     end
                 end
                 if movementHasWaiters("quest-trash") then
-                    break -- give the other features their turn, the next turn continues
+                    break 
                 end
             end
         end)
@@ -13073,9 +12261,6 @@ api.AutoQuest = (function()
         returnCamera()
     end
 
-    ------------------------------------------------------------------
-    -- Main loop
-    ------------------------------------------------------------------
     local function mainLoop(run)
         S.status = "running"
         log("Auto quest started")
@@ -13131,9 +12316,6 @@ api.AutoQuest = (function()
         end
     end
 
-    ------------------------------------------------------------------
-    -- Public API
-    ------------------------------------------------------------------
     function module.Start()
         if running then
             return
@@ -13170,7 +12352,6 @@ api.AutoQuest = (function()
         return running
     end
 
-    -- re-reads every active quest list and claims everything claimable, whatever the auto-claim switches say
     function module.ClaimNow()
         local before = S.claimed + S.chests
         local sawEvent = false
@@ -13187,31 +12368,17 @@ api.AutoQuest = (function()
     return module
 end)()
 
-----------------------------------------------------------------------
--- Layout modes: Starter / Restore / Best furniture (Dining tables + chairs)
--- Verified live on this build:
---   Remotes.PlaceFurnitureEvent:FireServer(tableModel, "Tables"|"Chairs"|"TableTop", itemName, "Dining", decoIndex|nil)
---   RemoveFurnitureEvent:FireServer(tableModel, "TableTop", "Dining", decoIndex)   (from CustomizeDiningController)
---   session 18: NOT position dependent in practice: accepted at up to 61 studs with no teleport and no movement lock; the server drops calls sent
---   faster than ~0.15s apart (0.04s gap -> 7 of 17 applied) and ignores any swap (chair or table) while customers are seated at the table;
---   a call right after another feature's teleport can still answer "Movement is still syncing", so every placement is verified and resent
---   state: <owner plot>.DiningPlot1.TableN.{CurrentTable, CurrentChair, CurrentDeco1..3}/<item>  attribute OriginalItemName
---   stock: LocalPlayer.FurnitureInventory["<Category>_<Item>"].Value (placed items are not counted in it)
---   stats: FurnitureConfig.GetItemConfig("Dining", category, item) -> LuckBonus, TipChanceBonus|TipPercentBonus, RunawayReduction, Stars
---   TableTop items have no stat fields, so Starter and Best never touch them; Restore only puts them back if they differ
--- Backups and logs: Karinderya_AutoQuest/layout/ (snapshot_restore.json = the layout Restore returns to)
-----------------------------------------------------------------------
 CONFIG.Layout = {
     Folder = "Karinderya_AutoQuest/layout",
     StandOffset = Vector3.new(0, 4, 4),
-    -- Session 18: remote-first. Placements are sent from wherever the character stands (no teleport, no movement lock).
-    SendGap = 0.2,            -- seconds between two sends (0.15 and up applied 100%, 0.10 dropped some, 0.04 dropped most)
-    VerifySeconds = 0.8,      -- how long a placement may take to show up on the plot before it is sent again (measured latency ~0.08s)
-    Retries = 6,              -- sends per placement
+    
+    SendGap = 0.2,            
+    VerifySeconds = 0.8,      
+    Retries = 6,              
     Poll = 0.05,
-    OccupiedWait = 300,       -- seconds a table with seated customers is waited for; swaps there are ignored by the server, so each
-                              -- one is applied the moment its table empties (nothing is locked while waiting)
-    HoldAssign = true,        -- while a table waits, Auto assign prefers other seats so it empties sooner (needs the seat entry to name the table)
+    OccupiedWait = 300,       
+                              
+    HoldAssign = true,        
 }
 
 api.Layout = (function()
@@ -13305,7 +12472,6 @@ api.Layout = (function()
         return v and v.Value or 0
     end
 
-    -- rank key {luck, tip, runaway reduction, stars}; chairs call the tip field TipPercentBonus, tables TipChanceBonus
     local function itemKey(cat, name)
         local c = FurnitureConfig.GetItemConfig("Dining", cat, name)
         if not c then return nil end
@@ -13317,7 +12483,7 @@ api.Layout = (function()
         end
         return false
     end
-    -- one item per table for a category; the pool is stock plus what is already placed, so a swap can reuse its own item
+    
     local function assign(dining, cat, ascending)
         local pool, prefix = {}, cat .. "_"
         local inv = LP:FindFirstChild("FurnitureInventory")
@@ -13329,7 +12495,7 @@ api.Layout = (function()
         local folderName = cat == "Tables" and "CurrentTable" or "CurrentChair"
         local tables = tableList(dining)
         for _, tbl in ipairs(tables) do
-            local placed = itemsIn(tbl, folderName)[1] -- one stock unit per table, also for chairs (one call sets both; verified from the stock log)
+            local placed = itemsIn(tbl, folderName)[1] 
             if placed then pool[placed] = (pool[placed] or 0) + 1 end
         end
         local ranked = {}
@@ -13406,7 +12572,6 @@ api.Layout = (function()
         end
     end
 
-    -- Tables that wait for their customers to leave; Auto assign reads this (stats.layoutHold) to seat new customers elsewhere.
     stats.layoutHold = {}
     stats.seatHeld = function(seat, hold)
         if type(seat) ~= "table" then
@@ -13434,9 +12599,6 @@ api.Layout = (function()
         return false
     end
 
-    -- wanted[tableName] = {Tables = name, Chairs = name, deco = {n1, n2, n3}}; only differing parts are sent.
-    -- One loop paces the sends, verifies each on the plot, resends the ones that did not land, and applies the jobs of a seated table
-    -- the moment it empties. The character is never moved and the movement lock is never taken.
     local function apply(dining, wanted)
         local _, _, root = getCharacterParts()
         if not root then return nil, "no character" end
@@ -13492,7 +12654,7 @@ api.Layout = (function()
                     sendable.tries += 1
                     sendable.sentAt, lastSend = now, now
                 elseif not sendable and inFlight == 0 then
-                    -- nothing can go out: either every open job waits for a seated table, or its item is not in stock (yet)
+                    
                     if seated == 0 and now - lastProgress > L.VerifySeconds + 1 then return end
                     if now > deadline then return end
                 end
@@ -13538,7 +12700,6 @@ api.Layout = (function()
         return result.left == 0, string.format("%d placements, %d still different%s; %s", result.changed, result.left, result.busy > 0 and (" (" .. result.busy .. " tables had seated customers)") or "", totals(dining))
     end
 
-    -- Starter: lowest-stat owned tables and chairs everywhere (a true reset does not exist in the game; no reset remote was found)
     function module.Starter()
         return run("starter", function(dining)
             local wanted = wantedFromPicks(dining, true)
@@ -13557,7 +12718,6 @@ api.Layout = (function()
         end)
     end
 
-    -- Best: highest luck, then tip, then runaway reduction, from the stock that is owned
     function module.Best()
         return run("best", function(dining)
             local snap = snapshot(dining)
@@ -13567,7 +12727,6 @@ api.Layout = (function()
         end)
     end
 
-    -- Restore: back to snapshot_restore.json, then compares every table, chair and tabletop slot with it
     function module.Restore()
         return run("restore", function(dining)
             local snap = loadJson("snapshot_restore.json")
@@ -13602,7 +12761,6 @@ api.Layout = (function()
         end)
     end
 
-    -- Chosen (v127): user picks one table + one chair design; every table/chair swaps to the picks (stock permitting)
     function module.ApplyChosen(tableName, chairName)
         return run("chosen", function(dining)
             local tables = tableList(dining)
@@ -13651,7 +12809,6 @@ api.Layout = (function()
         end)
     end
 
-    -- Catalog (v127): [{name, stars, stock}] for UI dropdowns; stock = inventory count only
     function module.Catalog(cat)
         local list = {}
         local defs = FurnitureConfig.Dining and FurnitureConfig.Dining[cat]
@@ -13674,8 +12831,6 @@ api.Layout = (function()
     return module
 end)()
 
--- Plot selection: "own", "hired" or "both" (alternates between the two in time slices).
--- A switch is made only while holding the movement lock, so no feature is in the middle of a trip.
 api.Plot = (function()
     local P = CONFIG.Plot
     local M = {}
@@ -13688,7 +12843,6 @@ api.Plot = (function()
         return name ~= nil and Workspace:FindFirstChild(name) ~= nil
     end
 
-    -- Everything the features cached about "the" plot is dropped; they rebuild it from the new plot.
     local function resetPlotState()
         cachedPlot = nil
         cookJobs = {}
@@ -13722,7 +12876,7 @@ api.Plot = (function()
         while run == schedulerRun and P.Mode == "both" and not isStale() do
             if os.clock() - lastFlip >= P.SliceSeconds then
                 if not flip() then
-                    lastFlip = os.clock() - math.max(0, P.SliceSeconds - 2)  -- retry in about 2 seconds
+                    lastFlip = os.clock() - math.max(0, P.SliceSeconds - 2)  
                 end
             end
             task.wait(0.25)
@@ -13733,7 +12887,6 @@ api.Plot = (function()
         return P.Mode
     end
 
-    -- The plot the features work in right now.
     function M.GetActive()
         return P.Mode == "both" and P.Active or P.Mode
     end
@@ -13774,16 +12927,6 @@ api.Plot = (function()
     return M
 end)()
 
-----------------------------------------------------------------------
--- Auto shop: paints, materials, tables and chairs, only the ticked ones (Shop tab)
--- Verified on the live game:
---   ShopRemotes.GetShopInfo:InvokeServer() -> {Paints = {{SystemType, Category, Key, Stock}, ...}, Materials = {...}, Tables = {...}, Chairs = {...}}, secondsUntilRestock
---   ShopRemotes.BuyFurniture:InvokeServer(SystemType, Category, Key, Price) -> true, "Successfully purchased Blue Paint!" | false, "Item is out of stock!"
---   Price = PaintConfig[Key].Cost / MaterialConfig[Key].Cost / TableConfig[Key].Price / ChairConfig[Key].Price. One real purchase
---   worked from 186 studs away, so the shop does not have to be visited. Only the tables and chairs with Hidden ~= true are shown,
---   matching the 20 + 20 items the shop sells; the colour variants are separate keys (ButterflyTableBlue, CloudTablePink, ...).
---   ShopRestocked (RemoteEvent) fires on every restock.
-----------------------------------------------------------------------
 do
     local Modules = ReplicatedStorage:WaitForChild("Modules", 10)
     local ShopRemotes = Remotes:WaitForChild("ShopRemotes", 10)
@@ -13796,8 +12939,6 @@ do
     stats.shop = {}
     api.Shop = {}
 
-    -- Table and chair colour variants are separate shop keys (ButterflyTableBlue, CloudTablePink, ...).
-    -- FurnitureVariants groups them and gives each one its swatch colour; plain items have no group.
     local FurnitureVariants
     do
         local ok, module = pcall(function()
@@ -13862,7 +13003,6 @@ do
         return nil
     end
 
-    -- one shared restock listener, connected only while a category is running
     local function syncRestockWatch()
         local any = false
         for _, category in ipairs(categories) do
@@ -13996,12 +13136,11 @@ do
                     task.wait(0.2)
                 end
                 if active(myRun) and restockSeq ~= seenRestock then
-                    task.wait(0.5) -- let the server finish its restock before the list is read
+                    task.wait(0.5) 
                 end
             end
         end
 
-        -- starts or ends the loop when the on/off state changed, and wakes a sleeping loop after every change
         local function apply()
             changeSeq += 1
             local on = enabled()
@@ -14037,7 +13176,6 @@ do
             apply()
         end
 
-        -- every item of the config in shop order: {Key, Name, Cost, Color, Rarity, Order}
         function module.ListItems()
             config = config or loadConfig(configName)
             local list = {}
@@ -14132,8 +13270,8 @@ end
 api.Calm = stats.calm
 
 function api.StopAll()
-    api.Layout.Stop() -- abort a running layout change first
-    api.AutoQuest.Stop() -- first, so it cannot restart a feature while everything is being stopped
+    api.Layout.Stop() 
+    api.AutoQuest.Stop() 
     api.Reroll.Stop()
     api.WakeBot.Stop()
     api.Angpao.Stop()
@@ -14150,18 +13288,15 @@ function api.StopAll()
     api.Carol.Stop()
     api.Events.Xmas.Stop()
     api.AdminAbuse.StopAll()
-    pcall(function() -- v126: safety unstick if a camera borrow was interrupted
+    pcall(function() 
         local c = Workspace.CurrentCamera
         if c and c.CameraType == Enum.CameraType.Scriptable then
             c.CameraType = Enum.CameraType.Custom
         end
     end)
-    task.spawn(stats.calm.Flush, true) -- everything stopped: put the character back where it was before the trips
+    task.spawn(stats.calm.Flush, true) 
 end
 
-----------------------------------------------------------------------
--- UI (X closes it, the toggle key shows and hides it)
-----------------------------------------------------------------------
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 
@@ -14238,8 +13373,8 @@ function api.Softdrink.IsRunning()
 end
 
 local uiGui = nil
-local windWindow = nil   -- v104: WindUI window handle (destroyed by destroyUi alongside the custom UI)
-local floatGui = nil     -- v104: mini floating restore button Gui (shown when the WindUI window is hidden and no native pill is showing)
+local windWindow = nil   
+local floatGui = nil     
 local uiConnections = {}
 local uiAlive = false
 
@@ -14267,16 +13402,16 @@ local function destroyUi()
         end)
         uiGui = nil
     end
-    if windWindow then   -- v104: also tear down the WindUI window
+    if windWindow then   
         pcall(function()
-            windWindow:Toggle(true)   -- v104: un-minimize first so Destroy tears down the live window (a pill-state window can survive Destroy otherwise)
+            windWindow:Toggle(true)   
         end)
         pcall(function()
             windWindow:Destroy()
         end)
         windWindow = nil
     end
-    if floatGui then   -- v104: floating restore button
+    if floatGui then   
         pcall(function()
             floatGui:Destroy()
         end)
@@ -14308,7 +13443,7 @@ end
 local function buildUi()
     local U = CONFIG.UI
     local TextService = game:GetService("TextService")
-    -- v103 UI restyle: deeper glassy darks, warm gold accent (karinderya warmth), wider/taller window
+    
     local C = {
         BG = Color3.fromRGB(16, 19, 26),
         BAR = Color3.fromRGB(24, 28, 38),
@@ -14324,9 +13459,9 @@ local function buildUi()
     }
     local WIDTH, HEIGHT = 470, 600
     local TITLE_H, TAB_H, FOOTER_H = 40, 30, 24
-    local SEARCH_H = 30 -- v103 UI: search row between tabs and body
+    local SEARCH_H = 30 
     local BODY_TOP = TITLE_H + TAB_H + SEARCH_H + 16
-    local STATUS_WIDTH = WIDTH - 16 - 6 - 76 -- row width minus the pill area
+    local STATUS_WIDTH = WIDTH - 16 - 6 - 76 
     local STATUS_TEXT_SIZE = 11
     local PILL_ON = UDim2.new(1, -20, 0.5, -9)
     local PILL_OFF = UDim2.new(0, 2, 0.5, -9)
@@ -14347,8 +13482,8 @@ local function buildUi()
     gui.Name = "KarinderyaWorkersUI"
     gui.ResetOnSpawn = false
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Enabled = U.StartVisible and U.Library ~= "windui"   -- v104: when WindUI is selected, keep the custom chrome hidden from the first frame (it only exists as fallback scaffolding now); re-enabled below if WindUI fails
-    gui.IgnoreGuiInset = true -- window coordinates start at the real screen corner, so the top corners are reachable too
+    gui.Enabled = U.StartVisible and U.Library ~= "windui"   
+    gui.IgnoreGuiInset = true 
     local okSet = pcall(function()
         gui.Parent = parent
     end)
@@ -14376,9 +13511,6 @@ local function buildUi()
     uiScale.Scale = 1
     uiScale.Parent = frame
 
-    ------------------------------------------------------------------
-    -- Title bar: title, running badge, minimize, close (drag here)
-    ------------------------------------------------------------------
     local titleBar = Instance.new("Frame")
     titleBar.Name = "TitleBar"
     titleBar.Size = UDim2.new(1, 0, 0, TITLE_H)
@@ -14386,14 +13518,14 @@ local function buildUi()
     titleBar.BorderSizePixel = 0
     titleBar.Parent = frame
     addCorner(titleBar, 12)
-    local titleAccent = Instance.new("Frame") -- v103 UI: gold pinstripe under the title bar
+    local titleAccent = Instance.new("Frame") 
     titleAccent.Name = "TitleAccent"
     titleAccent.Size = UDim2.new(1, 0, 0, 2)
     titleAccent.Position = UDim2.new(0, 0, 1, -2)
     titleAccent.BackgroundColor3 = C.ACCENT2
     titleAccent.BorderSizePixel = 0
     titleAccent.Parent = titleBar
-    makeLabel(titleBar, "Karinderya v105", UDim2.new(0, 210, 1, 0), UDim2.new(0, 14, 0, 0), Enum.Font.GothamBold, 15, C.TEXT)   -- v104: plain title matches the WindUI window; v105: master-toggle sync bugfix
+    makeLabel(titleBar, "Karinderya v105", UDim2.new(0, 210, 1, 0), UDim2.new(0, 14, 0, 0), Enum.Font.GothamBold, 15, C.TEXT)   
     local badge = makeLabel(titleBar, "", UDim2.new(0, 84, 1, 0), UDim2.new(1, -164, 0, 0), Enum.Font.GothamMedium, 11, C.SUB)
     badge.TextXAlignment = Enum.TextXAlignment.Right
 
@@ -14416,11 +13548,9 @@ local function buildUi()
     local closeButton = makeSmallButton("X", -34, C.DANGER)
     closeButton.Name = "Close"
     table.insert(uiConnections, closeButton.MouseButton1Click:Connect(function()
-        gui.Enabled = false -- features keep running; the toggle key brings the window back
+        gui.Enabled = false 
     end))
 
-    -- Dragging: grab the title bar or the footer line. Positions are plain pixel offsets inside the ScreenGui (UIScale scales
-    -- the window size, not its position) and the window is always kept fully on screen, so every corner can be reached.
     local function viewSize()
         local view = gui.AbsoluteSize
         if view.X > 0 and view.Y > 0 then
@@ -14459,7 +13589,7 @@ local function buildUi()
         if dragging then
             dragging = false
             local x, y = windowTopLeft()
-            env.KarinderyaWorkersUiPos = {x = x, y = y} -- remembered when this script is loaded again
+            env.KarinderyaWorkersUiPos = {x = x, y = y} 
         end
     end
     table.insert(uiConnections, titleBar.InputBegan:Connect(beginDrag))
@@ -14474,7 +13604,7 @@ local function buildUi()
         end
         if input.UserInputType == Enum.UserInputType.MouseMovement or input == dragInput then
             if dragInput.UserInputType == Enum.UserInputType.MouseButton1 and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
-                endDrag() -- the button was released outside the window or the game lost focus
+                endDrag() 
                 return
             end
             local delta = input.Position - dragStart
@@ -14495,14 +13625,11 @@ local function buildUi()
             end
         end)
     end
-    table.insert(uiConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon)) -- screen resized
-    table.insert(uiConnections, frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon)) -- window size, minimize, scale
+    table.insert(uiConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon)) 
+    table.insert(uiConnections, frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon)) 
 
-    ------------------------------------------------------------------
-    -- Tabs, pages, footer
-    ------------------------------------------------------------------
     local TAB_NAMES = {"Home", "Karinderya", "Simple Mode", "Manual Mode", "Quests", "Workers", "Outdoors", "Events", "Shop", "Admin Abuse", "Tools"}
-    local TAB_LABELS = {Karinderya = "Spot", Outdoors = "Out", ["Admin Abuse"] = "Admin"}   -- v103 UI: short tab captions (internal page names unchanged)
+    local TAB_LABELS = {Karinderya = "Spot", Outdoors = "Out", ["Admin Abuse"] = "Admin"}   
 
     local tabBar = Instance.new("Frame")
     tabBar.Name = "Tabs"
@@ -14523,7 +13650,6 @@ local function buildUi()
     body.BackgroundTransparency = 1
     body.Parent = frame
 
-    -- v103 UI: feature search box (filter/jump logic wired after the page system exists, below)
     local searchBox = Instance.new("TextBox")
     searchBox.Name = "Search"
     searchBox.Size = UDim2.new(1, -16, 0, SEARCH_H)
@@ -14597,7 +13723,7 @@ local function buildUi()
             local on = tabName == name
             button.BackgroundColor3 = on and C.TAB_ON or C.BAR
             button.TextColor3 = on and C.TEXT or C.SUB
-            local ul = button:FindFirstChild("Underline")   -- v103 UI: gold underline on the active tab
+            local ul = button:FindFirstChild("Underline")   
             if ul then ul.Visible = on end
         end
         for _, refresh in ipairs(pageRefreshers[name]) do
@@ -14605,9 +13731,6 @@ local function buildUi()
         end
     end
 
-    -- v103 UI: feature search + collapsible-section visibility (one applier owns row visibility).
-    -- collapsedByPage is filled by the post-build pass at the bottom of buildUi; until then (and for any
-    -- page it misses) refreshPageVisibility falls back to plain search filtering over direct children.
     local collapsedByPage = {}
     local function rowText(inst)
         local parts = {}
@@ -14654,7 +13777,7 @@ local function buildUi()
     local function applySearch(jump)
         local q = searchBox.Text:lower()
         local firstMatch = nil
-        for _, pageName in ipairs(TAB_NAMES) do   -- v103 UI: deterministic jump order (tab order, not hash order)
+        for _, pageName in ipairs(TAB_NAMES) do   
             refreshPageVisibility(pageName)
             if q ~= "" and not firstMatch then
                 for _, child in ipairs(pages[pageName]:GetChildren()) do
@@ -14682,13 +13805,12 @@ local function buildUi()
         if enter then applySearch(true) end
     end))
 
-    -- tab widths follow the label width, so the longer "Admin Abuse" label fits next to the others
     local TAB_TEXT_SIZE = 11
     local tabWidths = {}
     do
         local weights, total = {}, 0
         for _, name in ipairs(TAB_NAMES) do
-            local okSize, bounds = pcall(TextService.GetTextSize, TextService, TAB_LABELS[name] or name, TAB_TEXT_SIZE, Enum.Font.GothamMedium, Vector2.new(1000, 100))   -- v103 UI: measure the short caption
+            local okSize, bounds = pcall(TextService.GetTextSize, TextService, TAB_LABELS[name] or name, TAB_TEXT_SIZE, Enum.Font.GothamMedium, Vector2.new(1000, 100))   
             weights[name] = (okSize and bounds.X or #name * 6) + 16
             total += weights[name]
         end
@@ -14707,13 +13829,13 @@ local function buildUi()
         button.BackgroundColor3 = C.BAR
         button.BorderSizePixel = 0
         button.AutoButtonColor = false
-        button.Text = TAB_LABELS[name] or name   -- v103 UI: short caption, internal page name unchanged
+        button.Text = TAB_LABELS[name] or name   
         button.Font = Enum.Font.GothamMedium
         button.TextSize = TAB_TEXT_SIZE
         button.TextColor3 = C.SUB
         button.Parent = tabBar
         addCorner(button, 8)
-        local underline = Instance.new("Frame")   -- v103 UI: gold active-tab underline
+        local underline = Instance.new("Frame")   
         underline.Name = "Underline"
         underline.Size = UDim2.new(1, -12, 0, 2)
         underline.Position = UDim2.new(0, 6, 1, -3)
@@ -14731,19 +13853,16 @@ local function buildUi()
     table.insert(uiConnections, minButton.MouseButton1Click:Connect(function()
         minimized = not minimized
         tabBar.Visible = not minimized
-        searchBox.Visible = not minimized   -- v103 UI
+        searchBox.Visible = not minimized   
         body.Visible = not minimized
         footer.Visible = not minimized
         frame.Size = UDim2.fromOffset(WIDTH, minimized and TITLE_H or HEIGHT)
         minButton.Text = minimized and "+" or "-"
     end))
 
-    ------------------------------------------------------------------
-    -- Building blocks
-    ------------------------------------------------------------------
     local function makeSection(page, text)
         local label = makeLabel(page, string.upper(text), UDim2.new(1, 0, 0, 22), UDim2.new(), Enum.Font.GothamBold, 11, C.SUB)
-        label.Name = "SectionHeader"   -- v103 UI: the collapsible-sections post-pass groups controls under this header
+        label.Name = "SectionHeader"   
         label.TextYAlignment = Enum.TextYAlignment.Bottom
         label.LayoutOrder = nextOrder(page)
         return label
@@ -14773,7 +13892,7 @@ local function buildUi()
         row.LayoutOrder = nextOrder(page)
         row.Parent = page
         addCorner(row, 8)
-        local rowStroke = Instance.new("UIStroke")   -- v103 UI: subtle row border
+        local rowStroke = Instance.new("UIStroke")   
         rowStroke.Color = C.STROKE
         rowStroke.Thickness = 1
         rowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -14874,7 +13993,7 @@ local function buildUi()
         row.LayoutOrder = nextOrder(page)
         row.Parent = page
         addCorner(row, 8)
-        local rowStroke = Instance.new("UIStroke")   -- v103 UI: subtle row border (stepper rows)
+        local rowStroke = Instance.new("UIStroke")   
         rowStroke.Color = C.STROKE
         rowStroke.Thickness = 1
         rowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -15099,9 +14218,6 @@ local function buildUi()
         end)
     end
 
-    ------------------------------------------------------------------
-    -- Features (one entry per switch; the master switch and the badge count these)
-    ------------------------------------------------------------------
     local function startStop(group)
         return function(on)
             if on then
@@ -15187,9 +14303,9 @@ local function buildUi()
             end,
         },
         simpleall = {
-            id = "simpleall", -- v109 fix: explicit id (not in FEATURE_ORDER, so the id-assignment loop never sets it; makeRow concatenates spec.id)
+            id = "simpleall", 
             title = "Auto all (Simple mode)",
-            isOn = function() -- v111b: call api.* directly (FEATURES self-reference is nil in this scope - root cause of dead masters)
+            isOn = function() 
                 return (api.Assign.IsRunning and api.Assign.IsRunning())
                     or (api.Serve.IsRunning and api.Serve.IsRunning())
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
@@ -15198,12 +14314,12 @@ local function buildUi()
             setOn = function(on)
                 log("Auto all (Simple mode) clicked -> " .. (on and "ON" or "OFF"))
                 if on then
-                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false -- v129/v130: master ON re-enables Assign-all (selected-only off)
+                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
                     pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Ihaw.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start)
                 else
-                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false -- v128/v130: master OFF disables assign modes
-                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop) -- v111c: master OFF also disables Wash
-                    task.delay(0.8, function() -- v111e: only if still off (spam-click back ON must not lose Wash)
+                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
+                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop) 
+                    task.delay(0.8, function() 
                         if not (api.Assign.IsRunning and api.Assign.IsRunning()) and not (api.Serve.IsRunning and api.Serve.IsRunning()) and not (api.Softdrink.IsRunning and api.Softdrink.IsRunning()) and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
@@ -15220,25 +14336,25 @@ local function buildUi()
             end,
         },
         manualall = {
-            id = "manualall", -- v109 fix: explicit id (not in FEATURE_ORDER)
+            id = "manualall", 
             title = "Auto all (Manual mode)",
-            isOn = function() -- v111b: api.* directly (see simpleall note)
+            isOn = function() 
                 local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
                 return mc or (CONFIG.ManualCook.Scoop and mc) or (CONFIG.ManualCook.Bussing and mc) or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Manual mode) clicked -> " .. (on and "ON" or "OFF"))
                 if on then
-                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false -- v129/v130: master ON re-enables Assign-all (selected-only off)
+                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
                     CONFIG.ManualCook.Scoop = true
                     CONFIG.ManualCook.Bussing = true
                     pcall(api.ManualCook.Start); pcall(api.Serve.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start)
                 else
                     CONFIG.ManualCook.Scoop = false
                     CONFIG.ManualCook.Bussing = false
-                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false -- v128/v130: master OFF disables assign modes
-                    pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop) -- v111c/d/f: master OFF disables Wash (+Serve/Ihaw, mirroring their toggles)
-                    task.delay(0.8, function() -- v111e: only if still off (spam-click back ON must not lose Wash)
+                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
+                    pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop) 
+                    task.delay(0.8, function() 
                         local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
                         if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
                             pcall(api.Wash.Stop)
@@ -15256,7 +14372,7 @@ local function buildUi()
                 return n .. " of 4 running"
             end,
         },
-        _simple = {assign = true, serve = true, softdrink = true, ihaw = true}, -- v109 fix: sets live IN the literal (post-assignment evidently not visible to WindUI-build closures in one reload path)
+        _simple = {assign = true, serve = true, softdrink = true, ihaw = true}, 
         _manual = {manualcook = true, servedish = true, pickupdirty = true},
         serve = {
             title = "Auto serve dishes",
@@ -15465,6 +14581,22 @@ local function buildUi()
                 return text .. " | paid " .. r.collected .. " | skipped " .. r.skipped
             end,
         },
+        admindouble = {
+            title = "Auto Double Angpao (rain only)",
+            isOn = function() return api.AdminAbuse.Double.IsRunning() end,
+            setOn = function(on)
+                if on then
+                    api.AdminAbuse.Double.Start()
+                else
+                    api.AdminAbuse.Double.Stop()
+                end
+            end,
+            getText = function()
+                local d = stats.adminDouble
+                local text = (api.AdminAbuse.Double.IsEventActive() and "RAIN ACTIVE | " or "") .. d.status
+                return text .. " | potions " .. d.count .. " | used " .. d.used
+            end,
+        },
         admingift = {
             title = "Auto collect Gift Rain",
             isOn = function() return api.AdminAbuse.Gift.IsRunning() end,
@@ -15542,13 +14674,13 @@ local function buildUi()
             end,
         },
     }
-    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "manualcook", "servedish", "pickupdirty", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "adminrain", "admingift", "adminpiso", "adminshop", "adminmerchant"}
+    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "manualcook", "servedish", "pickupdirty", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
     for _, id in ipairs(FEATURE_ORDER) do
         FEATURES[id].id = id
     end
-    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true} -- v108: simple-mode kitchen set
-    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true} -- v108: manual-mode kitchen set
-    FEATURES._npcTemplates = function() -- v114: sorted NPC template names (NPCConfig.Types) + one-time all-checked prefill
+    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true} 
+    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true} 
+    FEATURES._npcTemplates = function() 
         local templates = {}
         local okNC, NC = pcall(function()
             return require(ReplicatedStorage.Modules.NPCConfig)
@@ -15566,14 +14698,14 @@ local function buildUi()
         if type(F.Templates) ~= "table" then
             F.Templates = {}
         end
-        for _, tn in ipairs(templates) do -- v126: checklist disabled all by default
+        for _, tn in ipairs(templates) do 
             if F.Templates[tn] == nil then
                 F.Templates[tn] = false
             end
         end
         return templates
     end
-    FEATURES._addNpcFilterWind = function(sec, addToggle, shopSync) -- v114: compact controls (Assign-all toggle + searchable multi-dropdown) into the mode section, right after the Auto-all button
+    FEATURES._addNpcFilterWind = function(sec, addToggle, shopSync) 
         local templates = FEATURES._npcTemplates()
         addToggle({
             id = "npcassignall",
@@ -15582,8 +14714,8 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.AssignAll = on and true or false
                 if on then
-                    CONFIG.AssignFilter.SelectedOnly = false -- v130: mutually exclusive
-                    pcall(api.Assign.Start) -- v132: engaging on also starts the assign loop
+                    CONFIG.AssignFilter.SelectedOnly = false 
+                    pcall(api.Assign.Start) 
                 end
             end,
             getText = function()
@@ -15602,31 +14734,31 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.SelectedOnly = on and true or false
                 if on then
-                    CONFIG.AssignFilter.AssignAll = false -- v130: mutually exclusive
-                    pcall(api.Assign.Start) -- v132: engaging on also starts the assign loop
+                    CONFIG.AssignFilter.AssignAll = false 
+                    pcall(api.Assign.Start) 
                 end
             end,
             getText = function()
                 return CONFIG.AssignFilter.SelectedOnly == true and "only checked NPCs assigned, others rejected" or "off"
             end,
         })
-        local dropValues = templates -- v125: no "All" pseudo-entry (user request)
-        local populating = true -- v118: suppress All-clear semantics for init/Select-populate callbacks
+        local dropValues = templates 
+        local populating = true 
         local dd = sec:Dropdown({
             Title = "NPCs to assign",
             Desc = "Selected = assign; unselected = rejected (when Assign all is off)",
             Values = dropValues,
-            Multi = true, -- v114d: no initial Value (shopSync populates selection from Templates)
-            AllowNone = true, -- v127: empty selection allowed (deselecting the last NPC); earlier crash in this area was the adapter bug, not this flag
+            Multi = true, 
+            AllowNone = true, 
             Callback = function(selected)
                 if type(selected) ~= "table" then
-                    return -- v114e: ignore init/no-arg callbacks (would wipe the checklist)
+                    return 
                 end
                 local F = CONFIG.AssignFilter
                 if type(F.Templates) ~= "table" then
                     F.Templates = {}
                 end
-                if populating then -- v118: build-time callbacks plain-apply, never clear-all
+                if populating then 
                     for _, tn in ipairs(templates) do
                         F.Templates[tn] = false
                     end
@@ -15643,18 +14775,18 @@ local function buildUi()
                 for _, tn in ipairs(selected) do
                     F.Templates[tn] = true
                 end
-                log("NPC filter select: n=" .. #selected) -- v117 debug trail
-                if dd and type(dd.Close) == "function" then -- v132: close only (Escape fallback removed - it opened Roblox settings)
+                log("NPC filter select: n=" .. #selected) 
+                if dd and type(dd.Close) == "function" then 
                     pcall(function() dd:Close() end)
                     task.delay(0.35, function() pcall(function() dd:Close() end) end)
                 end
                 if CONFIG.AssignFilter.SelectedOnly == true then
-                    pcall(api.Assign.Start) -- v132: engaging the filter also starts the assign loop
+                    pcall(api.Assign.Start) 
                 end
             end,
         })
-        -- v126: (removed all-true re-prefill - checklist now defaults all-unchecked by user request)
-        if dd then -- populate visual selection (init callback may have emptied it)
+        
+        if dd then 
             local checkedNow = {}
             for _, tn in ipairs(templates) do
                 if CONFIG.AssignFilter.Templates[tn] then
@@ -15664,7 +14796,7 @@ local function buildUi()
             pcall(function() dd:Select(checkedNow) end)
             populating = false
         end
-        -- v125: highlight watcher removed (user: bring back native highlights)
+        
         if shopSync and dd then
             local items = {}
             for _, tn in ipairs(templates) do
@@ -15673,7 +14805,7 @@ local function buildUi()
             shopSync[#shopSync + 1] = {items = items, module = {IsItem = function(k) return CONFIG.AssignFilter.Templates[k] == true end}, el = dd, lastKey = ""}
         end
     end
-    FEATURES._addNpcFilter = function(addToggle) -- v113: shared NPC-filter rows for both mode tabs (Assign all + per-template checklist bound to CONFIG.AssignFilter); v114: templates via _npcTemplates
+    FEATURES._addNpcFilter = function(addToggle) 
         local templates = FEATURES._npcTemplates()
         addToggle({
             id = "npcassignall",
@@ -15682,8 +14814,8 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.AssignAll = on and true or false
                 if on then
-                    CONFIG.AssignFilter.SelectedOnly = false -- v130: mutually exclusive
-                    pcall(api.Assign.Start) -- v132: engaging on also starts the assign loop
+                    CONFIG.AssignFilter.SelectedOnly = false 
+                    pcall(api.Assign.Start) 
                 end
             end,
             getText = function()
@@ -15702,8 +14834,8 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.SelectedOnly = on and true or false
                 if on then
-                    CONFIG.AssignFilter.AssignAll = false -- v130: mutually exclusive
-                    pcall(api.Assign.Start) -- v132: engaging on also starts the assign loop
+                    CONFIG.AssignFilter.AssignAll = false 
+                    pcall(api.Assign.Start) 
                 end
             end,
             getText = function()
@@ -15739,13 +14871,13 @@ local function buildUi()
     end)
 
     local LAYOUT = {
-        Quests = {}, -- v135: no AutoQuest master row (user request); the option toggles below drive the module (any on = running)
+        Quests = {}, 
         Karinderya = {
             {"Cleanup", {"garbage"}},
             {"Gifts", {"santagift"}},
         },
         ["Simple Mode"] = {
-            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "wash"}}, -- v128: assign row removed (Auto-all masters drive Assign)
+            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "wash"}}, 
         },
         ["Manual Mode"] = {
             {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "ihaw", "wash"}},
@@ -15761,7 +14893,7 @@ local function buildUi()
             {"Protect the Christmas Tree", {"xmas"}},
         },
         ["Admin Abuse"] = {
-            {"Rain events", {"adminrain", "admingift"}},
+            {"Rain events", {"adminrain", "admindouble", "admingift"}},
             {"Deal buyers (items â‚±1â€“â‚±99)", {"adminpiso", "adminshop", "adminmerchant"}},
         },
     }
@@ -15772,24 +14904,16 @@ local function buildUi()
             for _, id in ipairs(section[2]) do
                 makeRow(page, FEATURES[id])
                 if id == "simpleall" or id == "manualall" then
-                    FEATURES._addNpcFilter(function(spec) makeRow(page, spec) end) -- v114: filter rows right under the master (custom parity)
+                    FEATURES._addNpcFilter(function(spec) makeRow(page, spec) end) 
                 end
             end
         end
     end
 
-    ------------------------------------------------------------------
-    -- v104 UI MIGRATION: WindUI build (CONFIG.UI.Library == "windui")
-    -- Full parity with the hand-built UI below, built from the same FEATURES/LAYOUT specs plus every
-    -- extra control (steppers->sliders, segmented->dropdowns, checklist->toggles/multi-dropdown,
-    -- chips/notes/logboxes->live paragraphs). Runs inside pcall: on ANY failure the half-built custom
-    -- chrome above is left intact and the hand-built build continues as automatic fallback. On success
-    -- the custom chrome connections are disconnected, its ScreenGui destroyed, and buildUi returns.
-    ------------------------------------------------------------------
     if U.Library == "windui" then
         local okWind, windErr = pcall(function()
             local WindUI = nil
-            for attempt = 1, 2 do   -- v104: one retry before fallback - a single slow/failed GitHub fetch used to land users on the old UI
+            for attempt = 1, 2 do   
                 local okW, resW = pcall(function()
                     return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
                 end)
@@ -15798,7 +14922,7 @@ local function buildUi()
             end
             if not WindUI then error("WindUI loadstring returned nil after 2 attempts") end
             windWindow = WindUI:CreateWindow({
-                Title = "Karinderya",   -- v104: plain title, no author subtitle (user request)
+                Title = "Karinderya",   
                 Icon = "utensils",
                 Folder = "KarinderyaWorkersWindUI",
                 Size = UDim2.fromOffset(600, 540),
@@ -15820,8 +14944,8 @@ local function buildUi()
                 end
                 return windTabs[pageName]
             end
-            for _, n in ipairs(TAB_NAMES) do getTab(n) end   -- v104: deterministic sidebar order (pairs(LAYOUT) below is hash-ordered)
-            local liveParas, toggleSync, roleSync, shopSync, sliderSync = {}, {}, {}, {}, {}   -- v104: shopSync/sliderSync added for stale-value fixes below
+            for _, n in ipairs(TAB_NAMES) do getTab(n) end   
+            local liveParas, toggleSync, roleSync, shopSync, sliderSync = {}, {}, {}, {}, {}   
             local function setPara(el, txt)
                 if not el then return end
                 if type(el.SetDesc) == "function" and pcall(function() el:SetDesc(txt) end) then return end
@@ -15838,7 +14962,7 @@ local function buildUi()
                     Title = spec.title,
                     Desc = spec.getText(),
                     Value = spec.isOn() and true or false,
-                    Callback = function(state) if not toggleSync._lock then pcall(spec.setOn, state) end end, -- v110: programmatic sync (masters) must not fire callbacks
+                    Callback = function(state) if not toggleSync._lock then pcall(spec.setOn, state) end end, 
                 })
                 toggleSync[#toggleSync + 1] = {el = el, spec = spec}
                 return el
@@ -15861,7 +14985,6 @@ local function buildUi()
                 }, "\n")
             end
 
-            -- Home (created first so it leads the sidebar)
             do
                 local home = getTab("Home")
                 local liveSec = home:Section({Title = "Live status", Opened = true})
@@ -15873,16 +14996,16 @@ local function buildUi()
                     isOn = function() return runningCount() > 0 end,
                     setOn = function(on)
                         if on then
-                            CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false -- v133: All features ON re-enables Assign-all-NPCs
+                            CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
                             for _, id in ipairs(FEATURE_ORDER) do
                                 if id ~= "reroll" and id ~= "santaonly" then pcall(FEATURES[id].setOn, true) end
                             end
-                            local Q = CONFIG.AutoQuest -- v137: All-features ON enables all quest options + module (load defaults stay off, v136)
+                            local Q = CONFIG.AutoQuest 
                             Q.ClaimQuests = true; Q.ClaimChests = true; Q.DoQuests = true; Q.CollectTrash = true; Q.UseGrocery = true
                             pcall(api.AutoQuest.Start)
                         else
-                            CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false -- v133: master OFF clears assign modes too
-                            local Qoff = CONFIG.AutoQuest -- v137: master OFF clears quest options too
+                            CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
+                            local Qoff = CONFIG.AutoQuest 
                             Qoff.ClaimQuests = false; Qoff.ClaimChests = false; Qoff.DoQuests = false; Qoff.CollectTrash = false; Qoff.UseGrocery = false
                             api.StopAll()
                         end
@@ -15951,7 +15074,6 @@ local function buildUi()
                 end)
             end
 
-            -- FEATURES via LAYOUT (same specs/pages/sections as the custom UI), + orphan `serve` row
             for pageName, sections in pairs(LAYOUT) do
                 local tab = getTab(pageName)
                 for _, section in ipairs(sections) do
@@ -15959,23 +15081,23 @@ local function buildUi()
                     for _, id in ipairs(section[2]) do
                         if id == "simpleall" or id == "manualall" then
                             local spec = FEATURES[id]
-                            sec:Button({ -- v111: masters as buttons (toggle callbacks never fired for these specs)
+                            sec:Button({ 
                                 Title = spec.title,
                                 Desc = "Click to toggle the whole set",
                                 Callback = function()
                                     pcall(spec.setOn, not spec.isOn())
                                 end,
                             })
-                            local okNF, errNF = pcall(FEATURES._addNpcFilterWind, sec, function(spec) featureToggle(sec, spec) end, shopSync) -- v114: compact NPC filter right under the master button (adapter: helper calls addToggle(spec))
+                            local okNF, errNF = pcall(FEATURES._addNpcFilterWind, sec, function(spec) featureToggle(sec, spec) end, shopSync) 
                             if not okNF then
-                                print("[KarinderyaWorkers] NPC filter build failed: " .. tostring(errNF)) -- v114 bisect: never let filter kill the whole WindUI build
+                                print("[KarinderyaWorkers] NPC filter build failed: " .. tostring(errNF)) 
                             end
                         else
                             featureToggle(sec, FEATURES[id])
                         end
                     end
                     if pageName == "Karinderya" and section[1] == "Cooking and serving" then
-                        featureToggle(sec, FEATURES.serve)   -- v104: serve was orphaned in the custom UI (counted/toggled by All-features but no row)
+                        featureToggle(sec, FEATURES.serve)   
                     end
                     local ids = section[2]
                     livePara(sec, "Status", function()
@@ -15989,7 +15111,6 @@ local function buildUi()
                 end
             end
 
-            -- Spot extras: layout modes
             do
                 local spot = getTab("Karinderya")
                 local sec = spot:Section({Title = "Layout modes (tables and chairs)", Opened = true})
@@ -16042,16 +15163,15 @@ local function buildUi()
                 layoutBtn("Equip best furniture (max luck and tips)", "Highest luck/tip setup it can build", api.Layout.Best)
             end
 
-            -- Quests extras
             do
-                local quests = getTab("Quests") -- v108: Auto quests description card removed (user request)
+                local quests = getTab("Quests") 
                 local optSec = quests:Section({Title = "Options", Opened = true})
                 local function questOption(title, field, hint)
                     featureToggle(optSec, {
                         id = "quest_" .. field,
                         title = title,
                         isOn = function() return CONFIG.AutoQuest[field] == true end,
-                        setOn = function(on) -- v135: options drive the module directly (any on = running, all off = stopped)
+                        setOn = function(on) 
                             CONFIG.AutoQuest[field] = on and true or false
                             local Q = CONFIG.AutoQuest
                             if Q.ClaimQuests or Q.ClaimChests or Q.DoQuests or Q.CollectTrash or Q.UseGrocery then
@@ -16094,7 +15214,6 @@ local function buildUi()
                 end})
             end
 
-            -- Workers: reroll toggle + rarity dropdown + role checklist + wake bot
             do
                 local workers = getTab("Workers")
                 local function windRarityOptions()
@@ -16210,7 +15329,6 @@ local function buildUi()
                 featureToggle(wakeSec, FEATURES.wake)
             end
 
-            -- Outdoors extras: trident scope + wait spot
             do
                 local outdoors = getTab("Outdoors")
                 local sec = outdoors:Section({Title = "Runaway catching", Opened = true})
@@ -16242,7 +15360,6 @@ local function buildUi()
                 end})
             end
 
-            -- Events extras: swing settings
             do
                 local events = getTab("Events")
                 local sec = events:Section({Title = "Swing settings", Opened = true})
@@ -16276,14 +15393,14 @@ local function buildUi()
                     Step = 0.02,
                     Callback = function(v) X.SwingInterval = v; resetTuner() end,
                 })
-                -- v104: sync registration removed (fought drags)
+                
                 local elReach = sec:Slider({
                     Title = "Reach (radius mode)",
                     Value = {Min = 4, Max = 30, Default = X.Reach},
                     Step = 1,
                     Callback = function(v) X.Reach = v end,
                 })
-                -- v104: sync registration removed (fought drags)
+                
                 local elHits = sec:Slider({
                     Title = "Goblins per swing",
                     Desc = "Most useful ones are hit first",
@@ -16291,7 +15408,7 @@ local function buildUi()
                     Step = 5,
                     Callback = function(v) X.MaxHitsPerSwing = v end,
                 })
-                -- v104: sync registration removed (fought drags)
+                
                 livePara(sec, "Fight status", function()
                     local x = stats.xmas
                     return string.format("Path %s | interval %.2fs | Hit delay %.2fs | goblins alive %d | most in one swing %d. "
@@ -16300,7 +15417,6 @@ local function buildUi()
                 end)
             end
 
-            -- Shop categories: auto-buy toggle + multi-select checklist per category
             do
                 local shopTab = getTab("Shop")
                 local function shopTextWind(category, hint)
@@ -16349,7 +15465,7 @@ local function buildUi()
                             end
                         end,
                     })
-                    shopSync[#shopSync + 1] = {el = dd, module = module, items = items}   -- v104: stale-selection sync
+                    shopSync[#shopSync + 1] = {el = dd, module = module, items = items}   
                     sec:Button({Title = "Tick all " .. plural, Callback = function()
                         module.SelectAll()
                         if dd and type(dd.Set) == "function" then pcall(function() dd:Set(names) end) end
@@ -16361,7 +15477,6 @@ local function buildUi()
                 end
             end
 
-            -- Admin extras: explainer + buy-now buttons
             do
                 local admin = getTab("Admin Abuse")
                 livePara(admin, "Rain events and deal buyers", function()
@@ -16385,10 +15500,9 @@ local function buildUi()
                 buyBtn("Buy Merchant deals now", api.AdminAbuse.MerchantDeals.BuyNow)
             end
 
-            -- Tools: actions, anti-AFK, movement sync, window size, tuning
             do
                 local tools = getTab("Tools")
-                task.spawn(function()   -- v143: plain version text in the sidebar directly below the Tools tab pill (retry long: sidebar buttons materialize only once the window first opens)
+                task.spawn(function()   
                     for _try = 1, 240 do
                         local placed = false
                         local roots3 = {}
@@ -16402,7 +15516,7 @@ local function buildUi()
                                     if c3:IsA("TextLabel") and c3.Text == "Tools" then
                                         local anc3 = c3.Parent
                                         while anc3 and not anc3:IsA("ScrollingFrame") do anc3 = anc3.Parent end
-                                        local sideParent3 = anc3 and anc3.Parent   -- sidebar Main frame (WindUI manual layout ignores LayoutOrder inside the tab ScrollingFrame; bottom-anchored label sits under the Tools pill)
+                                        local sideParent3 = anc3 and anc3.Parent   
                                         if sideParent3 and not sideParent3:FindFirstChild("KarinderyaVersionLabel", true) then
                                             local lbl3 = Instance.new("TextLabel")
                                             lbl3.Name = "KarinderyaVersionLabel"
@@ -16505,11 +15619,7 @@ local function buildUi()
                     end,
                 })
                 local winSec = tools:Section({Title = "Window", Opened = true})
-                -- v104 window-size FIX (was busted): (1) the sliderSync loop called el:Set(uiScale.Scale) every 0.5s,
-                -- but uiScale only updates in this Callback (on release) - the loop snapped the thumb back mid-drag.
-                -- Sliders are now NOT sync-registered (they are the source of truth for their own value).
-                -- (2) windWindow:SetSize fought WindUI's internal sizing; a UIScale on the live window frame is the
-                -- proven smooth path (external Size sets stick, UIScale multiplies cleanly - verified live 800x600@1.3x=1040x780).
+                
                 local winFrameCache = nil
                 local function windMainFrame()
                     if winFrameCache and winFrameCache.Parent then return winFrameCache end
@@ -16549,7 +15659,7 @@ local function buildUi()
                 local tuneSec = tools:Section({Title = "Tuning (applies immediately)", Opened = true})
                 local function tuneSlider(title, desc, get, set, minV, maxV, step)
                     local el = tuneSec:Slider({Title = title, Desc = desc, Value = {Min = minV, Max = maxV, Default = get()}, Step = step, Callback = function(v) set(v) end})
-                    -- v104: not sync-registered (loop fought drags - sliders are their own source of truth)
+                    
                 end
                 tuneSlider("Restock at (%)", "buy an ingredient when its stock is at or below this", function() return CONFIG.Grocery.BuyAtPercent end, function(v) CONFIG.Grocery.BuyAtPercent = v end, 5, 95, 5)
                 tuneSlider("Serve batch window (s)", "wait for dishes finishing within this time", function() return CONFIG.Kitchen.BatchWindow end, function(v) CONFIG.Kitchen.BatchWindow = v end, 0, 10, 0.5)
@@ -16558,7 +15668,6 @@ local function buildUi()
                 tuneSlider("Trident throw range", "only throw at runaways closer than this (game limit 60)", function() return CONFIG.Trident.ThrowRange end, function(v) CONFIG.Trident.ThrowRange = v end, 20, 60, 5)
             end
 
-            -- live refresh: paragraphs + toggle/role sync (same 0.5s cadence family as the custom UI loop)
             task.spawn(function()
                 while uiAlive and not isStale() do
                     for _, lp in ipairs(liveParas) do
@@ -16568,16 +15677,16 @@ local function buildUi()
                     for _, ts in ipairs(toggleSync) do
                         local want = ts.spec.isOn() and true or false
                         if ts.spec.id == "simpleall" or ts.spec.id == "manualall" then
-                            toggleSync._lock = true -- v110b: masters re-sync EVERY cycle (self-heals visual desync; lock blocks Callback)
+                            toggleSync._lock = true 
                             if type(ts.el.Set) == "function" then pcall(function() ts.el:Set(want) end) end
                             toggleSync._lock = false
                             ts.last = want
                         elseif ts.last ~= want then
                             ts.last = want
-                            -- v105 BUGFIX: never programmatic-Set the master "all" toggle - its isOn is derived (runningCount()>0), so syncing it to true after the user enables ANY single feature re-fires its callback and starts everything (user report: all off + ampao on -> all on). Master "all" stays user-click-driven (derived isOn); simpleall/manualall sync under toggleSync._lock (v110) so Set never fires their Callback; Desc below still refreshes live counts. Individual toggles sync idempotently (Set(want) with want==isOn()).
+                            
                             if ts.spec.id ~= "all" and type(ts.el.Set) == "function" then
                                 if ts.spec.id == "simpleall" or ts.spec.id == "manualall" then
-                                    toggleSync._lock = true -- v110: sync visuals without firing Callback (derived isOn would otherwise start/stop the set)
+                                    toggleSync._lock = true 
                                     pcall(function() ts.el:Set(want) end)
                                     toggleSync._lock = false
                                 else
@@ -16585,7 +15694,7 @@ local function buildUi()
                                 end
                             end
                         end
-                        -- v104 stale-text fix: toggle Desc was captured at build time (All-features forever showed "0 of 23 running" after autostart). Refresh it like the custom UI did.
+                        
                         if type(ts.el.SetDesc) == "function" then
                             local okD, txt = pcall(ts.spec.getText)
                             if okD and txt ~= ts.lastDesc then
@@ -16594,7 +15703,7 @@ local function buildUi()
                             end
                         end
                     end
-                    for _, ss in ipairs(shopSync) do   -- v104: keep multi-dropdown selections in sync (Tick/Untick all, external changes)
+                    for _, ss in ipairs(shopSync) do   
                         local want, parts = {}, {}
                         for _, item in ipairs(ss.items) do
                             if ss.module.IsItem(item.Key) then
@@ -16608,7 +15717,7 @@ local function buildUi()
                             if type(ss.el.Set) == "function" then pcall(function() ss.el:Set(want) end) end
                         end
                     end
-                    for _, ss in ipairs(sliderSync) do   -- v104: keep slider positions in sync with CONFIG
+                    for _, ss in ipairs(sliderSync) do   
                         local want = ss.get()
                         if ss.last ~= want then
                             ss.last = want
@@ -16622,7 +15731,7 @@ local function buildUi()
                             if type(rs.el.Set) == "function" then pcall(function() rs.el:Set(want) end) end
                         end
                     end
-                    task.wait(0.5)
+                    task.wait(0.75) 
                 end
             end)
             print("[KarinderyaWorkers] UI: WindUI loaded (full parity build)")
@@ -16631,13 +15740,9 @@ local function buildUi()
             for _, conn in ipairs(uiConnections) do pcall(function() conn:Disconnect() end) end
             uiConnections = {}
             if uiGui then pcall(function() uiGui:Destroy() end); uiGui = nil end
-            -- v104: mini floating restore button. WindUI only shows its native pill when hidden through its
-            -- OWN toggle/minimize paths; hiding via other routes (or a desynced internal state) leaves no
-            -- affordance but the RightShift key. This button shows whenever the main window is hidden AND
-            -- WindUI's native pill is not already showing (never duplicated), and restores the window.
+            
             do
-                -- PlayerGui first: gethui containers report a 0x0 AbsoluteSize, which broke the
-                -- bottom-right scale anchoring (button spawned top-left in live testing).
+                
                 local floatParent = LocalPlayer:FindFirstChildOfClass("PlayerGui")
                 if not floatParent then
                     local okP, huiParent = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
@@ -16701,7 +15806,7 @@ local function buildUi()
                     if not mf then return false end
                     if sg and not sg.Enabled then return false end
                     if mf.Visible then return true end
-                    if pf and pf.Visible then return true end   -- native pill already offers restore
+                    if pf and pf.Visible then return true end   
                     return false
                 end
                 local function restoreWind()
@@ -16714,7 +15819,7 @@ local function buildUi()
                     if pf then pf.Visible = false end
                 end
                 table.insert(uiConnections, fbtn.MouseButton1Click:Connect(restoreWind))
-                -- drag the floating button anywhere (position memory is session-only, like the main window)
+                
                 local fDrag, fDragInput, fStart, fOriginX, fOriginY = false, nil, nil, 0, 0
                 local function fView()
                     local view = fgui.AbsoluteSize
@@ -16762,11 +15867,10 @@ local function buildUi()
         end
         if windWindow then pcall(function() windWindow:Destroy() end); windWindow = nil end
         if floatGui then pcall(function() floatGui:Destroy() end); floatGui = nil end
-        if uiGui then uiGui.Enabled = U.StartVisible end   -- v104: unhide the custom chrome on fallback (it starts hidden when Library=="windui")
+        if uiGui then uiGui.Enabled = U.StartVisible end   
         log("UI: WindUI failed (" .. tostring(windErr) .. "), falling back to built-in UI")
     end
 
-    -- Events tab: swing settings for the goblin fight
     do
         local events = pages.Events
         local X = CONFIG.Events.Xmas
@@ -16811,14 +15915,9 @@ local function buildUi()
         end)
     end
 
-    ------------------------------------------------------------------
-    -- Workers: rarity picker + role checklist for the reroller
-    ------------------------------------------------------------------
     do
         local workersPage = pages.Workers
 
-        -- Names may come from WorkerConfig under different keys. These helpers collect the real ones the game exposes,
-        -- then fall back to the familiar names so the checklist is never empty.
         local function addUniqueName(list, seen, value)
             if type(value) ~= "string" then
                 return
@@ -16872,7 +15971,7 @@ local function buildUi()
                         addUniqueName(list, seen, key)
                         addUniqueName(list, seen, entryName(entry))
                     elseif not looksLikeConfigField(key) and (entry == true or type(entry) == "number" or type(entry) == "string") then
-                        -- weighted name tables like {Common = 50, Epic = 20, ["YouTube Creator"] = 1}
+                        
                         addUniqueName(list, seen, key)
                     end
                 elseif type(entry) == "table" then
@@ -16920,9 +16019,9 @@ local function buildUi()
                 end
             end
             for role in pairs(CONFIG.Reroll.Roles) do
-                addUniqueName(list, seen, role) -- keep a role the user ticked even when discovery cannot see it
+                addUniqueName(list, seen, role) 
             end
-            -- Follow the game's own RoleOrder first (Assigner, Dishwasher, Server1F, Server), then anything extra.
+            
             local roleRank = {}
             if type(WorkerConfig.RoleOrder) == "table" then
                 for index, role in ipairs(WorkerConfig.RoleOrder) do
@@ -16983,7 +16082,7 @@ local function buildUi()
             for rarity in pairs(stats.reroll.seenRarities) do
                 addUniqueName(list, seen, rarity)
             end
-            -- Drop rarities the normal roll cannot produce (zero weight in the game's roll table).
+            
             for index = #list, 1, -1 do
                 if not isRollable(list[index]) then
                     table.remove(list, index)
@@ -16995,7 +16094,7 @@ local function buildUi()
                 end
             end
             if not isRollable(CONFIG.Reroll.Rarity) then
-                CONFIG.Reroll.Rarity = "Mythical" -- the config default; never leave the reroller pointed at a dead rarity
+                CONFIG.Reroll.Rarity = "Mythical" 
             end
             addUniqueName(list, seen, CONFIG.Reroll.Rarity)
             local function rank(name)
@@ -17021,7 +16120,7 @@ local function buildUi()
         makeRow(workersPage, FEATURES.reroll)
         makeDropdown(workersPage, "Rarity to roll and hire", function()
             task.spawn(function()
-                pcall(fetchPool) -- learn rarities/roles from the live waiting pool without blocking the dropdown
+                pcall(fetchPool) 
             end)
             return rarityOptions()
         end, function()
@@ -17124,8 +16223,7 @@ local function buildUi()
             end
             rolePainters = {}
             roleNames = roleOptions()
-            -- If a ticked role differs only by case from the name the game exposes, move the tick to the game's
-            -- spelling so HireWorker receives the right string.
+            
             for _, role in ipairs(roleNames) do
                 local wanted = string.lower(role)
                 for key in pairs(CONFIG.Reroll.Roles) do
@@ -17197,7 +16295,7 @@ local function buildUi()
             end
         end)
         roleAction("Refresh roles", 3, function()
-            pcall(fetchPool) -- learns roles from the live hiredRoles table before rebuilding the list
+            pcall(fetchPool) 
             rebuildRoleRows()
         end)
 
@@ -17214,11 +16312,8 @@ local function buildUi()
         makeRow(workersPage, FEATURES.wake)
     end
 
-    ------------------------------------------------------------------
-    -- Home
-    ------------------------------------------------------------------
     local home = pages.Home
-    -- v103 UI: live dashboard pinned at the top of Home (makeNote refreshes on the 0.25s UI loop)
+    
     makeSection(home, "Live status")
     makeNote(home, function()
         local lp = LocalPlayer
@@ -17243,18 +16338,18 @@ local function buildUi()
         isOn = function() return runningCount() > 0 end,
         setOn = function(on)
             if on then
-                CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false -- v133: All features ON re-enables Assign-all-NPCs
+                CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
                 for _, id in ipairs(FEATURE_ORDER) do
-                    if id ~= "reroll" and id ~= "santaonly" then -- reroll spends Cash and Santa-only seats/rejects by hand: only ever switched on by hand
+                    if id ~= "reroll" and id ~= "santaonly" then 
                         pcall(FEATURES[id].setOn, true)
                     end
                 end
-                local Q = CONFIG.AutoQuest -- v137: All-features ON enables all quest options + module (load defaults stay off, v136)
+                local Q = CONFIG.AutoQuest 
                 Q.ClaimQuests = true; Q.ClaimChests = true; Q.DoQuests = true; Q.CollectTrash = true; Q.UseGrocery = true
                 pcall(api.AutoQuest.Start)
             else
-                CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false -- v133: master OFF clears assign modes too
-                local Qoff = CONFIG.AutoQuest -- v137: master OFF clears quest options too
+                CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
+                local Qoff = CONFIG.AutoQuest 
                 Qoff.ClaimQuests = false; Qoff.ClaimChests = false; Qoff.DoQuests = false; Qoff.CollectTrash = false; Qoff.UseGrocery = false
                 api.StopAll()
             end
@@ -17321,9 +16416,6 @@ local function buildUi()
         return table.concat(log, "\n", first, #log)
     end)
 
-    ------------------------------------------------------------------
-    -- Outdoors extras: trident wait spot
-    ------------------------------------------------------------------
     local outdoors = pages.Outdoors
     makeSection(outdoors, "Runaway catching")
     makeSegmented(outdoors, "Catch runaways from", {
@@ -17361,9 +16453,6 @@ local function buildUi()
         flashText(button, "Cleared", "Clear wait spot")
     end)
 
-    ------------------------------------------------------------------
-    -- Shop: tables, chairs, paints and materials, only the ticked ones
-    ------------------------------------------------------------------
     do
         local shopPage = pages.Shop
 
@@ -17383,7 +16472,6 @@ local function buildUi()
             return text
         end
 
-        -- a collapsible list with one tick box per item
         local function makeChecklist(page, id, title, module)
             local holder = Instance.new("Frame")
             holder.Name = "Checklist_" .. id
@@ -17532,9 +16620,6 @@ local function buildUi()
         buildCategory("Materials", "material", "materials")
     end
 
-    ------------------------------------------------------------------
-    -- Admin Abuse extras
-    ------------------------------------------------------------------
     local adminPage = pages["Admin Abuse"]
     makeNote(adminPage, function()
         return "Ang Pao Rain and Gift Rain are admin events. While one runs, the collector jumps to every landed ang pao or gift, collects it and puts you back. Gift Rain rewards are confirmed for you.\n\nThe deal buyers watch three separate places: Piso Deals (the Piso event, PisoRemotes), the regular Shop (all six categories, including the Tiles â‚±1 Sale) and the Marcus merchant event. Each one buys every item priced from â‚±1 up to â‚±99."
@@ -17589,17 +16674,14 @@ local function buildUi()
         end)
     end)
 
-    ------------------------------------------------------------------
-    -- Quests: options, live quest list, claim button
-    ------------------------------------------------------------------
-    local questsPage = pages.Quests -- v108: Auto quests description card removed (user request)
+    local questsPage = pages.Quests 
     makeSection(questsPage, "Options")
     local function questOption(id, title, field, hint)
         makeRow(questsPage, {
             id = id,
             title = title,
             isOn = function() return CONFIG.AutoQuest[field] == true end,
-            setOn = function(on) -- v135: options drive the module directly (any on = running, all off = stopped)
+            setOn = function(on) 
                 CONFIG.AutoQuest[field] = on and true or false
                 local Q = CONFIG.AutoQuest
                 if Q.ClaimQuests or Q.ClaimChests or Q.DoQuests or Q.CollectTrash or Q.UseGrocery then
@@ -17672,7 +16754,7 @@ local function buildUi()
             end)
         end
         local chosenTableC, chosenChairC = "", ""
-        local function layoutDropdownC(title, cat, getChosen, setChosen) -- v127: furniture chooser (custom parity): Name ★stars ×stock
+        local function layoutDropdownC(title, cat, getChosen, setChosen) 
             local byDisplay = {}
             makeDropdown(layoutPage, title, function()
                 local entries = api.Layout.Catalog(cat)
@@ -17714,9 +16796,6 @@ local function buildUi()
         layoutButton("Equip best furniture (max luck and tips)", api.Layout.Best)
     end
 
-    ------------------------------------------------------------------
-    -- Tools: actions, window, tuning
-    ------------------------------------------------------------------
     local tools = pages.Tools
     makeSection(tools, "Actions")
     makeButton(tools, "Stop all features", function(button)
@@ -17831,9 +16910,6 @@ local function buildUi()
         CONFIG.Trident.ThrowRange = v
     end, 5, 20, 60, "%.0f")
 
-    ------------------------------------------------------------------
-    -- Toggle key + refresh loop
-    ------------------------------------------------------------------
     table.insert(uiConnections, UserInputService.InputBegan:Connect(function(input, processed)
         if processed then
             return
@@ -17843,14 +16919,11 @@ local function buildUi()
         end
     end))
 
-    -- v103 UI: collapsible sections (post-build pass). Controls after a SectionHeader label (until the next
-    -- one) form its group; clicking the header collapses/expands it. refreshPageVisibility owns final
-    -- visibility (search overrides collapse while its box is non-empty).
     do
         for pageName, page in pairs(pages) do
             local kids = {}
             for _, c in ipairs(page:GetChildren()) do
-                if c:IsA("GuiObject") then kids[#kids + 1] = c end   -- LayoutOrder does not exist on UIListLayout/UIPadding: GuiObjects only
+                if c:IsA("GuiObject") then kids[#kids + 1] = c end   
             end
             table.sort(kids, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
             local groups = {list = {}, preRows = {}}
@@ -17893,7 +16966,7 @@ local function buildUi()
                     pcall(refresh)
                 end
             end
-            task.wait(0.25)
+            task.wait(0.4) 
         end
     end)
 end
@@ -17914,11 +16987,6 @@ end
 
 env.KarinderyaWorkers = api
 
--- session 34: ENTRY GATE (user directive): NOTHING starts until the player has manually entered the game -
--- loading screen clicked through AND a mode picked (Manual/Auto). Verified flow: PlayerGui.LoadingScreen
--- (its ClickAnywhere button) dismisses on click, then PlayerGui.MainMenu (PlayManual / PlaySimple buttons)
--- closes when a mode is picked; both GUIs are gone (verified live) once inside. If the script is loaded
--- mid-session (both absent, character spawned) the gate passes at once, so reloads behave exactly as before.
 task.spawn(function()
     local function enteredGame()
         local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -17944,8 +17012,8 @@ task.spawn(function()
     if isStale() then
         return
     end
-    log("Entry verified: in game - starting features (AutoStart=" .. tostring(CONFIG.AutoStart) .. ")") -- v131 debug: gate value at run time
-    -- anti-AFK always arms (even when AutoStart is off) once inside: it is the one feature that must never be idle
+    log("Entry verified: in game - starting features (AutoStart=" .. tostring(CONFIG.AutoStart) .. ")") 
+    
     if CONFIG.AntiAFK.Enabled ~= false then
         api.AntiAFK.Start()
     end
@@ -17998,6 +17066,9 @@ task.spawn(function()
     if CONFIG.AdminAbuse.Rain.Enabled then
         api.AdminAbuse.Rain.Start()
     end
+    if CONFIG.AdminAbuse.Double.Enabled then
+        api.AdminAbuse.Double.Start()
+    end
     if CONFIG.AdminAbuse.Gift.Enabled then
         api.AdminAbuse.Gift.Start()
     end
@@ -18013,8 +17084,8 @@ task.spawn(function()
     if CONFIG.Events.Xmas.Enabled then
         api.Events.Xmas.Start()
     end
-    -- v135: AutoQuest has no master row/AutoStart start (user request); it starts from its Quests options (any on) or All-features ON
-    end -- CONFIG.AutoStart
-end) -- session 34: entry-gate spawn
+    
+    end 
+end) 
 
 return api
