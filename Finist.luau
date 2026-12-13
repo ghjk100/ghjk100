@@ -285,6 +285,12 @@ local CONFIG = {
             return false
         end,
     },
+    -- v14.00: NC trap. Words ending -nc (zinc/sync/franc/blanc/cinc class) hand the opponent the 2-letter prompt "nc" whenever the server rolls a 2-letter handover; "nc" has ZERO real continuations in every list (76 dictionary strings start with nc, all fragments/abbreviations - live scan 2026-12-13), so a delivered nc prompt is a lost heart. Delivery is NOT guaranteed: the count model learned the server rarely hands 0-continuation endings (bin factor ~0.04), so most -nc words still hand the easy 1-letter "c" prompt - the trap is nearly free to take when the prompt fits (short common words), not a guaranteed kill. Zinc is server-proven (Good p=0.995) so the proven scorer boosts it hardest; in pickWord only gate-eligible -nc words are forced (p>=0.95, or the 0.70 es-cap with Enable/Good/LocSet - the spammy class), never on the last heart, never in safe/careful retries.
+    NcTrap = {
+        Enabled = true,
+        Bonus = 40,          -- pickWord hard priority for eligible -nc words (mirrors TzSpam.Bonus)
+        ProvenBonus = 25,    -- bestProvenWord bonus for -nc endings (zinc beats zircon-class proven rivals; proven pool = zero added validity risk)
+    },
     ZPressure = {
         Enabled = true,
         EndBonus = {z = 3.2},                  -- added to the score of a word whose last letter is listed
@@ -399,8 +405,10 @@ local CONFIG = {
         RetryMinBudget = 4.0,         -- seconds left that a second Lily word needs
         MinValid = 0.96,              -- v13.6: was 0.90; a Lily word needs this validity estimate (a rejected word is a strike, not a leaf)
         AvoidFullHP = true,           -- v13.98: at full hearts with Lily equipped (hurt mode only), normal play forbids 10+ letter words in pickWord/bestProvenWord/killerWord/fbRelaxed - no wasted leaves/Bloom; long words only when nothing shorter exists
-        DesperateMinValid = 0.70,     -- v13.98: hurt and no normal answer (or leaves>=3, i.e. 1-2 long words from Bloom): relaxed long-word rescue, answers the prompt AND grows a leaf
+        DesperateMinValid = 0.70,     -- v13.98: hurt and no normal answer (or leaves>=3, i.e. 1-2 long words from Bloom): relaxed long-word rescue, answers the prompt AND grows a leaf. v14.01: relaxed picks ALSO require a real-vocab class (Good/Enable/LocSet) in pickLilyWord - under es every tier-6 fragment sits at the 0.70 cap, so the number alone admits debris (leegatioen autopsy)
         DesperateBudgetFraction = 0.85,
+        BankLeaves = 4,               -- v14.01: leaf-bank target (user directive) - farm 10+ words until 4 leaves are banked, even at full hearts from match start; at 4 the bank stops (5th leaf at full HP = wasted Bloom), while hurt one more long word Bloom-heals instantly. After a strike takes a leaf, compensation farming regains it (see lilyCheck drop detection)
+        BankEnabled = true,           -- v14.01: bank farming active in hurt mode (Mode="always" already farms whenever not negated)
         BudgetFraction = 0.60,        -- estimated typing time of the word must fit in this share of the time left
         SeatRadius = 4.0,             -- studs from a chair at which a character counts as seated there (measured: 1.5 seated, 7.4+ otherwise)
         ValidityWeight = 2.0,         -- score weights, uncalibrated
@@ -3272,6 +3280,7 @@ end
 function Dict.spamBonus(w)
     local S = CONFIG.Spam
     if not S or not S.Enabled then return 0 end
+    if State.spamCache then local __hit = State.spamCache[w]; if __hit ~= nil then return __hit end end   -- v14.01 memo: same word is scored by proven+pickWord scorers within one attempt; cache cleared per attempt and in dryPick
     local probs = LenModel.probs(w)
     local wt = LenModel.weights(#w)   -- v13.39: raw handover shares (no CountModel suppression) for the dead-trap term below
     local base = oppGlobalRate()
@@ -3306,7 +3315,9 @@ function Dict.spamBonus(w)
         if w:sub(-2) == "ng" then indoBoost += IT.NgBonus or 0
         elseif w:sub(-1) == "x" then indoBoost -= IT.XPenalty or 0 end
     end
-    return S.Bonus * sum + (S.DeadBonus or 0) * dead + indoBoost
+    local __spamResult = S.Bonus * sum + (S.DeadBonus or 0) * dead + indoBoost
+    if State.spamCache then State.spamCache[w] = __spamResult end
+    return __spamResult
 end
 
 -- v13.31: zero-continuation handover score: probability-weighted share of 2/3-letter handovers with no remaining continuations (Enable+Good minus used) - the closest thing to an impossible prompt for the next player.
@@ -3375,6 +3386,7 @@ function Dict.bestProvenWord(prefix, budget, o, safe)
             end
             -- v13.32: always-aggressive directive - spam/impossible/leaf-denial apply in every mode (proven words only in this scorer, so zero added risk)
             s += Dict.spamBonus(w)
+            if CONFIG.NcTrap and CONFIG.NcTrap.Enabled and w:sub(-2) == "nc" then s += CONFIG.NcTrap.ProvenBonus end   -- v14.00 NC trap: zinc over zircon-class proven rivals
             if not safe then s += Dict.probeBonus(w) end   -- v13.52: early probing also in the proven-first path (was trap-scorer only, so most turn 1-6 picks never probed)
             if CONFIG.Impossible and CONFIG.Impossible.Enabled then s += CONFIG.Impossible.Bonus * Dict.impossibleScore(w) end
             if State.victimLilyOn then s += CONFIG.LilyDenial.Bonus * Dict.leafDenial(w) end
@@ -3458,7 +3470,7 @@ local function pickWord(prefix, budget, o)
                 or (r and r <= CONFIG.TrustedRank and (len > 5 or r <= CONFIG.ShortWordRank) and State.locale ~= "es" and State.locale ~= "pt")   -- v13.69: EN frequency-rank trust disabled under es/pt (LocSet trust clause above covers locale words)
             if not isTrusted and len >= 4 and CONFIG.Spam.Enabled then   -- v13.99: spam-ending promotion - under es/pt rank/Enable trust is off, so martinez-class surnames and Enable tz words (kilohertz/quartz) sat in fallback/any pools the scorer never opens (trusted pool wins outright); real-vocab -ez/-tz/-iz/-ak words join trusted so spamBonus/TzSpam can see them. Careful demotion below still applies.
                 local e2s = w:sub(-2)
-                if e2s == "ez" or e2s == "tz" or e2s == "iz" or e2s == "ak" then
+                if e2s == "ez" or e2s == "tz" or e2s == "iz" or e2s == "ak" or e2s == "nc" then   -- v14.00: "nc" added - sync/franc/blanc-class -nc words were fallback-only under es/pt, so the NC trap never saw them
                     if Good[w] or (Dict.Enable and Dict.Enable[w]) or (Dict.LocSet and Dict.LocSet[w]) or (r and r <= CONFIG.FallbackRank) or (e2s == "ez" and len >= 5 and Dict.Name and Dict.Name[w] and Dict.Name[w] <= CONFIG.NameRankLimit) then isTrusted = true end
                 end
             end
@@ -3666,12 +3678,24 @@ local function pickWord(prefix, budget, o)
         local yield = top and top.hydraFP and top.hydraFP >= TZ.YieldToHydraFP and not TZ:ends(top.w)
         if not yield then
             for _, e in ipairs(scored) do
-                if not e.foreign and not fragile and TZ:ends(e.w) and (pValid(e.w) >= TZ.MinValid or (pValid(e.w) >= (TZ.LocaleCapMinValid or 0.70) and ((Dict.Enable and Dict.Enable[e.w]) or Good[e.w] or (Dict.LocSet and Dict.LocSet[e.w])))) and (not tzPick or e.s > tzPick.s) then tzPick = e end   -- v13.99: es/pt 0.70-cap Enable/Good/LocSet tz words qualify (kilohertz/quartz class); never forced on the last heart
+                if not e.foreign and not fragile and TZ:ends(e.w) and (pValid(e.w) >= TZ.MinValid or (pValid(e.w) >= (TZ.LocaleCapMinValid or 0.70) and Dict.Rank and Dict.Rank[e.w] and Dict.Rank[e.w] <= CONFIG.FallbackRank and ((Dict.Enable and Dict.Enable[e.w]) or Good[e.w] or (Dict.LocSet and Dict.LocSet[e.w])))) and (not tzPick or e.s > tzPick.s) then tzPick = e end   -- v14.01: cap-band tz forcing ALSO requires a common-word rank <=FallbackRank (bortz autopsy: obscure Enable tz word forced and rejected - kilohertz r=74776 still qualifies); v13.99: es/pt 0.70-cap Enable/Good/LocSet tz words qualify; never forced on the last heart
             end
             if tzPick then
                 tzPick.s += TZ.Bonus
                 table.sort(scored, function(a, b) return a.s > b.s end)
             end
+        end
+    end
+
+    -- v14.00: NC trap (CONFIG.NcTrap). Eligible -nc words (zinc/sync/franc class) get hard priority like tzPick; eligibility mirrors the gate spammy class so a doubtful -nc fragment never forces. Never in safe/careful play, never on the last heart.
+    local NT, ncPick = CONFIG.NcTrap, nil
+    if NT and NT.Enabled and kind == "trusted" and not o.safe and not o.careful and not fragile then
+        for _, e in ipairs(scored) do
+            if not e.foreign and e.w:sub(-2) == "nc" and (pValid(e.w) >= 0.95 or (pValid(e.w) >= 0.70 and Dict.Rank and Dict.Rank[e.w] and Dict.Rank[e.w] <= CONFIG.FallbackRank and ((Dict.Enable and Dict.Enable[e.w]) or Good[e.w] or (Dict.LocSet and Dict.LocSet[e.w])))) and (not ncPick or e.s > ncPick.s) then ncPick = e end   -- v14.01: same common-rank requirement as tz cap-band (sync r=7725 / franc r=9458 still qualify)
+        end
+        if ncPick then
+            ncPick.s += NT.Bonus
+            table.sort(scored, function(a, b) return a.s > b.s end)
         end
     end
 
@@ -3682,7 +3706,7 @@ local function pickWord(prefix, budget, o)
     end
     if trap and not scarce and CONFIG.ZPressure.Enabled and CONFIG.ZPressure.AlwaysTop and (scored[1].z or 0) > 0 then idx = 1 end
     if trap and (o.exec or 0) >= 2 then idx = 1 end
-    if tzPick then idx = 1 end
+    if tzPick or ncPick then idx = 1 end   -- v14.00: NC trap forces top pick like tz
     local chosen = scored[math.min(idx, #scored)]
     State.lastHydra, State.lastHydraP = chosen.hydra, chosen.hydraFP
     State.lastForeign = chosen.foreign and chosen.w or nil
@@ -3718,6 +3742,7 @@ local function dryPick(prefix, turn, hydraReady, careful, exec)
     Hydra.lastFireTurn = (hydraReady == false) and State.matchTurns or nil
     refreshUsedTally()
     ContCache = {}
+    State.spamCache = {}   -- v14.01: dry-run spamBonus memo reset (prompt/context differ from live play)
     local phase = phaseFor(State.matchTurns)
     local rare = isRarePrompt(prefix)
     local savedExec = State.execLevel
@@ -4373,6 +4398,7 @@ end
 local function lilyCheck()
     local L = CONFIG.Lily
     local active, reason, snap, equipped = false, "disabled", nil, false
+    local prevLeaves, prevHp = State.lilyLeaves, State.lilyPrevHp   -- v14.01: leaf-loss detection for compensation farming (captured before the defaults reset below)
     State.lilyEquipped, State.lilyAvoid, State.lilyLeaves = false, false, nil   -- v13.98 defaults; overwritten below when a snapshot exists
     if L.Enabled then
         local why
@@ -4397,8 +4423,11 @@ local function lilyCheck()
             State.hasHydraPet = nil
         end
         State.lilyEquipped = equipped or false   -- v13.98: equipped/not-negated regardless of hurt (drives full-HP avoidance)
-        State.lilyAvoid = State.lilyEquipped and L.AvoidFullHP and L.Mode ~= "always" and not lilyHurt()
         State.lilyLeaves = snap and lilyLeaves(snap) or nil
+        if prevLeaves ~= nil and State.lilyLeaves ~= nil and State.lilyLeaves < prevLeaves and not (Me.hp ~= nil and prevHp ~= nil and Me.hp > prevHp) then State.lilyCompensateTarget = prevLeaves end   -- v14.01: leaves dropped without an hp gain = a strike took one (Bloom resets also drop leaves but raise hp) - farm it back
+        if State.lilyCompensateTarget ~= nil and State.lilyLeaves ~= nil and State.lilyLeaves >= State.lilyCompensateTarget then State.lilyCompensateTarget = nil end
+        State.lilyPrevHp = Me.hp
+        State.lilyAvoid = State.lilyEquipped and L.AvoidFullHP and L.Mode ~= "always" and not lilyHurt() and (State.lilyLeaves == nil or State.lilyLeaves >= (L.BankLeaves or 4))   -- v14.01: stop stacking only once the bank is full at full hearts (5th leaf = wasted Bloom); below bank, long words are deliberate farming. Unknown leaves keep the old full-HP avoidance
     end
     local key = tostring(active) .. "|" .. reason
     if Lily.lastKey ~= key then
@@ -4440,7 +4469,7 @@ local function pickLilyWord(prefix, budget, minP, frac)   -- v13.98: optional re
         if len >= minLen and len <= maxLen and not Used[w] and not Bad[w]
             and lilyTypingSeconds(len) <= usable and not w:find("[^a-z]") then
             local p = pValid(w)
-            if p >= (minP or L.MinValid) then
+            if p >= (minP or L.MinValid) and (minP == nil or Good[w] or (Dict.Enable and Dict.Enable[w]) or (Dict.LocSet and Dict.LocSet[w])) then   -- v14.01: relaxed picks require real-vocab class (see DesperateMinValid note)
                 pool += 1
                 local r = Dict.Rank[w] or CONFIG.RankLimit * 2
                 local s = L.ValidityWeight * math.log(p) - L.RankWeight * math.log(r) - lenPen * (len - L.MinLen)
@@ -4870,19 +4899,23 @@ local function runTurn(sid, prompt, seconds, t0)
         attempts += 1
         local budget = deadline - os.clock()
         State.currentPrompt = prefix   -- v13.58: loop-break tracking (spamBonus/rare branch discount words ending in the prompt we just received when its pool is nearly dry)
+        State.spamCache = {}   -- v14.01: per-attempt spamBonus memo reset (Used/Bad changed since last attempt)
         if attempts > 1 and budget < (rare and 1.2 or CONFIG.MinRetryBudget) then break end
 
         -- first retry keeps the trap with well-known words; later retries drop the trap and play it safe
         local careful = attempts == 2 and not rare
         local safe = attempts > 2 and not rare   -- v13.31: struggling no longer forces safe mode (trap halved via usePhase instead)
         local word, lilyPick, guessPick = nil, nil, false
-        if lilyOn and (not struggling or lilyHurt()) and not deadPrompt and attempts <= CONFIG.Lily.MaxAttempts and (attempts == 1 or budget >= CONFIG.Lily.RetryMinBudget) then -- v13.85: Lily sleeve trick - heal farming stays available while struggling when hurt (was disabled exactly at 1 heart, where struggling is always true)
+        local leafNow = State.lilyLeaves or 0   -- v14.01: leaf bank farming (bank to BankLeaves even at full hearts from match start; compensate after strikes)
+        local bankWanted = CONFIG.Lily.BankEnabled and State.lilyEquipped and State.lilyLeaves ~= nil and leafNow < (CONFIG.Lily.BankLeaves or 4)
+        local compWanted = State.lilyCompensateTarget ~= nil and leafNow < State.lilyCompensateTarget
+        if (lilyOn or bankWanted or compWanted) and (not struggling or lilyHurt() or compWanted) and not deadPrompt and attempts <= CONFIG.Lily.MaxAttempts and (attempts == 1 or budget >= CONFIG.Lily.RetryMinBudget) then -- v13.85: Lily sleeve trick - heal farming stays available while struggling when hurt (was disabled exactly at 1 heart, where struggling is always true). v14.01: bank/compensation farming joins lilyOn; compensation bypasses the struggling gate (a strike is exactly when struggling turns on)
             local lw, lpool = pickLilyWord(prefix, budget)
             if lw then
                 word, lilyPick = lw, true
                 log("Lily pick %s (%d letters) from %d candidate(s)", lw, #lw, lpool)
             else
-                if (State.lilyLeaves or 0) >= 3 then   -- v13.98: 1-2 long words from Bloom - finish the heal with the relaxed gates instead of waiting for a strict-safe word
+                if (State.lilyLeaves or 0) >= 3 or compWanted then   -- v13.98: 1-2 long words from Bloom - finish the heal with the relaxed gates instead of waiting for a strict-safe word. v14.01: also when compensating a strike-lost leaf
                     local lw3, lp3 = pickLilyWord(prefix, budget, CONFIG.Lily.DesperateMinValid, CONFIG.Lily.DesperateBudgetFraction)
                     if lw3 then word, lilyPick = lw3, true; log("Lily finishing pick %s (%d letters, leaves %s) from %d candidate(s)", lw3, #lw3, tostring(State.lilyLeaves), lp3 or 0) end
                 end
@@ -4931,7 +4964,7 @@ local function runTurn(sid, prompt, seconds, t0)
                 return
             end
             local kind
-            if State.lilyEquipped and lilyHurt() then   -- v13.98 desperate Lily rescue: hurt and nothing normal answers this prompt - a correct 10+ word answers AND grows a leaf (at leaves 3-4 this heals)
+            if State.lilyEquipped and (lilyHurt() or State.lilyCompensateTarget ~= nil) then   -- v13.98 desperate Lily rescue: hurt and nothing normal answers this prompt - a correct 10+ word answers AND grows a leaf (at leaves 3-4 this heals). v14.01: also while compensating a strike-lost leaf
                 local lw2, lp2 = pickLilyWord(prefix, budget, CONFIG.Lily.DesperateMinValid, CONFIG.Lily.DesperateBudgetFraction)
                 if lw2 then word, kind, lilyPick = lw2, "desperate Lily long word", true; log("desperate Lily rescue %s for %s (hearts %s/%s, leaves %s, %d candidate(s))", lw2, prefix, tostring(Me.hp), tostring(lilyMaxHp()), tostring(State.lilyLeaves), lp2 or 0) end
             end
@@ -5069,13 +5102,17 @@ local function runTurn(sid, prompt, seconds, t0)
                 pcall(noteOutcome, word, false)
                 saveBad()
                 State.matchMisses = (State.matchMisses or 0) + 1
+                if State.lilyEquipped then State.lilyCompensateTarget = math.max(State.lilyCompensateTarget or 0, State.lilyLeaves or CONFIG.Lily.BankLeaves or 4) end   -- v14.01: strike took a leaf - farm it back next turns (lilyCheck drop detection also sets this; covers unreadable counts)
             end
             -- v13.0: the box holds the whole word now, so clear it completely before the next attempt.
             if not backspaceTo(sid, 0) then return end
             -- v13.2: an unproven guess gets one shot, and any word gets at most one retry. Further submissions into a rejecting prompt only burn more strikes.
             -- v13.12: garbage retries reverted - the ak turn at 181 burned three strikes on akc/akh/ako where one guess + timeout would have cost two; with hit rates this low, extra guesses are net-negative strikes.
             -- v13.94: exception - abundant dead prompts (under autopsy: 1,357 candidates, first guess 'unders' rejected, script abandoned a saveable turn and user hand-typed the salvage) get ONE retry while budget remains; thin pools (ak/sesq class, aliveWords<=48) keep the one-shot rule
-            local retryPool = aliveWords(prefix) > 48 or (rare and Dict.deadGuessContinuation(prefix) ~= nil and Dict.deadGuessContinuation(prefix) ~= word)   -- v13.98: abundant pools (go-class) and rare pools with a distinct next candidate (oni/ich-class) get ONE retry with a different word instead of abandoning the turn to timeout
+            local retryGood = Dict.bestGoodContinuation(prefix)   -- v14.01: retry only into a server-proven word (or a strong dead-pool guess) - v13.98's any-distinct-candidate rule double-struck on fragment retries last match (anseatico p.90 LocSet, kathak tier6)
+            local retryDead = nil
+            if deadPrompt and aliveWords(prefix) > 48 then local dg0 = Dict.deadGuessContinuation(prefix); if dg0 ~= nil and dg0 ~= word and pValid(dg0) >= 0.90 then retryDead = dg0 end end
+            local retryPool = (retryGood ~= nil and retryGood ~= word) or (retryDead ~= nil)
             if (guessPick and not (attempts == 1 and retryPool and (deadline - os.clock()) >= CONFIG.MinRetryBudget)) or attempts >= 2 then return end
         else
             return
@@ -5653,14 +5690,14 @@ end
 -- centered text (user: "text moved a bit"); ZWSP also breaks the key (verified) at zero width.
 -- One trailing plain space from the old suffix is stripped for lookup so old writes migrate.
 function GuiTranslator.scanOne(d, prop, applied)
-    local ok, t = pcall(function() return d[prop] end)
-    if not ok or type(t) ~= "string" or t == "" then return end
+    local t = d[prop]   -- v14.01: direct read - Text/ToolTip are always readable on the TextLabel/TextButton/GuiButton instances scanRoot passes; the per-label pcall+closure was pure overhead at scan scale
+    if type(t) ~= "string" or t == "" then return end
     if not t:find("[%a\128-\255]") then return end   -- numbers/punctuation-only: nothing to render in English
     if prop == "Text" and not GuiTranslator.hooked[d] and d.Parent ~= nil then
         GuiTranslator.hooked[d] = true
         pcall(function()
             d:GetPropertyChangedSignal("Text"):Connect(function()
-                task.defer(function() if GuiTranslator.alive() then GuiTranslator.scanOne(d, "Text", GuiTranslator.applied) end end)
+                if GuiTranslator.alive() then GuiTranslator.scanOne(d, "Text", GuiTranslator.applied) end   -- v14.01: synchronous rewrite - task.defer left one rendered frame of Spanish peeking on every game-side text update. Re-entry-safe: our own write re-triggers scanOne, which sees applied[d]==t and writes nothing
             end)
         end)
     end
@@ -5672,6 +5709,7 @@ function GuiTranslator.scanOne(d, prop, applied)
     end
     if src:sub(-1) == " " then src = src:sub(1, -2) end   -- v13.92: strip ONE legacy trailing space (old suffix / migration)
     local en = GuiTranslator.cache[src] or GuiTranslator.dictTranslate(src)
+    if applied[d] == t and not en and not (GuiTranslator.failAt[src] and os.clock() >= GuiTranslator.failAt[src]) then return end   -- v14.01 lag: already our written form and still no translation - skip Lvl/number/MT re-checks on every scan (a later cache hit makes en non-nil and falls through to upgrade; an expired MT failure falls through to re-enqueue)
     if not en and src:find("Lvl") then   -- v13.91: "Lvl.16"/"Lvl 16" localize by format substitution (trailing space does NOT break it, verified live); rewrite to plain "Level N" (also inside RichText layers)
         local pat = src:gsub("Lvl%.?%s*(%d[%d,%.]*)", "Level %1")
         if pat ~= src then en = pat end
@@ -5687,12 +5725,13 @@ function GuiTranslator.scanOne(d, prop, applied)
     local written = (en or src)
     if not written:find("<", 1, true) then   -- v13.93: format-pattern keys ("Day {n}", "Time Boost x{n}") ignore trailing ZWSP (verified live); a ZWSP after the first word breaks them at zero width ("Day<ZWSP> 3" renders English). RichText (contains <) keeps suffix-only to avoid breaking tags
         local sp = written:find(" ")
-        if sp and written:sub(sp - 1, sp + 2) ~= ZWSP .. " " then written = written:sub(1, sp - 1) .. ZWSP .. written:sub(sp) end
+        if sp and written:sub(sp - 3, sp - 1) ~= ZWSP then written = written:sub(1, sp - 1) .. ZWSP .. written:sub(sp) end   -- v14.02: ZWSP is 3 bytes; the 3 bytes immediately before the space must be compared - the old sub(sp-1,sp+2) misaligned comparison always failed and re-inserted a ZWSP on every pass (harmless under task.defer, an infinite write loop once the hook went synchronous)
     end
     if written:sub(-3) ~= ZWSP then written ..= ZWSP end   -- v13.92: zero-width suffix (a plain space shifts centered text)
     if t ~= written then
+        applied[d] = written   -- v14.02: set BEFORE writing so the synchronous TextChanged re-entry recognizes our form via applied[d]==t and terminates (setting it after the write left re-entry unable to recover the source)
         local okW = pcall(function() d[prop] = written end)
-        if okW then applied[d] = written end
+        if not okW then applied[d] = nil end
     end
 end
 function GuiTranslator.scanRoot(root, inWorkspace)
@@ -5712,10 +5751,10 @@ function GuiTranslator.scanRoot(root, inWorkspace)
 end
 function GuiTranslator.scan()
     local now = os.clock()
-    if now - GuiTranslator.lastScan < 0.4 then return end
+    if now - GuiTranslator.lastScan < 1.0 then return end   -- v14.01: 0.4s throttle let DescendantAdded bursts re-scan PlayerGui ~2.5x/s; 1.0s (hooks handle per-label updates instantly now, scans are just catch-up)
     GuiTranslator.lastScan = now
     GuiTranslator.scanRoot(LocalPlayer:FindFirstChild("PlayerGui"), false)
-    if now - GuiTranslator.lastWsScan >= 5 then
+    if now - GuiTranslator.lastWsScan >= 20 then   -- v14.01: workspace GetDescendants every 5s was a major lag source in this place; signs/leaderboards change rarely, 20s catch-up is plenty
         GuiTranslator.lastWsScan = now
         GuiTranslator.scanRoot(workspace, true)   -- v13.91: signs/leaderboards/overheads live in Workspace (SurfaceGui/BillboardGui)
     end
@@ -5738,7 +5777,7 @@ function GuiTranslator.Start()
     GuiTranslator.loadCache()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     if pg then pg.DescendantAdded:Connect(function() GuiTranslator.scan() end) end
-    workspace.DescendantAdded:Connect(function() GuiTranslator.scan() end)   -- v13.91: new signs/overheads
+    -- v14.01: workspace.DescendantAdded deliberately NOT connected - it fires for every leaf/effect/pet spawn and forced constant scan pressure; the 20s workspace catch-up scan covers signs/overheads
     task.spawn(function()
         while GuiTranslator.alive() do
             GuiTranslator.scan()
@@ -5854,4 +5893,4 @@ task.spawn(function()
         notify("Dictionary failed to load")
     end
 end)
-log("v13.99 loaded (hint reader: " .. (CONFIG.Hint.Enabled and "on" or "off") .. ", TZ spam: " .. (CONFIG.TzSpam.Enabled and "on" or "off") .. ", count model: %s, Lily mode: %s, gate %s, survival %s), waiting for dictionary", CONFIG.Handover.CountModel.Enabled and "on" or "off", CONFIG.Lily.Enabled and CONFIG.Lily.Mode or "off", CONFIG.Gate and CONFIG.Gate.Enabled and tostring(CONFIG.Gate.MinValid) or "off", CONFIG.Survival and CONFIG.Survival.Enabled and ("<=" .. tostring(CONFIG.Survival.AtHearts) .. " hearts") or "off")
+log("v14.02 loaded (hint reader: " .. (CONFIG.Hint.Enabled and "on" or "off") .. ", TZ spam: " .. (CONFIG.TzSpam.Enabled and "on" or "off") .. ", count model: %s, Lily mode: %s, gate %s, survival %s), waiting for dictionary", CONFIG.Handover.CountModel.Enabled and "on" or "off", CONFIG.Lily.Enabled and CONFIG.Lily.Mode or "off", CONFIG.Gate and CONFIG.Gate.Enabled and tostring(CONFIG.Gate.MinValid) or "off", CONFIG.Survival and CONFIG.Survival.Enabled and ("<=" .. tostring(CONFIG.Survival.AtHearts) .. " hearts") or "off")
