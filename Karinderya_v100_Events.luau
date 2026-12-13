@@ -52,6 +52,11 @@
 -- v145 (user report: auto ampao collection in ampao rain wont collect properly): FastSweep diagnosed. Root causes: (1) the in-place retry checked for the sync refusal only 0.15s after firing - shorter than a ping round trip, so at >150ms ping the retry almost never triggered and the sweep hopped away still unsynced; (2) session-35 tuning had cut Rain settle to 0.08s/max 0.3s, confirm to 0.2s and sync-guard backoff to 0.12s, all under the server position-sync window after map-wide teleports; (3) FastSweep retried at most once in place (classic pickup loops). Fix: Rain settle/max/confirm restored (0.25/0.8/0.6); FastSweep now runs a 4-attempt in-place loop per target - fire target+cluster, poll a ping-scaled window (clamp ping*2+0.25, 0.45-1.0s) for consume/reward/rejection with early-out on success, grow backoff per attempt (max(Backoff,0.2)+Extra()+0.12*attempt, extra half-settle from attempt 2). Tries/parking kept (only full failed cycles count; a paid target resets tries). stats.adminRain.rejected counts detected sync refusals. NOT live-verified (Real MCP disconnected at patch time; no rain active) - verify on next rain: paid should climb and rejected stay low relative to paid.
 -- v146 (user report: angpao rain collection STILL busted after v140-v145 FastSweep iterations - "teleports to random positions, collects little"): FastSweep DELETED. Its 4-attempt loop burned up to ~3-5s per gift (0.45-1.0s poll windows + growing backoffs between tries) and hopped between the oldest refused gifts, so bursts despawned mid-queue; it also captured rewardTick AFTER firing (a fast reward was missed). Rain pickup now runs the EXACT algorithm of the proven map-angpao collector (angpaoLoop pickup): teleport (calm.Land, unchanged) -> 0.05s -> fire target+cluster -> resend every ResendGap (0.2s) until Removed/Reward or a per-gift AttemptSeconds (2.5s) deadline, sync-guard refusals waited out with Backoff+Extra and never consuming the deadline early-exit. The game's own GiftRainController loop fires Collect every 0.4s the whole time we stand within 6 studs, so our resends stack on top of its resends and a send lands as soon as the server copy syncs (~0.2-0.5s after the hop) whether the refusal is notified or silent. Failed cycle parks the gift RepickDelay (2.5s, rain-appropriate) instead of SkipSeconds. Oldest-Landed-first order kept (despawn urgency). Both rains share this pickup now (Gift Rain config gains the same ResendGap/AttemptSeconds/RepickDelay). settleTime/refireWindow/FastSweep removed. Live-verified part (Real, place v560, ping 37ms): script loads with zero console problems; Rain.Start/Stop + GetGifts sync clean (0 gifts, no rain active); the UNCHANGED map collector live-cleared all 15 map angpaos in the same session (AngpaoLocal 15->0, GetAngpaos 15->0) - the algorithm this pickup now mirrors. A standalone cadence harness against map angpaos was blocked (no respawns within 25s after the sweep, server list empty) and no real rain was active at patch time - on the next rain watch stats.adminRain collected climb vs rejected/skipped.
 -- v147 (user report: 60 angpaos land at once and despawn after a while, next 60 fire - v146 still cant collect it all): THROUGHPUT rebuild. Measured live (Real, place v618, ping 33ms, isolated hops vs map angpaos, game loop stacking as in rain): teleport->consume is 0.11-0.27s (median ~0.13s), usually on the FIRST send at +0.05s, independent of hop distance (17-220 studs). So per-hop sync is NOT the bottleneck at sane ping; v146's costs were (a) exiting the instant the single target was consumed, abandoning cluster neighbours mid-round and paying a fresh hop back for them, (b) oldest-first zigzag paying one hop per gift even when stands cover several, and (c) the rejection branch waiting Backoff+Extra() per refused send - during constant teleports Extra pins at its 0.35 cap, taxing ~0.47s per refusal. Fix: (1) greedy stand selection - candidates are every landed gift plus midpoints of pairs 10.5-21 studs apart; pick the stand covering the most landed gifts within ClusterRadius (ties: oldest member, then nearest); (2) pickupStand resends the whole covered set every ResendGap until all consumed or no consumption for StallSeconds (0.7s), hard-capped by AttemptSeconds per stand; (3) ResendGap 0.2 -> 0.12 and the rejection wait drops Extra() (0.05s breather only - dense resends land the moment sync catches up; rejection is counted in stats.rejected but no longer taxes the sweep); (4) first fire after one frame instead of 0.05s; (5) cluster cap margin 3 -> 1.5 studs (effective 10.5 of the 12-stud server reach; map collector fires at 11 live), configs 9 -> 11; (6) stats gain hops (stands visited) and covered (gifts collected from shared stands) so rate per batch is measurable: target is ~60/batch inside one despawn window at ~0.15s/hop single-coverage and far less with coverage. Leftover covered gifts at stall/deadline are parked RepickDelay. Verified live pre-patch: hop-latency measurement above + v618 GiftRainController still resends Collect every 0.4s in-radius; rain itself not active at patch time - verify on next rain via stats.adminRain collected/hops/skipped.
+-- v148 (live rain watch on v618, user account JecSkies): fresh 60-batch observed end-to-end. Despawn TTL ~15-20s per gift from LandAt (server list decayed 54->0 in ~15s of polling while collector was stopped); next shot ~20s later (60 flying again). v147 cadence confirmed fast in situ (36 hops in ~5s ≈ 0.14s/hop, rejected=0 - no sync refusals notified at 33ms ping) but only 12 Reward events counted: stands exited too fast for stall (0.7s) to explain most hops, so exits were mostly all-covered-gone - yet Rewards lagged removals (12 rewards vs 6 server-list removals at first poll), i.e. Reward/Removed/list-sync streams disagree in timing and the old stats cannot distinguish consumed vs despawned vs sync-dropped. Collector then stopped (log start->stop pairs all session; code inspection shows NO autonomous stop path - WindUI sync is change-gated/idempotent and StopAll callers are user buttons only - consistent with a UI toggle click while the toggle visual was synced ON from an API start; left as-is, toggle the feature from its own switch). Fixes: outcome instrumentation (removedEvent vs syncDropped in removeId, standConsumed + stallExits per stand) to settle consumed-vs-despawned next rain; pair-midpoint stand candidates REMOVED (borderline 10.6-stud stands invite silent refusals; two certain 0.14s singles beat one doubtful double); cluster cap margin 1.5 -> 2.0 (effective 10.0 of the 12-stud reach). Rain precedence over the goblin fight (eventLock) unchanged and re-verified in code.
+-- v149 (user: goblin event - did you watch it, can you improve the fight now): watched-account data + v630 controller/config readout (no live wave at patch time - wave had just ended; stats.xmas from the user's own fight retained in-session). User holds a TIER-3 cane (Transformed, CaneOrbit 3, SnowPistol drones) but equipCane labelled tier==2 only as V2 and every V2 behaviour was gated on weaponTier == 2: tier-3 got NO CandyCaneTwirl keepalive and box positioning by accident. Verified from MeleeWeaponConfig.CandyCane (v630): twirl action fires for all tiers (CandyCane module onAction; V3 branch gates on Inspect.SpamCooldown 0.25 only); V2 Inspect.Seconds 3.8 + Attack Range45/Every0.5; V3 Inspect.Seconds 3.15 + Drones Range45/Every0.4/Count2. Direct fast swings (user fight: 97 swings, 88 accepted at tuned 0.136s, ~7.3 hit msgs/swing, maxBox 17, rings: 0-10 partial 50%, 10-20 partial 26%, >20 closed) already outperform orbit cadence, so positioning stays box-mode for every tier and twirl/drones become ADDITIVE damage on top. Fixes: (1) equipCane tiers by tonumber(CaneTier): 3 -> "V3 (twirl+drones)", 2 -> V2 label, else V1; twirl keepalive for tier>=2 with per-tier window (3.15s V3 / 3.8s V2, refire at window-0.5, >=1s between sends, stats.xmas.twirls); (2) planSpot recomputed at 10Hz instead of every 0.03s tick (at 150 goblins it was ~120k box checks/tick - the tick-level cost, not swing cadence, is the big-wave lag source) with hysteresis adoption: a new stand replaces the adopted one only if it beats the CURRENT spot score by >=1 or current spot covers nothing (or plan is >0.5s old) - stops facing-flip thrash between equal spots while the goblin stream walks through the box; (3) tier==2 radius-mode positioning + face-nearest branch removed (box mode for all tiers, see above). Resend/swing tuner, HitDelays and learn-ring targeting unchanged (measured working). NOT live-verified against a wave (none active at patch) - verify next invasion: status should read V3 (twirl+drones), twirls climbing, confirmed/swings staying >80%.
+-- v150 (user: swinging should hit as many goblins at once as possible, and the V3 cane's long-range shooting should be maximized too - did you do it right?): NO - v149 only added twirl/drones; the V3 GUNS were never fired. Verified from CandyCaneV3/MeleeWeapon (v630): with GunsOut (tier3 Transformed) Tool.Activated does NOT melee-swing (MeleeWeapon handler skips when GunsOut) - CandyCaneV3 handler turns the character toward Mouse.Hit, alternates SnowPistolLeft/Right, and ThrowWeapon.fireOwn("SnowPistol", speed 170, cooldown 0.45s client gate, maxDistance 200) launches a projectile; ProtectXmasConfig.SplashWeapons.SnowPistol {Radius 7, MaxTargets 5} + WeaponMultiplier SnowPistol 2 mean each impact damages up to 5 goblins within 7 studs for 2 each. Fix: in the fight loop, tier>=3 + GunsOut additionally fires tool:Activate() on its own 0.45s timer (game-gated, alternating guns handled natively), aimed via the shared aimState Mouse.Hit spoof at the densest predicted cluster (per-goblin positions led by sampled run direction x WalkSpeed 10 x travel time at projectile speed 170, splash centre maximizing goblins within SplashRadius 7, range capped ShootRange 160). Fully independent of the melee swing remote/cooldown, so pistol splash + twirl drones + direct box swings all stack. stats.xmas.shots counts pistol fires. Live-verified pre-patch: twirl-period check on the held tier-3 tool (TwirlAt updates), V3 handler/config read from decompiled CandyCaneV3/MeleeWeapon/ThrowWeaponConfig; shooting damage itself needs a live wave to confirm splash counts - verify next invasion via shots + alive/kill rate vs v149 baseline (88/97 swings accepted).
+-- v151 (user: it should be reliable for anyone with a V1, V2 or V3 cane): tier handling audited end-to-end for all three tiers + no-cane fallback. (1) equipCane always tiers by tonumber(CaneTier) - the PreferCaneV2 gate is dropped (kept in config for compatibility; with a single CandyCane tool there is nothing to prefer between, and the gate silently disabled twirl/shoot for V2/V3 owners who had it off). (2) Tier is re-read EVERY loop tick from the held tool (transform/upgrade changes CaneTier/GunsOut in-hand; weaponTier/weaponLabel follow immediately instead of staying stale until re-equip). (3) Twirl keepalive now covers tier 1 too: the game's twirl action fires for every tier (CandyCane module onAction; V1 branch gates on twirl.Cooldown 2s + TwirlAt age vs twirl.Seconds 1.2) - windows: V3 3.15s / V2 3.8s refire at window-0.5 with >=1s spacing, V1 1.2s refire at window with >=2s spacing, all via the same TwirlAt-age check + stats.xmas.twirls. (4) Everything else already tier-agnostic and verified: box-mode planSpot + direct RunawaySwing/Hit (CandyCane x2 multiplier all tiers; learn-ring targeting self-calibrates per user from unknown rings; HitDelays auto-fallback 0.35->0.2->0->native), pistol block gated tier>=3+GunsOut read live per shot, no-cane fallback list unchanged (tier 0, melee only, x1 damage). Known edge, unchanged by design: native-fallback Activate() on a GunsOut V3 fires pistols instead of a melee swing (game handler behaviour) - harmless because the v150 aimed shoot block already covers pistol fire on its own timer. NOT live-verified vs a wave (none active at patch) - next invasion: status label must match the cane actually held (V1/V2/V3), twirls climbing for every tier.
+-- v152 (user clarification: V1-only -> use V1, V2 -> use V2, V3 -> use V3): equip now scans ALL owned CandyCane tools (character + Backpack) and equips the HIGHEST CaneTier (held wins ties), instead of the first cane found by name - so a player owning several cane tools always fights with the best cane they have, and a V1-only player automatically gets the plain V1 path (direct swings + V1 twirl, no guns/orbit gating).
 -- Verified from the game's own scripts:
 --   RollWorker:InvokeServer("Roll")      -> ok, message, nextCost     ("GetCost" -> ok, message, cost)
 --   GetWaitingWorkers:InvokeServer()     -> plot, candidates[], hiredRoles{}, version
@@ -452,7 +457,7 @@ local CONFIG = {
         Xmas = {                   -- Protect the Christmas Tree: Candy Cane against the goblins
             Enabled = true,        -- session 24: on by default so the fight starts by itself and takes the character the moment goblins spawn (movement priority -1: only the Ang Pao Rain outranks it)
             WeaponName = "CandyCane", -- Backpack tool name, also the weapon key the game sends with every swing
-            PreferCaneV2 = true,     -- v103: CandyCane with CaneTier==2 attribute (the game's own marker) uses V2 mode: server-driven orbit attacks (Range 45, every 0.5s) kept alive by re-firing CandyCaneTwirl when the tool's TwirlAt lapses (Inspect 3.8s); V1 cane (tier 1) uses the normal swing path
+            PreferCaneV2 = true,     -- v151: legacy field, no longer gates anything - cane tier is always auto-detected from CaneTier (V1/V2/V3 twirl windows + V3 guns, see the fight loop)
             Method = "auto",       -- auto = direct swing + hit messages, falls back to the game's own swing; fast = direct only; native = game's own swing only
             Region = "learn",      -- learn = hit goblins at any distance and learn from their HP which distances the server accepts, stand at the tree;
                                    -- game = the game's 8x6x10 box in front of you; radius = hit everything within Reach (unverified on the server)
@@ -466,6 +471,10 @@ local CONFIG = {
             VerdictSample = 6,     -- swings judged per tuner step
             HitDelays = {0.35, 0.2, 0}, -- seconds between the swing message and the hit messages; Auto tries them in this order (0.35 = the game's own SwingLandAt)
             NativeInterval = 0.1,  -- how often the game's own swing is requested (the game ignores a request while a swing plays)
+            ShootV3 = true,        -- v150: tier>=3 GunsOut - also fire the SnowPistol guns (native Activate, Mouse.Hit-aimed, splash) on their own cooldown
+            ShootInterval = 0.45,  -- v150: SnowPistol cooldown (ThrowWeaponConfig.SnowPistol.cooldown; the game also gates internally)
+            ShootRange = 160,      -- v150: max distance to a pistol target cluster (projectile maxDistance is 200)
+            SplashRadius = 7,      -- v150: ProtectXmasConfig.SplashWeapons.SnowPistol.Radius
             Reach = 10,            -- radius mode only
             MaxHitsPerSwing = 60,  -- goblins hit per swing (most useful first)
             FollowSpeed = 60,      -- session 25: lock-step follow speed (studs/s) while moving along with the followed goblin; no teleport hopping
@@ -10225,7 +10234,7 @@ do
         return bestI
     end
 
-    stats.xmas = {status = "idle", swings = 0, hitMsgs = 0, confirmed = 0, rejected = 0, jumps = 0, fights = 0, alive = 0,
+    stats.xmas = {status = "idle", swings = 0, hitMsgs = 0, confirmed = 0, rejected = 0, jumps = 0, fights = 0, alive = 0, twirls = 0, shots = 0,
         boxNow = 0, maxBox = 0, interval = 0.5, path = "-", hitDelay = 0, last = "", rings = {}}
     for i = 1, #XC.Rings + 1 do
         stats.xmas.rings[i] = {n = 0, k = 0}
@@ -10505,12 +10514,41 @@ do
         return nil
     end
 
-    -- v103: CandyCane V2 (CaneTier==2, the marker the game's CandyCane module checks) first when PreferCaneV2, then V1 cane, then the best owned melee. Previously a missing cane meant no fight at all.
+    -- v103/v149: CandyCane by CaneTier (the marker the game's CandyCane module checks), then the best owned melee. Previously a missing cane meant no fight at all.
     local function equipCane(character, humanoid)
-        local cane = findToolAnywhere(XC.WeaponName)
+        -- v152: highest-tier owned cane wins (scan character + Backpack; held wins ties) - V1-only players get V1, V2 owners V2, V3 owners V3, regardless of which cane is currently held or first in the Backpack.
+        local cane = nil
+        do
+            local bestTier = -1
+            local function consider(t)
+                if t and t:IsA("Tool") then
+                    local ct = tonumber(t:GetAttribute("CaneTier")) or 1
+                    if ct > bestTier then
+                        bestTier = ct
+                        cane = t
+                    end
+                end
+            end
+            if character then
+                consider(character:FindFirstChild(XC.WeaponName))
+            end
+            local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+            if backpack then
+                for _, t in ipairs(backpack:GetChildren()) do
+                    if t.Name == XC.WeaponName then
+                        consider(t)
+                    end
+                end
+            end
+        end
         local tool, key, tier, label = cane, XC.WeaponName, 1, XC.WeaponName .. " V1"
-        if cane and XC.PreferCaneV2 ~= false and cane:GetAttribute("CaneTier") == 2 then
-            tier, label = 2, XC.WeaponName .. " V2 (orbit)"
+        if cane then -- v151: tier always from CaneTier (PreferCaneV2 kept for config compat; a single cane tool leaves nothing to prefer between)
+            local ct = tonumber(cane:GetAttribute("CaneTier")) or 1
+            if ct >= 3 then
+                tier, label = 3, XC.WeaponName .. " V3 (twirl+drones)"
+            elseif ct == 2 then
+                tier, label = 2, XC.WeaponName .. " V2 (orbit)"
+            end
         end
         if not tool then
             for _, name in ipairs({"GoldenPan", "VIPPan", "DevPan", "GoldenSpatula", "Pan", "Spatula"}) do
@@ -10719,11 +10757,14 @@ do
         local haveLock, origin, tool = false, nil, nil
         local emptySince = nil
         local nextSwing, settleUntil = 0, 0
+        local nextShoot = 0 -- v150: SnowPistol timer (independent of the swing timer)
         -- session 25: lock-step follow state (replaces the teleport planner + tree post)
         local followTarget = nil        -- goblin model being followed
         local followDir = nil           -- its last run direction (horizontal unit Vector3)
         local followSince = 0
         local lastStepAt = os.clock()
+        local planBest, planAt, planAdoptedAt = nil, 0, 0  -- v149: adopted stand spot + last planSpot time + adoption time (10Hz recompute with hysteresis)
+        local lastTwirlSent = 0          -- v149: twirl keepalive send spacing
         local lastFollowPos = setmetatable({}, {__mode = "k"}) -- model -> {pos, at}, for run-direction sampling
 
         local function finishFight() -- the one cleanup path: used when the goblins are gone and when the feature stops
@@ -10798,9 +10839,10 @@ do
                 haveLock = true
                 origin = root.CFrame
                 S.fights += 1
-                nextSwing, settleUntil = 0, 0
+                nextSwing, settleUntil, nextShoot = 0, 0, 0
                 followTarget, followDir = nil, nil
                 followSince, lastStepAt = 0, os.clock()
+                planBest, planAt, planAdoptedAt, lastTwirlSent = nil, 0, 0, 0 -- v149
                 if not active() then
                     break
                 end
@@ -10818,12 +10860,27 @@ do
                 end
             end
 
-            -- v103: keep CandyCane V2's Inspect/orbit attack alive. The game tracks it via the tool's TwirlAt attribute (server time); re-fire the twirl remote when it lapses (Inspect.Seconds = 3.8 in MeleeWeaponConfig). Orbit hits (Range 45, Every 0.5s) are server-driven from there - positioning below keeps goblins inside that range.
-            if weaponTier == 2 and tool and tool.Parent == character then
+            -- v151: re-read cane tier every tick - transform/upgrade changes CaneTier (and GunsOut) in-hand, and the twirl/shoot gates below must track the tool actually held (V1/V2/V3 alike), not the tier captured at equip time.
+            if tool and tool.Name == XC.WeaponName then
+                local ct = tonumber(tool:GetAttribute("CaneTier")) or weaponTier
+                if ct ~= weaponTier then
+                    weaponTier = ct
+                    weaponLabel = (ct >= 3 and XC.WeaponName .. " V3 (twirl+drones)") or (ct == 2 and XC.WeaponName .. " V2 (orbit)") or (XC.WeaponName .. " V1")
+                end
+            end
+            -- v103/v149/v151: keep the cane's twirl/Inspect attack alive for EVERY tier (the game's twirl action fires for V1/V2/V3 alike - CandyCane module onAction; server sets the tool's TwirlAt on accepted twirls). Windows from MeleeWeaponConfig.CandyCane: V3 Inspect.Seconds 3.15 (drones Range45/Every0.4 above it), V2 3.8 (orbit Attack Range45/Every0.5), V1 twirl.Seconds 1.2 (spin, local Cooldown 2s). Refire by TwirlAt age (V2/V3 at window-0.5 with >=1s spacing; V1 at window with >=2s spacing, matching the game's own gates) so an ignored refire cannot spam the remote. ADDITIVE server damage on top of our direct swings; positioning stays box-mode (see planSpot call below).
+            if tool and tool.Parent == character then
+                local twWindow = (weaponTier >= 3 and 3.15) or (weaponTier == 2 and 3.8) or 1.2
+                local twAgeLimit = weaponTier >= 2 and (twWindow - 0.5) or twWindow
+                local twGap = weaponTier >= 2 and 1 or 2
                 local tw = tool:GetAttribute("TwirlAt")
-                if type(tw) ~= "number" or Workspace:GetServerTimeNow() - tw > 3.8 then
+                if os.clock() - lastTwirlSent >= twGap
+                    and (type(tw) ~= "number" or Workspace:GetServerTimeNow() - tw > twAgeLimit) then
                     twirlRemote = twirlRemote or Remotes:FindFirstChild("CandyCaneTwirl")
-                    if twirlRemote then pcall(function() twirlRemote:FireServer() end) end
+                    if twirlRemote and pcall(function() twirlRemote:FireServer() end) then
+                        lastTwirlSent = os.clock()
+                        S.twirls = (S.twirls or 0) + 1
+                    end
                 end
             end
 
@@ -10860,25 +10917,24 @@ do
                 curDirX, curDirZ = followDir.X, followDir.Z
             end
             local cur = {x = root.Position.X, y = root.Position.Y, z = root.Position.Z, dx = curDirX, dz = curDirZ}
-            local best = planSpot(goblins, cur, {mode = (weaponTier == 2) and "radius" or "game", reach = 45, maxAnchors = 60})
+            -- v149: planSpot at 10Hz with hysteresis adoption (box mode for every tier: direct
+            -- swings at the tuned ~0.14s cadence out-damage the 0.4-0.5s orbit/drone ticks, and
+            -- twirl above adds those on top). Recomputing every 0.03s tick cost ~120k box checks
+            -- per call at 150 goblins and flipped facing between equal spots (whiffed swings);
+            -- now a new candidate replaces the adopted stand only when it beats the CURRENT
+            -- spot's score by >= 1 goblin-weight, the current spot covers nothing, or the plan
+            -- is older than 0.5s. Between recomputes we keep stepping to the adopted stand.
+            if not planBest or now - planAt >= 0.1 then
+                local cand, curScore, curCount = planSpot(goblins, cur, {mode = "game", maxAnchors = 60})
+                if cand and (not planBest or curCount <= 0 or cand.score >= curScore + 1 or now - planAdoptedAt >= 0.5) then
+                    planBest = cand
+                    planAdoptedAt = now
+                end
+                planAt = now
+            end
+            local best = planBest
             if best then
                 local faceDx, faceDz = best.dx, best.dz
-                if weaponTier == 2 then
-                    local nd, nx, nz = math.huge, nil, nil
-                    for _, o in ipairs(goblins) do
-                        local d2 = (o.x - best.px) ^ 2 + (o.z - best.pz) ^ 2
-                        if d2 < nd then
-                            nd, nx, nz = d2, o.x, o.z
-                        end
-                    end
-                    if nx then
-                        local fx, fz = nx - best.px, nz - best.pz
-                        local fm = math.sqrt(fx * fx + fz * fz)
-                        if fm > 0.1 then
-                            faceDx, faceDz = fx / fm, fz / fm
-                        end
-                    end
-                end
                 followDir = Vector3.new(faceDx, 0, faceDz)
                 local stand = Vector3.new(best.px, best.py, best.pz)
                 local facePoint = Vector3.new(best.px + faceDx * 10, best.py, best.pz + faceDz * 10)
@@ -10918,9 +10974,59 @@ do
                     swingOnce(run, r, tool, targets)
                 end
             end
+            -- v150: V3 SnowPistol guns (tier>=3, GunsOut). The game's own Activated handler aims at
+            -- Mouse.Hit, alternates pistols, and ThrowWeapon-fireOwns a 170-stud/s projectile on a
+            -- 0.45s gate; server splash damages up to 5 goblins within 7 studs of impact. Aim
+            -- (shared aimState Mouse.Hit spoof) at the densest splash centre among predicted
+            -- goblin positions (sampled run direction x WalkSpeed 10 x projectile travel time).
+            -- Independent of the swing cooldown above - both damage streams stack.
+            if XC.ShootV3 ~= false and weaponTier >= 3 and tool and tool.Parent == character
+                and tool:GetAttribute("GunsOut") == true and now >= nextShoot then
+                local preds = {}
+                for i = 1, #goblins do
+                    local g = goblins[i]
+                    local dx, dy, dz = g.x - root.Position.X, g.y - root.Position.Y, g.z - root.Position.Z
+                    local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if dist <= (XC.ShootRange or 160) then
+                        local travel = dist / 170
+                        local lead = (g.dirx and 10 * travel) or 0
+                        preds[#preds + 1] = {x = g.x + (g.dirx or 0) * lead, y = g.y, z = g.z + (g.dirz or 0) * lead}
+                    end
+                end
+                local bestAim, bestN = nil, 0
+                local splashR = XC.SplashRadius or 7
+                for i = 1, #preds do
+                    local c = preds[i]
+                    local n = 0
+                    for j = 1, #preds do
+                        local o = preds[j]
+                        local ex, ey, ez = o.x - c.x, o.y - c.y, o.z - c.z
+                        if ex * ex + ey * ey + ez * ez <= splashR * splashR then
+                            n += 1
+                        end
+                    end
+                    if n > bestN then
+                        bestN = n
+                        bestAim = c
+                    end
+                end
+                if bestAim then
+                    nextShoot = now + (XC.ShootInterval or 0.45)
+                    local hooked = installMouseHook()
+                    if hooked then
+                        aimState.point = Vector3.new(bestAim.x, bestAim.y, bestAim.z)
+                    end
+                    if pcall(function() tool:Activate() end) then
+                        S.shots = (S.shots or 0) + 1
+                    end
+                    if hooked then
+                        aimState.point = nil
+                    end
+                end
+            end
             if now - (S._statusAt or 0) >= 0.25 then   -- throttled: this loop ticks every 0.03s; the UI label does not need 33 formats/s
                 S._statusAt = now
-                S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs", weaponLabel, S.alive, S.boxNow, S.path, S.interval)   -- v103: weapon shown in status
+                S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)   -- v103: weapon shown in status; v150: pistol shots
             end
             task.wait(0.03)
         end
@@ -11072,8 +11178,8 @@ api.AdminAbuse = (function()
     local Modules = ReplicatedStorage:FindFirstChild("Modules")
     local module = {Rain = {}, Gift = {}, Piso = {}, ShopDeals = {}, MerchantDeals = {}}
 
-    stats.adminRain = {collected = 0, skipped = 0, rejected = 0, hops = 0, waiting = 0, status = "idle"}
-    stats.adminGift = {collected = 0, skipped = 0, rejected = 0, hops = 0, confirmed = 0, waiting = 0, status = "idle"}
+    stats.adminRain = {collected = 0, skipped = 0, rejected = 0, hops = 0, standConsumed = 0, stallExits = 0, removedEvent = 0, syncDropped = 0, waiting = 0, status = "idle"}
+    stats.adminGift = {collected = 0, skipped = 0, rejected = 0, hops = 0, standConsumed = 0, stallExits = 0, removedEvent = 0, syncDropped = 0, confirmed = 0, waiting = 0, status = "idle"}
     stats.adminPiso = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminShop = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminMerchant = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
@@ -11169,7 +11275,7 @@ api.AdminAbuse = (function()
             if type(cfg.PickupRadius) == "number" then
                 -- the server accepts PickupRadius + ServerPickupSlack; keep 3 studs of margin for the stand offset
                 local reach = cfg.PickupRadius + (type(cfg.ServerPickupSlack) == "number" and cfg.ServerPickupSlack or 0)
-                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 1.5)) -- v147: margin 3 -> 1.5 (effective 10.5 of 12; map collector fires at 11 live)
+                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 2)) -- v148: margin 1.5 -> 2 (effective 10.0 of 12: keeps covered neighbours inside server reach despite sync lag)
             end
         end
 
@@ -11194,14 +11300,26 @@ api.AdminAbuse = (function()
             giftCount += 1
         end
 
-        local function removeId(id)
+        -- v148 instrumentation: S.removedEvent counts gifts dropped by server Removed events
+        -- (consumed OR despawned - server sends the same event for both), S.syncDropped counts
+        -- gifts dropped by GetGifts sync (server list no longer has them: consumed/despawned
+        -- whose Removed we missed or that expired between syncs). collected (Reward events)
+        -- vs standConsumed (covered gifts absent at stand exit) vs removedEvent/syncDropped
+        -- together show next rain whether stands actually consume or gifts just despawn.
+        local function removeId(id, bySync)
             if gifts[id] then
                 gifts[id] = nil
                 giftCount -= 1
+                if bySync then
+                    S.syncDropped = (S.syncDropped or 0) + 1
+                else
+                    S.removedEvent = (S.removedEvent or 0) + 1
+                end
             end
         end
 
         local function clearAll()
+            S.removedEvent = (S.removedEvent or 0) + giftCount
             table.clear(gifts)
             giftCount = 0
         end
@@ -11226,7 +11344,7 @@ api.AdminAbuse = (function()
                 end
                 for id in pairs(gifts) do
                     if not present[id] then
-                        removeId(id)
+                        removeId(id, true)
                     end
                 end
             end)
@@ -11293,13 +11411,14 @@ api.AdminAbuse = (function()
             return false
         end
 
-        -- v147: greedy stand selection. Candidates are every landed gift's Pos plus the
-        -- midpoint of every pair whose gifts are ClusterRadius..2*ClusterRadius apart (both
-        -- reachable from the midpoint when neither single stand covers both). The winning
-        -- stand covers the most landed gifts; ties go to the set with the oldest member
-        -- (despawn urgency - all members of a 60-drop shot land within ~1.5s of each other,
-        -- so coverage beats fine-grained urgency), then to the nearest stand. Returns
-        -- (centerPos, coveredGifts) or nil when nothing has landed.
+        -- v147/v148: greedy stand selection. Candidates are every landed gift's Pos (v148
+        -- dropped pair-midpoint candidates: midpoint stands put both gifts at the very edge
+        -- of the 12-stud server reach where silent refusals cluster, and at ~0.14s/hop two
+        -- certain single hops beat one borderline double). The winning stand covers the most
+        -- landed gifts; ties go to the set with the oldest member (despawn urgency - all
+        -- members of a 60-drop shot land within ~1.5s of each other, so coverage beats
+        -- fine-grained urgency), then to the nearest stand. Returns (centerPos,
+        -- coveredGifts) or nil when nothing has landed.
         local function bestStand(fromPos)
             local serverNow = Workspace:GetServerTimeNow()
             local clock = os.clock()
@@ -11315,14 +11434,6 @@ api.AdminAbuse = (function()
             local candidates = {}
             for _, gift in ipairs(landed) do
                 candidates[#candidates + 1] = gift.Pos
-            end
-            for i = 1, #landed do
-                for j = i + 1, #landed do
-                    local dist = (landed[j].Pos - landed[i].Pos).Magnitude
-                    if dist > clusterRadius and dist <= 2 * clusterRadius then
-                        candidates[#candidates + 1] = (landed[i].Pos + landed[j].Pos) * 0.5
-                    end
-                end
             end
             local bestPos, bestSet, bestCount, bestOldest, bestDist
             for _, pos in ipairs(candidates) do
@@ -11374,8 +11485,10 @@ api.AdminAbuse = (function()
                 end
                 return n
             end
+            local stalled = false
             while present > 0 and running and not isStale() and root.Parent and os.clock() < deadline do
                 if os.clock() - lastProgress >= stall then
+                    stalled = true
                     break -- nothing consumed for a full stall window: hop on, leftover gets parked by session
                 end
                 local tickBefore = rewardTick
@@ -11426,6 +11539,10 @@ api.AdminAbuse = (function()
                 else
                     consumed += 1
                 end
+            end
+            S.standConsumed = (S.standConsumed or 0) + consumed -- v148: covered gifts absent at stand exit (consumed, despawned, or sync-dropped while standing)
+            if stalled then
+                S.stallExits = (S.stallExits or 0) + 1
             end
             return consumed, leftover
         end
