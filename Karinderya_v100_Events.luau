@@ -51,6 +51,7 @@
 -- v144 (user report: on mobile the joystick sometimes disappears, unable to move, touch buttons like inspect vanish): Anti-AFK VirtualUser CaptureController+ClickButton2 hijacks the touch/controller layer on touch-primary devices. Nudge now skips VirtualUser entirely when TouchEnabled and no keyboard (VIM LeftShift tap only); desktop unchanged.
 -- v145 (user report: auto ampao collection in ampao rain wont collect properly): FastSweep diagnosed. Root causes: (1) the in-place retry checked for the sync refusal only 0.15s after firing - shorter than a ping round trip, so at >150ms ping the retry almost never triggered and the sweep hopped away still unsynced; (2) session-35 tuning had cut Rain settle to 0.08s/max 0.3s, confirm to 0.2s and sync-guard backoff to 0.12s, all under the server position-sync window after map-wide teleports; (3) FastSweep retried at most once in place (classic pickup loops). Fix: Rain settle/max/confirm restored (0.25/0.8/0.6); FastSweep now runs a 4-attempt in-place loop per target - fire target+cluster, poll a ping-scaled window (clamp ping*2+0.25, 0.45-1.0s) for consume/reward/rejection with early-out on success, grow backoff per attempt (max(Backoff,0.2)+Extra()+0.12*attempt, extra half-settle from attempt 2). Tries/parking kept (only full failed cycles count; a paid target resets tries). stats.adminRain.rejected counts detected sync refusals. NOT live-verified (Real MCP disconnected at patch time; no rain active) - verify on next rain: paid should climb and rejected stay low relative to paid.
 -- v146 (user report: angpao rain collection STILL busted after v140-v145 FastSweep iterations - "teleports to random positions, collects little"): FastSweep DELETED. Its 4-attempt loop burned up to ~3-5s per gift (0.45-1.0s poll windows + growing backoffs between tries) and hopped between the oldest refused gifts, so bursts despawned mid-queue; it also captured rewardTick AFTER firing (a fast reward was missed). Rain pickup now runs the EXACT algorithm of the proven map-angpao collector (angpaoLoop pickup): teleport (calm.Land, unchanged) -> 0.05s -> fire target+cluster -> resend every ResendGap (0.2s) until Removed/Reward or a per-gift AttemptSeconds (2.5s) deadline, sync-guard refusals waited out with Backoff+Extra and never consuming the deadline early-exit. The game's own GiftRainController loop fires Collect every 0.4s the whole time we stand within 6 studs, so our resends stack on top of its resends and a send lands as soon as the server copy syncs (~0.2-0.5s after the hop) whether the refusal is notified or silent. Failed cycle parks the gift RepickDelay (2.5s, rain-appropriate) instead of SkipSeconds. Oldest-Landed-first order kept (despawn urgency). Both rains share this pickup now (Gift Rain config gains the same ResendGap/AttemptSeconds/RepickDelay). settleTime/refireWindow/FastSweep removed. Live-verified part (Real, place v560, ping 37ms): script loads with zero console problems; Rain.Start/Stop + GetGifts sync clean (0 gifts, no rain active); the UNCHANGED map collector live-cleared all 15 map angpaos in the same session (AngpaoLocal 15->0, GetAngpaos 15->0) - the algorithm this pickup now mirrors. A standalone cadence harness against map angpaos was blocked (no respawns within 25s after the sweep, server list empty) and no real rain was active at patch time - on the next rain watch stats.adminRain collected climb vs rejected/skipped.
+-- v147 (user report: 60 angpaos land at once and despawn after a while, next 60 fire - v146 still cant collect it all): THROUGHPUT rebuild. Measured live (Real, place v618, ping 33ms, isolated hops vs map angpaos, game loop stacking as in rain): teleport->consume is 0.11-0.27s (median ~0.13s), usually on the FIRST send at +0.05s, independent of hop distance (17-220 studs). So per-hop sync is NOT the bottleneck at sane ping; v146's costs were (a) exiting the instant the single target was consumed, abandoning cluster neighbours mid-round and paying a fresh hop back for them, (b) oldest-first zigzag paying one hop per gift even when stands cover several, and (c) the rejection branch waiting Backoff+Extra() per refused send - during constant teleports Extra pins at its 0.35 cap, taxing ~0.47s per refusal. Fix: (1) greedy stand selection - candidates are every landed gift plus midpoints of pairs 10.5-21 studs apart; pick the stand covering the most landed gifts within ClusterRadius (ties: oldest member, then nearest); (2) pickupStand resends the whole covered set every ResendGap until all consumed or no consumption for StallSeconds (0.7s), hard-capped by AttemptSeconds per stand; (3) ResendGap 0.2 -> 0.12 and the rejection wait drops Extra() (0.05s breather only - dense resends land the moment sync catches up; rejection is counted in stats.rejected but no longer taxes the sweep); (4) first fire after one frame instead of 0.05s; (5) cluster cap margin 3 -> 1.5 studs (effective 10.5 of the 12-stud server reach; map collector fires at 11 live), configs 9 -> 11; (6) stats gain hops (stands visited) and covered (gifts collected from shared stands) so rate per batch is measurable: target is ~60/batch inside one despawn window at ~0.15s/hop single-coverage and far less with coverage. Leftover covered gifts at stall/deadline are parked RepickDelay. Verified live pre-patch: hop-latency measurement above + v618 GiftRainController still resends Collect every 0.4s in-radius; rain itself not active at patch time - verify on next rain via stats.adminRain collected/hops/skipped.
 -- Verified from the game's own scripts:
 --   RollWorker:InvokeServer("Roll")      -> ok, message, nextCost     ("GetCost" -> ok, message, cost)
 --   GetWaitingWorkers:InvokeServer()     -> plot, candidates[], hiredRoles{}, version
@@ -483,9 +484,10 @@ local CONFIG = {
         Rain = {
             Enabled = true,
             StandOffset = Vector3.new(0, 3, 0), -- where to stand relative to the ang pao (the server counts a pickup within 6 + 6 slack studs)
-            ClusterRadius = 9,        -- also collect every landed ang pao within this many studs of the stand spot (the game's own reach caps this at 9: radius 6 + slack 6 - 3 studs margin)
-            ResendGap = 0.2,          -- v146: seconds between Collect resends of one gift while standing on it (map-collector cadence; the game's own loop adds its 0.4s resends on top)
-            AttemptSeconds = 2.5,     -- v146: per-gift in-place budget - resend until Removed/Reward or this deadline, then park and move on
+            ClusterRadius = 11,       -- v147: stand coverage radius (effective cap 10.5 = reach 12 - 1.5 margin, see readGameConfig)
+            ResendGap = 0.12,         -- v147: seconds between Collect resend rounds at a stand (measured hop consume ~0.13s; tighter gap only cuts refused-send dead time)
+            StallSeconds = 0.7,       -- v147: leave a stand after this long with no covered gift consumed (leftover covered gifts are parked)
+            AttemptSeconds = 2.5,     -- v147: per-stand hard cap - resend the covered set until consumed/stall or this deadline
             RepickDelay = 2.5,        -- v146: seconds a gift that survived a full attempt is left alone before it may be picked again (was SkipSeconds=15: rain drops despawn)
             MaxSessionSeconds = 4,    -- one collecting turn never holds the movement lock longer than this while the event is NOT live
             ActiveSessionSeconds = 20, -- session 24: while the rain is live one turn sweeps everything that has landed (nothing outranks the rain)
@@ -499,9 +501,10 @@ local CONFIG = {
         Gift = {
             Enabled = true,
             StandOffset = Vector3.new(0, 3, 0),
-            ClusterRadius = 9,        -- session 24: raised to the game's own reach cap (radius 6 + slack 6 - 3 studs margin)
-            ResendGap = 0.2,          -- v146: map-collector resend cadence (shared pickup, see Rain)
-            AttemptSeconds = 2.5,     -- v146: per-gift in-place resend budget before parking it
+            ClusterRadius = 11,       -- v147: shared stand coverage (effective cap 10.5, see Rain)
+            ResendGap = 0.12,         -- v147: shared resend cadence (see Rain)
+            StallSeconds = 0.7,       -- v147: shared stall budget (see Rain)
+            AttemptSeconds = 2.5,     -- v147: per-stand hard cap (see Rain)
             RepickDelay = 2.5,        -- v146: park time after a failed attempt (was SkipSeconds=15)
             MaxSessionSeconds = 4,
             ActiveSessionSeconds = 20, -- session 24: while the sleigh rain is live one turn sweeps everything that has landed
@@ -11069,8 +11072,8 @@ api.AdminAbuse = (function()
     local Modules = ReplicatedStorage:FindFirstChild("Modules")
     local module = {Rain = {}, Gift = {}, Piso = {}, ShopDeals = {}, MerchantDeals = {}}
 
-    stats.adminRain = {collected = 0, skipped = 0, rejected = 0, waiting = 0, status = "idle"}
-    stats.adminGift = {collected = 0, skipped = 0, rejected = 0, confirmed = 0, waiting = 0, status = "idle"}
+    stats.adminRain = {collected = 0, skipped = 0, rejected = 0, hops = 0, waiting = 0, status = "idle"}
+    stats.adminGift = {collected = 0, skipped = 0, rejected = 0, hops = 0, confirmed = 0, waiting = 0, status = "idle"}
     stats.adminPiso = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminShop = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
     stats.adminMerchant = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""}
@@ -11166,7 +11169,7 @@ api.AdminAbuse = (function()
             if type(cfg.PickupRadius) == "number" then
                 -- the server accepts PickupRadius + ServerPickupSlack; keep 3 studs of margin for the stand offset
                 local reach = cfg.PickupRadius + (type(cfg.ServerPickupSlack) == "number" and cfg.ServerPickupSlack or 0)
-                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 3))
+                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 1.5)) -- v147: margin 3 -> 1.5 (effective 10.5 of 12; map collector fires at 11 live)
             end
         end
 
@@ -11278,95 +11281,153 @@ api.AdminAbuse = (function()
             end))
         end
 
-        -- the landed gift that despawns soonest (oldest LandAt, ties broken by distance), not
-        -- parked after a failed attempt. Rain drops land 60 at a time and despawn on a timer,
-        -- so urgency order beats nearest-first chasing.
-        local function oldestLanded(fromPos)
+        -- any landed, non-parked gift? (cheap gate for the loop's idle check)
+        local function anyLanded()
             local serverNow = Workspace:GetServerTimeNow()
             local clock = os.clock()
-            local best, bestLand, bestDist
             for _, gift in pairs(gifts) do
                 if gift.LandAt <= serverNow and gift.skipUntil <= clock then
-                    local dist = (gift.Pos - fromPos).Magnitude
-                    if not best or gift.LandAt < bestLand or (gift.LandAt == bestLand and dist < bestDist) then
-                        best, bestLand, bestDist = gift, gift.LandAt, dist
+                    return true
+                end
+            end
+            return false
+        end
+
+        -- v147: greedy stand selection. Candidates are every landed gift's Pos plus the
+        -- midpoint of every pair whose gifts are ClusterRadius..2*ClusterRadius apart (both
+        -- reachable from the midpoint when neither single stand covers both). The winning
+        -- stand covers the most landed gifts; ties go to the set with the oldest member
+        -- (despawn urgency - all members of a 60-drop shot land within ~1.5s of each other,
+        -- so coverage beats fine-grained urgency), then to the nearest stand. Returns
+        -- (centerPos, coveredGifts) or nil when nothing has landed.
+        local function bestStand(fromPos)
+            local serverNow = Workspace:GetServerTimeNow()
+            local clock = os.clock()
+            local landed = {}
+            for _, gift in pairs(gifts) do
+                if gift.LandAt <= serverNow and gift.skipUntil <= clock then
+                    landed[#landed + 1] = gift
+                end
+            end
+            if #landed == 0 then
+                return nil
+            end
+            local candidates = {}
+            for _, gift in ipairs(landed) do
+                candidates[#candidates + 1] = gift.Pos
+            end
+            for i = 1, #landed do
+                for j = i + 1, #landed do
+                    local dist = (landed[j].Pos - landed[i].Pos).Magnitude
+                    if dist > clusterRadius and dist <= 2 * clusterRadius then
+                        candidates[#candidates + 1] = (landed[i].Pos + landed[j].Pos) * 0.5
                     end
                 end
             end
-            return best
+            local bestPos, bestSet, bestCount, bestOldest, bestDist
+            for _, pos in ipairs(candidates) do
+                local set, oldest = {}, math.huge
+                for _, gift in ipairs(landed) do
+                    if (gift.Pos - pos).Magnitude <= clusterRadius then
+                        set[#set + 1] = gift
+                        if gift.LandAt < oldest then
+                            oldest = gift.LandAt
+                        end
+                    end
+                end
+                local dist = (pos - fromPos).Magnitude
+                if not bestPos or #set > bestCount
+                    or (#set == bestCount and (oldest < bestOldest or (oldest == bestOldest and dist < bestDist))) then
+                    bestPos, bestSet, bestCount, bestOldest, bestDist = pos, set, #set, oldest, dist
+                end
+            end
+            return bestPos, bestSet
         end
 
-        -- v146: EXACTLY the map-angpao pickup algorithm (angpaoLoop's pickup, proven live):
-        -- teleport -> 0.05s -> fire target+cluster -> resend every ResendGap until the server
-        -- consumes the gift (Removed) or pays (Reward + grace for Removed to land), bounded by
-        -- a per-gift AttemptSeconds deadline. No blind settle wait and no long confirm polls:
-        -- early sends refuse while the server copy syncs (~0.2-0.5s after the hop), and dense
-        -- resends land one as soon as it does, whether the refusal is notified ("still syncing",
-        -- waited out with Backoff+Extra) or silent. The game's own controller also fires
-        -- Collect every 0.4s while we stand within PickupRadius (6), so both resend streams stack.
-        -- Duplicate sends of a consumed id are credited once (v139 burst test), so resending a
-        -- cluster every gap is safe. True once the server has consumed the gift.
-        local function pickup(root, target)
-            placeKeepingRotation(root, stats.calm.Land(target.Pos + C.StandOffset, root.Parent, target.Pos, 8))
-            task.wait(0.05)
-            local guard, SG = stats.syncGuard, CONFIG.SyncGuard
+        -- v147: sweep ONE stand spot. Teleport (calm.Land, unchanged) -> one frame -> fire the
+        -- whole covered set -> resend every ResendGap until every covered gift is consumed
+        -- (gone from gifts: Removed landed, or the periodic GetGifts sync dropped it after a
+        -- Reward whose Removed was missed), or until no covered gift has been consumed for
+        -- StallSeconds, hard-capped by AttemptSeconds per stand. Returns (consumedCount,
+        -- leftoverGifts). Cadence basis is the map-angpao pickup (v146), re-measured live on
+        -- v618 before this change: teleport->consume ~0.13s median at 33ms ping, usually on
+        -- the first send, distance-independent - so dense resends are the whole game and any
+        -- per-refusal tax is pure loss: a "still syncing" refusal now costs only a 0.05s
+        -- breather (counted in stats.rejected), NOT Backoff+Extra() (Extra pins at its cap
+        -- under constant teleports and taxed ~0.47s per refusal in v146). The game's own
+        -- controller also fires Collect every 0.4s while we stand within PickupRadius (6),
+        -- stacking with our rounds. Duplicate sends of a consumed id credit once (v139).
+        local function pickupStand(root, centerPos, covered)
+            placeKeepingRotation(root, stats.calm.Land(centerPos + C.StandOffset, root.Parent, centerPos, 8))
+            task.wait()
+            local guard = stats.syncGuard
             local deadline = os.clock() + (C.AttemptSeconds or 2.5)
-            while gifts[target.Id] and running and not isStale() and root.Parent and os.clock() < deadline do
-                -- every landed, non-parked gift inside the cluster radius collects from this spot;
-                -- the target itself is always fired (it was picked as not parked by oldestLanded)
-                local standPos = root.Position
-                local serverNow = Workspace:GetServerTimeNow()
-                local clock = os.clock()
-                local ids = {target.Id}
-                for id, gift in pairs(gifts) do
-                    if id ~= target.Id and gift.LandAt <= serverNow and gift.skipUntil <= clock
-                        and (gift.Pos - standPos).Magnitude <= clusterRadius then
-                        ids[#ids + 1] = id
+            local stall = C.StallSeconds or 0.7
+            local lastProgress = os.clock()
+            local present = #covered
+            local function recount()
+                local n = 0
+                for _, gift in ipairs(covered) do
+                    if gifts[gift.Id] then
+                        n += 1
                     end
                 end
-                local tickBefore = rewardTick -- captured BEFORE firing (FastSweep captured it after: a fast reward was missed)
+                return n
+            end
+            while present > 0 and running and not isStale() and root.Parent and os.clock() < deadline do
+                if os.clock() - lastProgress >= stall then
+                    break -- nothing consumed for a full stall window: hop on, leftover gets parked by session
+                end
+                local tickBefore = rewardTick
                 local sentAt = os.clock()
-                for _, id in ipairs(ids) do
-                    remotes.collect:FireServer(id)
+                for _, gift in ipairs(covered) do
+                    if gifts[gift.Id] then
+                        remotes.collect:FireServer(gift.Id)
+                    end
                 end
                 local rejected, paid = false, false
-                local pollEnd = math.min(deadline, sentAt + (C.ResendGap or 0.2))
+                local pollEnd = math.min(deadline, sentAt + (C.ResendGap or 0.12))
                 while os.clock() < pollEnd do
-                    if not gifts[target.Id] then
-                        return true
-                    end
-                    if rewardTick > tickBefore then
-                        paid = true
-                        break
-                    end
                     if not running or isStale() or not root.Parent then
-                        return not gifts[target.Id]
+                        break
                     end
                     if guard.RejectedSince(sentAt) then
                         rejected = true
                         break
                     end
+                    if rewardTick > tickBefore then
+                        paid = true
+                        break -- a covered gift paid: Removed is imminent (or, Gift Rain, follows its roll) - restart the round now
+                    end
+                    if recount() < present then
+                        break -- a covered gift was consumed: start the next round on this frame
+                    end
                     task.wait()
                 end
-                if not gifts[target.Id] then
-                    return true
+                local nowPresent = recount()
+                if nowPresent < present then
+                    present = nowPresent
+                    lastProgress = os.clock()
+                elseif paid then
+                    lastProgress = os.clock() -- paid but not yet Removed: do not let the stall timer abandon this stand
+                end
+                if present == 0 then
+                    break
                 end
                 if rejected or guard.RejectedSince(sentAt) then
                     S.rejected = (S.rejected or 0) + 1
-                    task.wait(SG.Backoff + guard.Extra()) -- "Movement is still syncing": wait it out, resend
-                elseif paid then
-                    -- a Reward landed (the target's, or a cluster neighbour's): give Removed a
-                    -- short grace to drop the target; if it does not, keep resending the target
-                    local grace = os.clock() + 0.35
-                    while gifts[target.Id] and running and os.clock() < grace do
-                        task.wait()
-                    end
-                    if not gifts[target.Id] then
-                        return true
-                    end
+                    task.wait(0.05) -- sync refusal: breather only (v147: no Backoff+Extra tax, see header)
                 end
             end
-            return not gifts[target.Id]
+            local consumed, leftover = 0, {}
+            for _, gift in ipairs(covered) do
+                if gifts[gift.Id] then
+                    leftover[#leftover + 1] = gift
+                else
+                    consumed += 1
+                end
+            end
+            return consumed, leftover
         end
 
         -- one collecting turn; the caller holds the movement lock
@@ -11389,22 +11450,31 @@ api.AdminAbuse = (function()
                 if nowRoot ~= root then
                     return collected, failed  -- respawned: nothing to restore
                 end
-                -- v146: one pickup for both rains (map-collector algorithm, see pickup above);
-                -- FastSweep's per-gift attempt windows are gone.
-                local target = oldestLanded(root.Position)
-                if not target then
+                -- v147: greedy best-coverage stand, then sweep it (see bestStand/pickupStand).
+                local centerPos, covered = bestStand(root.Position)
+                if not centerPos then
                     break
                 end
-                local ok, picked = pcall(pickup, root, target)
-                if ok and picked then
-                    collected += 1
+                S.hops = (S.hops or 0) + 1
+                local ok, consumedCount, leftover = pcall(pickupStand, root, centerPos, covered)
+                if ok and type(consumedCount) == "number" then
+                    collected += consumedCount
+                    if leftover and #leftover > 0 then
+                        failed += 1
+                        S.skipped += #leftover
+                        for _, gift in ipairs(leftover) do
+                            gift.skipUntil = os.clock() + (C.RepickDelay or 2.5)
+                        end
+                    end
                 else
                     if not ok then
-                        warn("[KarinderyaWorkers] " .. spec.label .. " error: " .. tostring(picked))
+                        warn("[KarinderyaWorkers] " .. spec.label .. " error: " .. tostring(consumedCount))
                     end
                     failed += 1
-                    S.skipped += 1
-                    target.skipUntil = os.clock() + (C.RepickDelay or 2.5)
+                    S.skipped += #covered
+                    for _, gift in ipairs(covered) do
+                        gift.skipUntil = os.clock() + (C.RepickDelay or 2.5)
+                    end
                 end
             end
             if C.ReturnToOrigin and not isStale() then
@@ -11430,7 +11500,7 @@ api.AdminAbuse = (function()
                 local _, _, root = getCharacterParts()
                 if not root then
                     task.wait(0.5)
-                elseif not oldestLanded(root.Position) then
+                elseif not anyLanded() then
                     task.wait(C.IdlePoll)
                 elseif acquireMovement(spec.owner, C.MovementTimeout) then
                     S.status = "collecting"
