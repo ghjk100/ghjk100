@@ -6,6 +6,23 @@
 -- Run it again to reload (the previous copy is destroyed first). getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
 local env = getgenv()
 if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
+-- kill stacked older copies of THIS file: executing the file repeatedly stacks copies (only the newest is reachable via WeaponPreview.Destroy; deeper ones keep firing their old FX/sounds forever).
+-- At this point in a fresh load none of THIS copy's connections exist yet, so every executor-loaded handler from this file (source "=", linedefined in this file's range >5000) belongs to a stacked copy. Game handlers (named game paths) and other scripts (smaller line ranges) are untouched.
+pcall(function()
+	if not getconnections then return end
+	local RSvc0 = game:GetService("RunService")
+	local function killStacked(sig)
+		for _, c in ipairs(getconnections(sig)) do
+			local ok, info = pcall(function() return debug.getinfo(c.Function) end)
+			if ok and info and info.source == "=" and (info.linedefined or 0) > 5000 then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+	end
+	killStacked(RSvc0.PreSimulation)
+	killStacked(RSvc0.Heartbeat)
+	killStacked(RSvc0.Stepped)
+end)
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -5300,6 +5317,7 @@ local caneRandom = Random.new()
 local CANE_LAUNCH_ID = "rbxassetid://9114659666"
 local caneSndProjFolder, caneSndTerrainAtt
 local caneLastShot, caneFovBusy = nil, false
+local caneShotAt = setmetatable({}, { __mode = "k" }) -- character -> last shot time (idle inactivity gate)
 local caneKick = nil
 local caneJointCache = setmetatable({}, { __mode = "k" })
 
@@ -5412,6 +5430,9 @@ local function canePinkBurst(cf, folderName, templateName, mult)
 end
 
 local caneToolNear -- forward-declared below (passive sync helper)
+connect(Workspace.DescendantAdded, function(d)
+	if d:IsA("Sound") and d.SoundId == "rbxassetid://9119923655" then d:Destroy() end
+end)
 -- rbxassetid://104543934291536 (5.19s; brief swap to 9114369623 reverted per user): the 2s linger covers asset 0-2.2s in two overlapping loud segments, fading out at the end of the linger. Sounds are parented AT THE IMPACT POINT with Inverse rolloff (MaxDistance 300) so volume is based on each listener's distance to the impact -- near hits loud, far hits faint -- for the shooter and every synced script user alike.
 local function canePinkSound(cf, lingerSecs)
 	local host = Instance.new("Part")
@@ -5606,6 +5627,7 @@ local function caneShotAnim(cf)
 	local color = side > 0 and Color3.fromRGB(150, 255, 190) or Color3.fromRGB(255, 120, 140)
 	caneLastShot = { pos = cf.Position, at = os.clock(), color = color }
 	if shooterChar and shooterDist <= 5 then caneKick = { side = side, at = os.clock(), char = shooterChar } end
+	if shooterChar then caneShotAt[shooterChar] = os.clock() end
 	local p = Instance.new("Part")
 	p.Name = "WP_CaneShotAnim"
 	p.Shape = Enum.PartType.Block
@@ -5671,6 +5693,124 @@ do
 	end)
 end
 
+local cleanupOldCaneFx -- forward-declared: defined below, also called from the idle PreSimulation handler above it
+-- idle gun flourish (per user-approved preview v3, tuned): only after 10s of inactivity (moving or shooting resets the timer and stops it immediately; also paused mid-inspect), while a tier-3 cane is equipped, transformed and guns out: plays ONE 7s flourish cycle (each gun gets tossed spinning into the air -- 1440deg over a faster 1.0s at constant angular speed (no ease-out slowdown), 2.3-stud toss -- then lands with a settle bounce, alternating guns; no pre-throw flip spin), then rests 10s before repeating if still inactive; torso sways gently with it via the Waist joint. Phase sounds fire on cycle-time crossings: throw whoosh + spin asset (pitch 0.9, trimmed to end before the catch) at toss launch over the airborne spin. The pre-throw flip spin and its sound were removed per user (throwing spin only); flip pop and catch sounds were also removed per user. Applied on PreSimulation after the game's gun placement, so it resets cleanly each frame; also applies to other players' guns on this client (passive sync: their copies do the same for their own view). Waist offsets use a Base/Written cache and are restored when the idle stops; stops blend out over 0.35s (offsets scaled to zero) instead of snapping back.
+do
+	local idleCache = setmetatable({}, { __mode = "k" })
+	local idlePrev = setmetatable({}, { __mode = "k" }) -- gun model -> last cycle time, for phase-crossing sounds
+	local function idleOffset(joint, off)
+		local cur = joint.Transform
+		local base = cur
+		local rec = idleCache[joint]
+		if rec and (cur.Position - rec.w.Position).Magnitude < 0.0001 and (cur.LookVector - rec.w.LookVector).Magnitude < 0.0001 then base = rec.b end
+		local w = base * off
+		joint.Transform = w
+		idleCache[joint] = { b = base, w = w }
+	end
+	local function idleRestore(joint)
+		local rec = joint and idleCache[joint]
+		if rec then idleCache[joint] = nil pcall(function() joint.Transform = rec.b end) end
+	end
+	local idleLastActive = setmetatable({}, { __mode = "k" })
+	local idleFadeStart = setmetatable({}, { __mode = "k" }) -- character -> os.clock() when the idle stopped; offsets blend out over 0.35s instead of snapping back
+	local idleWasActive = setmetatable({}, { __mode = "k" })
+	local idleCycleStart = setmetatable({}, { __mode = "k" }) -- character -> os.clock() when the current flourish cycle began (7s play, then 10s rest, repeating while inactive)
+	connect(RunService.PreSimulation, function()
+		if destroyed then return end
+		for _, p in ipairs(Players:GetPlayers()) do -- cheap pop-only sweep (full cleanup runs on Heartbeat): stacked copies' catch pops are parented to the cane Handle
+			local h = p.Character and p.Character:FindFirstChild("CandyCane") and p.Character.CandyCane:FindFirstChild("Handle")
+			if h then
+				for _, d in ipairs(h:GetChildren()) do
+					if d:IsA("Sound") and d.SoundId == "rbxassetid://9119923655" then d:Destroy() end
+				end
+			end
+		end
+		local t = os.clock()
+		local folder = Workspace:FindFirstChild("CandyCaneV3Local")
+		for _, p in ipairs(Players:GetPlayers()) do
+			local ch = p.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+			local tool = ch and ch:FindFirstChild("CandyCane")
+			local tw = tool and tonumber(tool:GetAttribute("TwirlAt"))
+			local inspecting = tw and (Workspace:GetServerTimeNow() - tw) <= caneInspectTimes.Seconds
+			local active = hrp and tool and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 and tool:GetAttribute("Transformed") == true and tool:GetAttribute("GunsOut") == true and not inspecting
+			local torso = ch and ch:FindFirstChild("UpperTorso")
+			local waist = torso and torso:FindFirstChild("Waist")
+			local cycNow, resting = nil, false
+			if active then
+				local hum = ch:FindFirstChildOfClass("Humanoid")
+				if (hrp.AssemblyLinearVelocity.Magnitude > 3) or (hum and hum.MoveDirection.Magnitude > 0.1) then idleLastActive[ch] = t end
+				if idleLastActive[ch] == nil and caneShotAt[ch] == nil then idleLastActive[ch] = t end
+				local lastAct = math.max(idleLastActive[ch] or -999, caneShotAt[ch] or -999)
+				active = (t - lastAct) >= 10
+				if active then
+					if not idleCycleStart[ch] then idleCycleStart[ch] = t end
+					cycNow = (t - idleCycleStart[ch]) % 17
+					if cycNow >= 7 then active = false resting = true end
+				else
+					idleCycleStart[ch] = nil
+				end
+			end
+			if idleWasActive[ch] and not active and not idleFadeStart[ch] then idleFadeStart[ch] = t end
+			idleWasActive[ch] = active
+			local envMul, fading = 1, false
+			if not active and idleFadeStart[ch] then
+				local fe = (t - idleFadeStart[ch]) / 0.35
+				if fe >= 1 then idleFadeStart[ch] = nil else envMul = 1 - fe fading = true end
+			end
+			local ctBase = cycNow or (fading and idleCycleStart[ch] and ((t - idleCycleStart[ch]) % 17)) or 0
+			if not active and not fading then
+				if not resting then idleCycleStart[ch] = nil end
+				if waist then idleRestore(waist) end
+			else
+				if folder then
+					for _, g in ipairs(folder:GetChildren()) do
+						if g:IsA("Model") then
+							local pivot = g:GetPivot()
+							if (pivot.Position - hrp.Position).Magnitude < 14 then
+								local isRight = string.find(g.Name, "Right") ~= nil
+								local ct = (ctBase + (isRight and 0 or 3.5)) % 7
+								local prevCt = idlePrev[g]
+								idlePrev[g] = ct
+								if prevCt ~= nil and active then
+									local function crossed(thr)
+										if ct >= prevCt then return prevCt < thr and ct >= thr and (ct - prevCt) < 0.5 end
+										return false
+									end
+									-- (pre-throw flip spin + its sound removed per user; only the throwing spin stays)
+									if crossed(1.0) then
+										caneBeatSound(tool, "rbxassetid://9114157695", 0.8, 1.15, 0.45)
+										caneBeatSound(tool, "rbxassetid://75771404463835", 3.0, 0.9, 0.8, 0) -- throwing spin sound, ends before the catch (no catch sound)
+										-- (throwing spin sound removed per user: its ending read as a catch pop in the first 2s window)
+									end
+								end
+								local y, roll, pitch = math.sin(t * 2) * 0.05, 0, 0
+								if ct < 1 then
+									roll = 0 -- no flip spin before the throw (removed per user)
+									pitch = math.sin(ct * math.pi) * 0.7
+									y = y + math.sin(ct * math.pi) * 0.25
+								elseif ct < 2.0 then
+									local u = (ct - 1) / 1.0
+									y = y + math.sin(u * math.pi) * 2.3
+									roll = 6.283 + u * 25.133
+									pitch = math.sin(u * math.pi) * 0.5
+								elseif ct < 2.6 then
+									local u = (ct - 2.0) / 0.6
+									y = y + math.abs(math.sin(u * 9)) * (1 - u) * 0.12
+								end
+								pcall(function() g:PivotTo(pivot * CFrame.new(0, y * envMul, 0) * CFrame.Angles(pitch * envMul, math.sin(t * 1.2) * 0.12 * envMul, roll * envMul)) end)
+							end
+						end
+					end
+				end
+				if waist and (waist:IsA("AnimationConstraint") or waist:IsA("Motor6D")) then
+					idleOffset(waist, CFrame.Angles(math.sin(t * 1.4) * 0.06 * envMul, math.sin(t * 0.9) * 0.16 * envMul, math.sin(t * 1.1) * 0.05 * envMul))
+				end
+			end
+		end
+	end)
+end
+
 local function caneTracer(toPos)
 	local last = caneLastShot
 	if not last or os.clock() - last.at > 1.2 then return end
@@ -5696,7 +5836,7 @@ local function caneTracer(toPos)
 end
 
 -- sweep leftover hosts from older stacked copies of this script (executing the file twice stacks copies; only the newest is reachable via WeaponPreview.Destroy, older ones keep spawning their FX until the client restarts)
-local function cleanupOldCaneFx()
+cleanupOldCaneFx = function()
 	for _, c in ipairs(Workspace:GetChildren()) do
 		if c.Name == "WP_CaneDust" or c.Name == "WP_CaneShotFx" then c:Destroy()
 		elseif c.Name == "WP_CanePinkSnd" and #c:GetChildren() == 0 then c:Destroy()
@@ -5709,6 +5849,15 @@ local function cleanupOldCaneFx()
 					bad = mx > 1.0 -- full-size stars are stacked-copy flares; our current little stars are shrunk to 35% (max ~0.62) and survive
 				end
 				if bad then c:Destroy() break end
+			end
+		end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do -- pop sounds (9119923655) exist nowhere in the current file; any on a cane Handle come from stacked older copies
+		local tool = p.Character and p.Character:FindFirstChild("CandyCane")
+		local handle = tool and tool:FindFirstChild("Handle")
+		if handle then
+			for _, d in ipairs(handle:GetChildren()) do
+				if d:IsA("Sound") and d.SoundId == "rbxassetid://9119923655" then d:Destroy() end
 			end
 		end
 	end
