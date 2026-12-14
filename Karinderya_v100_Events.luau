@@ -321,7 +321,7 @@ local CONFIG = {
             WeaponName = "CandyCane", 
             PreferCaneV2 = true,     
             Method = "auto",       
-            Region = "learn",      
+            Region = "game",      
                                    
             Rings = {10, 20, 40, 80, 160}, 
             MinSamples = 8,        
@@ -2219,6 +2219,7 @@ local function catchRunaway(model, weaponName)
     local throwCfg = RW.config("ThrowWeaponConfig")[weaponName]
     local speed = throwCfg and throwCfg.speed or T.ThrowSpeed
     local throwGap = (throwCfg and throwCfg.cooldown or 1) + 0.1
+    local wantForm = (weaponName == "SnowPistol") and nil or info.throwForm
     local reach = math.min(T.ThrowRange, 58) 
 
     local previousTool = findHeldTool(character)
@@ -2228,7 +2229,7 @@ local function catchRunaway(model, weaponName)
         return "notool"
     end
     local handle = RW.handleOf(tool, hrp)
-    local formOk, formErr = RW.ensureForm(tool, info.throwForm)
+    local formOk, formErr = RW.ensureForm(tool, wantForm)
     if not formOk then
         log("Throw: " .. weaponName .. " could not switch to its throwing form (" .. tostring(formErr) .. ")")
         if previousTool and previousTool ~= tool and previousTool.Parent and humanoid.Parent then
@@ -2347,7 +2348,7 @@ local function catchRunaway(model, weaponName)
             continue
         end
         if tool.Parent ~= character then
-            tool = equipToolByName(character, humanoid, weaponName)
+            tool = equipToolByName(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
             if not tool then
                 if shotConn then
                     shotConn:Disconnect()
@@ -2355,7 +2356,7 @@ local function catchRunaway(model, weaponName)
                 return "notool"
             end
             handle = RW.handleOf(tool, currentRoot)
-            if not RW.ensureForm(tool, info.throwForm) then
+            if not RW.ensureForm(tool, wantForm) then
                 outcome = "badform"
                 break
             end
@@ -2421,6 +2422,10 @@ local function catchRunaway(model, weaponName)
         if os.clock() - spamStart > T.MaxSpamSeconds then
             addTrace("MaxSpamSeconds reached")
             break
+        end
+        if weaponName == "SnowPistol" and tool:GetAttribute("GunsOut") ~= true then
+            task.wait(0.1)
+            continue
         end
 
         shot = nil
@@ -2694,7 +2699,7 @@ function RW.plan()
 end
 
 function RW.roleOf(tool)
-    if tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 and tool:GetAttribute("GunsOut") == true then
+    if tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 and tool:GetAttribute("Transformed") == true then
         local info = RW.info("SnowPistol")
         info.throwKey = "SnowPistol"
         return "throw", info
@@ -9923,6 +9928,7 @@ do
         local list = {}
         local probe = swingNumber % XC.ProbeEvery == 0
         local probed = {}
+        local leadT = (currentPath() == "native") and 0.35 or (XC.HitDelays[delayIndex] or 0.35)
         for i = 1, #goblins do
             local g = goblins[i]
             local ex, ez = g.x - pos.X, g.z - pos.Z
@@ -9938,7 +9944,9 @@ do
                     covered = true
                 end
             else
-                covered = boxCovers(pos.X, pos.Y, pos.Z, dx, dz, g.x, g.y, g.z)
+                local gx = g.x + (g.dirx or 0) * 10 * leadT
+                local gz = g.z + (g.dirz or 0) * 10 * leadT
+                covered = boxCovers(pos.X, pos.Y, pos.Z, dx, dz, gx, g.y, gz)
             end
             if covered then
                 list[#list + 1] = g
@@ -10068,6 +10076,8 @@ do
                                 local move = Vector3.new(g.x - prev.pos.X, 0, g.z - prev.pos.Z)
                                 if move.Magnitude > 0.05 and move.Magnitude / age > 0.5 then
                                     g.dirx, g.dirz = move.Unit.X, move.Unit.Z
+                                else
+                                    g.dirx, g.dirz = 0, 0
                                 end
                             end
                         end
