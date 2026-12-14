@@ -1,0 +1,5810 @@
+-- Lightning Fork (client-side only), derived from Weapon Preview v6.42 (Karinderya, place 116497287371701).
+-- Only the Lightning Fork is kept. Every time this runs it clones the fork from ReplicatedStorage.Models.Weapons into YOUR backpack on YOUR client
+-- (and again after a respawn). It is not equipped for you. There is no menu or window of any kind.
+-- The fork keeps everything it had: Y inspect and transform, the colour change on unequip, throw thunder, T travel with the blink effect, the triple-jump
+-- flight (G toggles) with its lightning effects, and the multiplayer sync that lets other script users see them. The server never gets this tool.
+-- Run it again to reload (the previous copy is destroyed first). getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
+local env = getgenv()
+if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+local lp = Players.LocalPlayer
+
+local PREVIEW_ATTR, KEY_ATTR = "WP_Preview", "WP_Key"
+
+local conns = {}
+local destroyed = false
+local api
+local flight = {} -- the Sailor flight block fills this in; declared up here so the inspect code can ask whether the player is flying
+local function connect(signal, fn)
+	local c = signal:Connect(fn)
+	conns[#conns + 1] = c
+	return c
+end
+
+-- ===== helpers =====
+local function humanoid()
+	local c = lp.Character
+	return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function backpack() return lp:FindFirstChildOfClass("Backpack") end
+
+local okCfg, weaponConfig = pcall(function() return require(RS.Modules.MeleeWeaponConfig) end)
+if not okCfg or type(weaponConfig) ~= "table" then weaponConfig = {} end
+
+local function heldPreview()
+	local c = lp.Character
+	if not c then return nil end
+	for _, t in ipairs(c:GetChildren()) do
+		if t:IsA("Tool") and t:GetAttribute(PREVIEW_ATTR) then return t end
+	end
+	return nil
+end
+
+local function realTool(name)
+	for _, c in ipairs({ backpack(), lp.Character }) do
+		if c then
+			local t = c:FindFirstChild(name)
+			if t and t:IsA("Tool") and not t:GetAttribute(PREVIEW_ATTR) then return t end
+		end
+	end
+	return nil
+end
+
+local okTW, throwCfg = pcall(function() return require(RS.Modules.ThrowWeaponConfig) end)
+local throwByTool = {}
+if okTW and type(throwCfg) == "table" then
+	for _, c in pairs(throwCfg) do
+		if type(c) == "table" and c.toolName then throwByTool[c.toolName] = c end
+	end
+end
+local function inspectIdOf(name)
+	local m, t = weaponConfig[name], throwByTool[name]
+	return (m and m.inspectAnimationId) or (t and t.inspectAnimationId)
+end
+-- Transform look. The server normally flips Transformed and swaps the grips; for a client-only
+-- preview this does it locally, driven by MeleeWeaponConfig.transformedSwap.
+local function resolvePath(tool, path)
+	local cur = tool
+	for _, n in ipairs(path) do
+		cur = cur and cur:FindFirstChild(n)
+	end
+	return cur
+end
+local groupDecalT = setmetatable({}, { __mode = "k" }) -- decal/texture -> its own Transparency before it was hidden
+local groupPartT = setmetatable({}, { __mode = "k" }) -- v6.31: part -> its own Transparency before it was hidden (glow shells and hitboxes are not always 0)
+local groupWasOn = setmetatable({}, { __mode = "k" }) -- effect -> true when this code switched it off
+local function setGroupVisible(model, visible)
+	if not model then return end
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			if visible then
+				local o = groupPartT[d]
+				if o ~= nil then d.Transparency = o groupPartT[d] = nil else d.Transparency = 0 end
+			else
+				if groupPartT[d] == nil then groupPartT[d] = d.Transparency < 1 and d.Transparency or 0 end -- already 1 = hidden by the game: show it at 0 later, as before
+				d.Transparency = 1
+			end
+		elseif d:IsA("Decal") or d:IsA("Texture") then -- v6.30: these stay drawn on a Transparency 1 part, which is the "peeking" texture
+			if visible then
+				local o = groupDecalT[d]
+				if o ~= nil then d.Transparency = o groupDecalT[d] = nil end
+			else
+				if groupDecalT[d] == nil then groupDecalT[d] = d.Transparency end
+				d.Transparency = 1
+			end
+		elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Light") or d:IsA("Fire") or d:IsA("Smoke") or d:IsA("Sparkles") or d:IsA("Highlight") then
+			if visible then
+				if groupWasOn[d] then d.Enabled = true groupWasOn[d] = nil end
+			else
+				if d.Enabled then
+					groupWasOn[d] = true
+					d.Enabled = false
+				end
+				if d:IsA("ParticleEmitter") or d:IsA("Trail") then pcall(d.Clear, d) end -- v6.32: particles/trail segments already drawn (or Emit()ed by a game script) would still show
+			end
+		end
+	end
+end
+local function formSwap(tool)
+	local cfg = weaponConfig[tool.Name]
+	return cfg and cfg.transformedSwap or nil
+end
+local function applyForm(tool, transformed)
+	local swap = formSwap(tool)
+	if not swap then return false end
+	setGroupVisible(tool:FindFirstChild(swap.hide), not transformed)
+	setGroupVisible(tool:FindFirstChild(swap.show), transformed)
+	for _, path in ipairs(swap.hideEffects or {}) do
+		local e = resolvePath(tool, path)
+		if e and (e:IsA("ParticleEmitter") or e:IsA("Trail")) then e.Enabled = not transformed end
+	end
+	tool:SetAttribute("Transformed", transformed)
+	return true
+end
+
+-- ===== what the server does for real tools, redone locally for previews =====
+-- On unequip the real tool cycles its colour (MeleeWeaponConfig.colorCycle) and goes back to swing form.
+-- Y plays the inspect animation and the form turns to throw after TRANSFORM_DELAY seconds.
+-- The colour mapping (BrickColor name -> parts, emitters, trails) is a best reconstruction, not read from the server.
+local TRANSFORM_DELAY = 5.0 -- measured on a real LightningFork: Transformed turned true ~5.0s after the inspect animation started
+local previewState = setmetatable({}, { __mode = "k" })
+local colorIndex = {}
+
+local function collectColorTargets(tool, cc)
+	local t = { parts = {}, emitters = {}, trails = {} }
+	local function addTrails(inst)
+		if inst:IsA("Trail") then t.trails[#t.trails + 1] = { inst, inst.Color } end
+		for _, d in ipairs(inst:GetDescendants()) do
+			if d:IsA("Trail") then t.trails[#t.trails + 1] = { d, d.Color } end
+		end
+	end
+	for _, path in ipairs(cc.Parts or {}) do
+		local inst = resolvePath(tool, path)
+		if inst then
+			if inst:IsA("BasePart") then t.parts[#t.parts + 1] = { inst, inst.Color } end
+			for _, d in ipairs(inst:GetDescendants()) do
+				if d:IsA("BasePart") then t.parts[#t.parts + 1] = { d, d.Color } end
+			end
+		end
+	end
+	for _, path in ipairs(cc.Emitters or {}) do
+		local e = resolvePath(tool, path)
+		if e and e:IsA("ParticleEmitter") then t.emitters[#t.emitters + 1] = { e, e.Color } end
+	end
+	for _, path in ipairs(cc.Trails or {}) do
+		local inst = resolvePath(tool, path)
+		if inst then addTrails(inst) end
+	end
+	return t
+end
+
+-- v6.31: glow match. Additive glow (LightEmission) of a bright colour (yellow, green, white, pink) is far stronger than the game's own blue, so every
+-- non-blue colour looked blown out next to blue. glowTone scales a colour so its brightness matches the reference blue; the hue is kept. Blue itself is unchanged.
+local GLOW = {
+	Match = true, -- false = the old flat colours
+	RefColor = Color3.fromRGB(43, 135, 255), -- the game's own Lightning Fork blue = the reference look (uncalibrated by eye: tune Strength)
+	Strength = 1, -- 0 = no matching, 1 = full match to the reference brightness
+	FullSat = 0.5, -- v6.33: colours with at least this saturation get the full brightness match; less saturated ones (white, pale) get proportionally less
+	MinScale = 0.6, -- v6.33: a colour is never dimmed below this fraction of its own brightness
+	YellowFull = true, -- v6.35: yellow/amber hues are not dimmed by the brightness match
+	DarkBoost = 1.3, -- darkest colours (red, purple) are brightened at most this much, never past full channel
+	AuraLightScale = 0.5, -- flight body light brightness (v6.30 was 1.0)
+	AuraRangeScale = 0.75, -- flight body light range
+}
+local function lumaOf(c) return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B end
+local function glowTone(c)
+	if typeof(c) ~= "Color3" or not GLOW.Match then return c end
+	local y, yr = lumaOf(c), lumaOf(GLOW.RefColor)
+	if y < 0.02 then return c end
+	local k = math.min(yr / y, GLOW.DarkBoost)
+	local _, sat = c:ToHSV()
+	-- v6.33: white and pale colours (no saturation) keep their full glow; only saturated bright colours are pulled down to the blue's brightness
+	k = 1 + (k - 1) * math.clamp(GLOW.Strength, 0, 1) * math.clamp(sat / GLOW.FullSat, 0, 1)
+	local hue = c:ToHSV()
+	if GLOW.YellowFull and hue >= 0.11 and hue <= 0.22 then k = 1 end -- v6.35: yellow keeps its full colour: the brightness match turned it into a dim olive that read as "no glow" on the Transformed form
+	k = math.max(k, GLOW.MinScale)
+	k = math.min(k, 1 / math.max(c.R, c.G, c.B, 0.001))
+	return Color3.new(c.R * k, c.G * k, c.B * k)
+end
+
+local function applyColor(st, idx)
+	local name = st.cc.Colors[idx]
+	if not name then return end
+	local color = name ~= "Original" and BrickColor.new(name).Color or nil
+	-- the game's ThrowWeapon reads this attribute for the thrown projectile, the impact strike and the held tint (the server sets it on real tools)
+	if st.tool then st.tool:SetAttribute("WeaponColor", color) end
+	local gc = color and glowTone(color) or nil -- v6.31: glowing things get the brightness-matched colour; plain (non-Neon) parts keep the real colour
+	for _, p in ipairs(st.t.parts) do
+		p[1].Color = color and ((p[1].Material == Enum.Material.Neon) and gc or color) or p[2]
+	end
+	for _, e in ipairs(st.t.emitters) do e[1].Color = gc and ColorSequence.new(gc) or e[2] end
+	for _, tr in ipairs(st.t.trails) do tr[1].Color = gc and ColorSequence.new(gc) or tr[2] end
+end
+
+-- ===== server emulation (v4.0) =====
+-- The real server sets attributes on the tool (Inspecting, Transformed, TwirlAt, FormAt, Form), clones effect templates from
+-- ReplicatedStorage.Effects onto the character and tweens the grips. Nothing of that reaches a client-only preview, so it is redone here.
+-- Confirmed on real owned tools: CandyCane (TwirlAt at Y, Transformed 1.2s later, false on unequip) and FinalTrident (Inspecting at once, grip
+-- shrinks/regrows in neon, Circle on HumanoidRootPart ~5.2s, Sungay on Head and Transformed ~5.5s, Inspecting false at the end of the animation).
+-- Everything for Sailor Spatula (swap timeline, wings, highlight) and the CandyGun model swap is reconstructed from the configs.
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local SERVER_LAG = 0.12 -- measured: server effects land ~0.1s after the config time
+local function gfxMode() return lp:GetAttribute("GraphicsMode") end
+
+local function softRemove(inst)
+	if not inst or not inst.Parent then return end
+	local life = 0
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d:IsA("ParticleEmitter") then
+			d.Enabled = false
+			life = math.max(life, d.Lifetime.Max)
+		end
+	end
+	Debris:AddItem(inst, life + 0.5)
+end
+
+local function clearFx(st, tag)
+	for i = #st.fx, 1, -1 do
+		local f = st.fx[i]
+		if tag == nil or f.tag == tag then
+			softRemove(f.inst)
+			table.remove(st.fx, i)
+		end
+	end
+end
+
+local function weaponColorOf(tool)
+	local c = tool:GetAttribute("WeaponColor")
+	return typeof(c) == "Color3" and c or nil
+end
+
+-- clones Effects[tpl][name] onto the character the way the template says (AttachTo, AttachOffset, SnapToGround, EmitCount, EmitDelay, EmitDuration)
+local function spawnFx(st, tpl, name, tag, burst)
+	local mode = gfxMode()
+	if mode == "Ultra Low" then return nil end
+	local folder = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild(tpl)
+	local src = folder and folder:FindFirstChild(name)
+	local char = lp.Character
+	if not (src and char) then return nil end
+	local inst = src:Clone()
+	local at = inst:GetAttribute("AttachTo")
+	local host = (type(at) == "string" and char:FindFirstChild(at)) or char:FindFirstChild("HumanoidRootPart")
+	if not (host and host:IsA("BasePart")) then inst:Destroy() return nil end
+	if mode == "Low" then
+		for _, d in ipairs(inst:GetDescendants()) do
+			if d:IsA("ParticleEmitter") then
+				if d:GetAttribute("RemoveOnLow") then d:Destroy()
+				elseif d:GetAttribute("DisableOnLow") then d.Enabled = false end
+			end
+		end
+	end
+	local color = weaponColorOf(st.tool)
+	if color then color = glowTone(color) end -- v6.31
+	if color and st.cc and table.find(st.cc.Effects or {}, name) then
+		for _, d in ipairs(inst:GetDescendants()) do
+			if d:IsA("ParticleEmitter") then
+				if d:GetAttribute("NoTint") ~= true then
+					d.Color = ColorSequence.new(color)
+				end
+			end
+		end
+	end
+	if inst:IsA("Attachment") then
+		if inst:GetAttribute("SnapToGround") then
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			rp.FilterDescendantsInstances = { char }
+			local hit = Workspace:Raycast(host.Position, Vector3.new(0, -12, 0), rp)
+			if hit then
+				local cf = inst.CFrame
+				inst.CFrame = CFrame.new(0, hit.Position.Y - host.Position.Y + 0.05, 0) * (cf - cf.Position)
+			end
+		end
+		inst.Parent = host
+	elseif inst:IsA("Model") then
+		inst.Parent = char
+		for _, p in ipairs(inst:GetDescendants()) do
+			if p:IsA("BasePart") then
+				p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Massless = false, false, false, false, true
+				local off = p:GetAttribute("AttachOffset")
+				if typeof(off) == "CFrame" then
+					p.CFrame = host.CFrame * off
+					local w = Instance.new("Weld")
+					w.Part0, w.Part1, w.C0 = host, p, off
+					w.Parent = p
+				end
+			end
+		end
+	else
+		inst:Destroy()
+		return nil
+	end
+	local life = 0
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d:IsA("ParticleEmitter") then
+			life = math.max(life, d.Lifetime.Max)
+			local count = tonumber(d:GetAttribute("EmitCount"))
+			if count then
+				local delay = tonumber(d:GetAttribute("EmitDelay")) or 0
+				local dur = d:GetAttribute("EmitDuration")
+				task.delay(delay, function()
+					if d.Parent then
+						d:Emit(mode == "Low" and math.max(1, math.ceil(count / 2)) or count)
+						if dur ~= nil then
+							if dur == 0 then d.Enabled = false
+							else task.delay(dur, function() if d.Parent then d.Enabled = false end end) end
+						end
+					end
+				end)
+			end
+		elseif d:IsA("Sound") then
+			d:Play()
+		end
+	end
+	st.fx[#st.fx + 1] = { inst = inst, tag = tag }
+	if burst then task.delay(math.max(2.5, life) + 0.5, softRemove, inst) end
+	return inst
+end
+
+-- grip tint / shrink-regrow intro (MeleeWeaponConfig.inspectSwap.intro)
+local function restoreIntro(st)
+	if st.introTweens then
+		for _, t in ipairs(st.introTweens) do pcall(function() t:Cancel() end) end
+		st.introTweens = nil
+	end
+	if st.introSnap then
+		for _, e in ipairs(st.introSnap) do
+			if e.p.Parent then e.p.Color, e.p.Material, e.p.Size = e.Color, e.Material, e.Size end
+		end
+		st.introSnap = nil
+	end
+end
+local NO_INTRO_GLOW = { LightningFork = true } -- v6.35: the neon colour flash of the intro is the glow that must only exist on the Transformed form
+local function playIntro(tool, st, token, gripName, intro)
+	local model = tool:FindFirstChild(gripName)
+	if not model then return end
+	restoreIntro(st)
+	local list = {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then list[#list + 1] = { p = d, Color = d.Color, Material = d.Material, Size = d.Size } end
+	end
+	if #list == 0 then return end
+	st.introSnap, st.introTweens = list, {}
+	local secs = intro.Seconds or 0.3
+	for _, e in ipairs(list) do
+		if not NO_INTRO_GLOW[tool.Name] then
+			local wc = weaponColorOf(tool) -- the intro flash is pink in the config; follow the weapon colour so no pink slips in right after Y
+			if wc then e.p.Color = wc elseif intro.Color then e.p.Color = intro.Color end
+			e.p.Material = Enum.Material.Neon
+		end
+		if intro.Regrow then
+			local tw = TweenService:Create(e.p, TweenInfo.new(secs, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = e.Size * 0.02 })
+			st.introTweens[#st.introTweens + 1] = tw
+			tw:Play()
+		end
+	end
+	task.spawn(function()
+		task.wait(secs)
+		if st.token ~= token or not st.introSnap then return end
+		if intro.Regrow then
+			for _, e in ipairs(list) do
+				local tw = TweenService:Create(e.p, TweenInfo.new(secs * 1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = e.Size })
+				st.introTweens[#st.introTweens + 1] = tw
+				tw:Play()
+			end
+			task.wait(secs * 1.2 + 0.05)
+		end
+		if st.token == token then restoreIntro(st) end
+	end)
+end
+
+-- any other loose (unwelded, unjointed) part group of a tool (Rambo's Handle2/Rambo2, ...) would fall out of the world the same way: weld it to the Handle where it was authored
+local function parkLoose(tool, st, cfg)
+	local main = tool:FindFirstChild("Handle")
+	if not (main and main:IsA("BasePart")) then return end
+	local link, parts = {}, {}
+	local function find(x)
+		while link[x] ~= x do link[x] = link[link[x]] x = link[x] end
+		return x
+	end
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("BasePart") then link[d] = d parts[#parts + 1] = d end
+	end
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("JointInstance") or d:IsA("WeldConstraint") then
+			local a, b = d.Part0, d.Part1
+			if a and b and link[a] and link[b] then link[find(a)] = find(b) end
+		end
+	end
+	local mroot = find(main)
+	local dh = cfg and cfg.dualHand and tool:FindFirstChild(cfg.dualHand.handle)
+	local skip = dh and link[dh] and find(dh) or nil
+	local done = {}
+	for _, p in ipairs(parts) do
+		local r = find(p)
+		if r ~= mroot and r ~= skip and not done[r] then
+			done[r] = true
+			local pick
+			for _, q in ipairs(parts) do
+				if find(q) == r then
+					q.CanCollide, q.CanTouch, q.CanQuery, q.Massless = false, false, false, true
+					if not pick and q.Parent == tool then pick = q end
+				end
+			end
+			pick = pick or p
+			local w = Instance.new("Weld")
+			w.Name = "WPPark"
+			w.Part0, w.Part1 = main, pick
+			w.C0 = main.CFrame:Inverse() * pick.CFrame
+			w.Parent = pick
+		end
+	end
+end
+-- the transformed state: persistent effects + Transformed attribute (+ Fork body swap)
+local function becomeTransformed(tool, st, cfg)
+	clearFx(st, "transformed")
+	local ie = cfg.inspectEffects
+	local list = ie and (ie.AfterHighlight or ie.AfterEndBurst)
+	if list and ie.Template then
+		for _, n in ipairs(list) do spawnFx(st, ie.Template, n, "transformed", false) end
+	end
+	if cfg.transformedSwap then applyForm(tool, true) else tool:SetAttribute("Transformed", true) end
+end
+local function dropTransformed(tool, st, cfg)
+	clearFx(st, "transformed")
+	if cfg.transformedSwap then applyForm(tool, false) else tool:SetAttribute("Transformed", false) end
+end
+
+local RunService = game:GetService("RunService")
+local function resetEmu(tool, st, cfg)
+	if st.inspectCleanup then st.inspectCleanup(false) end
+	restoreIntro(st)
+	clearFx(st)
+	if cfg and cfg.transformedSwap then applyForm(tool, false) end
+	if tool:GetAttribute("Transformed") ~= nil then tool:SetAttribute("Transformed", false) end
+end
+
+local formGuardId = 0
+local function emuInit(tool, st, cfg)
+	if cfg and (cfg.inspectEffects or cfg.inspectSwap or cfg.transformedSwap) then
+		tool:SetAttribute("Transformed", false)
+		tool:SetAttribute("Inspecting", false)
+	end
+	parkLoose(tool, st, cfg)
+	do -- v6.32: whenever the tool is not Transformed (the first second of the inspect included), its transformed form stays hidden, re-applied right before every frame is drawn
+		local swap, isw = cfg and cfg.transformedSwap, cfg and cfg.inspectSwap
+		if swap and swap.show and not (isw and (isw.show == swap.show or isw.hide == swap.show)) then
+			formGuardId += 1
+			local bindName = "WP_FormGuard_" .. formGuardId
+			pcall(function()
+				RunService:BindToRenderStep(bindName, Enum.RenderPriority.Last.Value + 1, function()
+					if not tool.Parent or tool:GetAttribute("Transformed") == true then return end
+					setGroupVisible(tool:FindFirstChild(swap.show), false)
+				end)
+			end)
+			tool.Destroying:Connect(function() pcall(function() RunService:UnbindFromRenderStep(bindName) end) end)
+		end
+	end
+	tool.Destroying:Connect(function() clearFx(st) end)
+end
+
+-- inspect: Y plays the inspect animation (the game's own code); this does what the server does around it
+local function runInspect(held, st, cfg, track)
+	if st.inspectCleanup then st.inspectCleanup(false) end
+	st.token += 1
+	local token = st.token
+	local t0 = os.clock()
+	local ie, isw = cfg.inspectEffects, cfg.inspectSwap
+	local wasT = held:GetAttribute("Transformed") == true
+	local ended, transformedDone = false, false
+	local conns = {}
+	local hasTransform = cfg.transformedSwap ~= nil or (ie ~= nil and (ie.EndBurstAt ~= nil or ie.AfterHighlight ~= nil))
+
+	local function after(t, fn)
+		task.delay(t, function()
+			if not ended and st.token == token and held.Parent == lp.Character then fn() end
+		end)
+	end
+	local function doTransform()
+		transformedDone = true
+		becomeTransformed(held, st, cfg)
+	end
+	-- v6.30: until the transform moment, keep the transformed form hidden every frame, so nothing (the game's own scripts included)
+	-- can show a piece of it in the middle of the inspect animation
+	do
+		local swap = cfg.transformedSwap
+		if swap and swap.show and not (isw and (isw.show == swap.show or isw.hide == swap.show)) then
+			local hideFn = function()
+				if ended or transformedDone or st.token ~= token then return end
+				setGroupVisible(held:FindFirstChild(swap.show), false)
+			end
+			local bindName = "WP_HideForm_" .. tostring(token)
+			hideFn()
+			conns[#conns + 1] = RunService.Heartbeat:Connect(hideFn)
+			pcall(function() RunService:BindToRenderStep(bindName, Enum.RenderPriority.Last.Value + 1, hideFn) end) -- v6.31: last thing before the frame is drawn
+			conns[#conns + 1] = { Disconnect = function() pcall(function() RunService:UnbindFromRenderStep(bindName) end) end }
+		end
+	end
+
+	local function endInspect(cancelled)
+		if ended then return end
+		ended = true
+		st.token += 1
+		if st.inspectCleanup == endInspect then st.inspectCleanup = nil end
+		for _, c in ipairs(conns) do c:Disconnect() end
+		if st.highlight then st.highlight:Destroy() st.highlight = nil end
+		restoreIntro(st)
+		clearFx(st, "inspect")
+		if held.Parent then held:SetAttribute("Inspecting", false) end
+		if cancelled and hasTransform and not transformedDone then
+			if env.InspectCamera then env.InspectCamera.Stop() end
+			if wasT then becomeTransformed(held, st, cfg) else dropTransformed(held, st, cfg) end
+		end
+	end
+	st.inspectCleanup = endInspect
+
+	held:SetAttribute("Inspecting", true)
+	if env.InspectCamera and not (flight.IsFlying and flight.IsFlying()) then -- the inspect shot swings the camera, and the flight steers by the camera
+		local dur = cfg.transformedSwap and (TRANSFORM_DELAY + 0.7) or math.clamp(track.Length / math.max(0.1, track.Speed) + 0.3, 3, 12)
+		env.InspectCamera.Run(dur)
+	end
+	if wasT then dropTransformed(held, st, cfg) end
+
+	-- intro on the grip that is in the hand
+	if isw and isw.intro then playIntro(held, st, token, isw.hide or "RightGrip", isw.intro) end
+	if ie and ie.AfterIntro and ie.Template then
+		after((isw and isw.intro and isw.intro.Seconds or 0) + SERVER_LAG, function()
+			for _, n in ipairs(ie.AfterIntro) do spawnFx(st, ie.Template, n, "inspect", false) end
+		end)
+	end
+	-- the fork: end burst, then Transformed
+	if ie and ie.EndBurstAt then
+		after(ie.EndBurstAt + SERVER_LAG, function()
+			for _, n in ipairs(ie.EndBurst or {}) do spawnFx(st, ie.Template, n, "burst", true) end
+		end)
+		after(ie.EndBurstAt + (ie.AfterEndBurstDelay or 0) + SERVER_LAG + 0.08, function()
+			if track.IsPlaying then doTransform() end
+		end)
+	elseif cfg.transformedSwap then
+		after(TRANSFORM_DELAY, function()
+			if track.IsPlaying then doTransform() end
+		end)
+	end
+	conns[#conns + 1] = track.Stopped:Connect(function() endInspect(true) end)
+end
+
+-- every other weapon: the server just raises Inspecting while the inspect animation plays, and the game's own ThrowWeapon
+-- client code (juggle, emitters, charge, sound) reacts to that attribute
+local function genericInspect(held, st, track)
+	if st.inspectCleanup then st.inspectCleanup(false) end
+	st.token += 1
+	local token = st.token
+	held:SetAttribute("Inspecting", true)
+	local c
+	c = track.Stopped:Connect(function()
+		c:Disconnect()
+		if st.token == token and held.Parent then held:SetAttribute("Inspecting", false) end
+	end)
+end
+
+-- v6.36: a Transformed Lightning Fork inspects again, exactly like every other weapon: v6.34..v6.35 made Y Travel and blocked this animation;
+-- both are gone, so the game's own InspectWeapon action reaches runInspect below. The v6.35 rule that a running inspect cannot be restarted stays.
+local function onInspectTrack(track)
+	local held = heldPreview()
+	local st = held and previewState[held]
+	if not st then return end
+	local anim = track.Animation
+	if not anim then return end
+	if held:GetAttribute("Inspecting") == true then -- v6.35: an inspect that is already running is never interrupted or restarted: a second inspect animation (double tap on Y, or the touch Inspect button) is stopped at once
+		local id0 = inspectIdOf(held.Name)
+		if id0 ~= nil and anim.AnimationId:find(tostring(id0), 1, true) ~= nil then
+			pcall(function() track:Stop(0) end)
+			return
+		end
+	end
+	local cfg = weaponConfig[held.Name]
+	if cfg and cfg.inspectAnimationId and (cfg.transformedSwap or cfg.inspectSwap or cfg.inspectEffects)
+		and anim.AnimationId:find(tostring(cfg.inspectAnimationId), 1, true) then
+		runInspect(held, st, cfg, track)
+		return
+	end
+	local id = inspectIdOf(held.Name)
+	if id and anim.AnimationId:find(tostring(id), 1, true) then genericInspect(held, st, track) end
+end
+
+local function setupPreview(tool, label)
+	local cfg = weaponConfig[tool.Name]
+	local st = { token = 0, tool = tool, fx = {}, label = label }
+	previewState[tool] = st
+	emuInit(tool, st, cfg)
+	if cfg and cfg.colorCycle and cfg.colorCycle.Colors then
+		st.cc = cfg.colorCycle
+		st.t = collectColorTargets(tool, cfg.colorCycle)
+		st.idx = colorIndex[label] or 1
+		applyColor(st, st.idx)
+	end
+	tool.Unequipped:Connect(function()
+		st.token += 1
+		tool:SetAttribute("Inspecting", false)
+		if env.InspectCamera then env.InspectCamera.Stop() end
+		resetEmu(tool, st, cfg)
+		if st.cc then
+			st.idx = st.idx % #st.cc.Colors + 1
+			colorIndex[label] = st.idx
+			applyColor(st, st.idx)
+		end
+	end)
+end
+
+local function watchAnimator(char)
+	task.spawn(function()
+		local hum = char:WaitForChild("Humanoid", 10)
+		local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+		if animator and not destroyed then connect(animator.AnimationPlayed, onInspectTrack) end
+	end)
+end
+
+-- ===== inspect camera: swings to a front angle only while a weapon is being inspected, then hands the camera back =====
+-- Shared by Weapon Preview and Weapon Skin through getgenv().InspectCamera. It only starts when the camera is in the normal
+-- (Custom) mode, so it never fights a game cutscene or the Helper's wash/trash view, and it always gives the camera back.
+do
+	local old = env.InspectCamera
+	if not (old and old.version == 3) then
+		if old and old.Stop then pcall(old.Stop) end
+		local RunSvc = game:GetService("RunService")
+		local BIND, BLEND = "InspectCameraStep", 0.35
+		-- cinematic framing: the player stays dead centre, shot from the front at a slight low angle, slowly pushing in while the camera drifts round
+		local SHOT = { dist0 = 9.0, dist1 = 6.5, ang0 = math.rad(30), ang1 = math.rad(6), height = -0.4, aim = Vector3.new(0, 0.9, 0), fov = 52 }
+		local state
+		-- while the shot runs every other on-screen UI is hidden (client side only) and put back exactly as it was afterwards
+		local StarterGui = game:GetService("StarterGui")
+		local UI_SKIP = { TouchGui = true }
+		local CORE_HIDE = { "Backpack", "Chat", "PlayerList", "Health", "EmotesMenu" }
+		local ui
+		local function hideGui(g)
+			if ui and g:IsA("ScreenGui") and g.Enabled and not UI_SKIP[g.Name] and not g.Name:find("Cinematic", 1, true) then
+				ui.guis[g] = true
+				g.Enabled = false
+			end
+		end
+		local function restoreUi()
+			local u = ui
+			if not u then return end
+			ui = nil
+			if u.conn then u.conn:Disconnect() end
+			for g in pairs(u.guis) do
+				if g.Parent then pcall(function() g.Enabled = true end) end
+			end
+			for t in pairs(u.core) do pcall(StarterGui.SetCoreGuiEnabled, StarterGui, t, true) end
+		end
+		local function hideUi()
+			if ui then return end
+			local pg = lp:FindFirstChildOfClass("PlayerGui")
+			if not pg then return end
+			local mine = { guis = {}, core = {} }
+			ui = mine
+			for _, g in ipairs(pg:GetChildren()) do pcall(hideGui, g) end
+			if gethui then -- the preview window lives outside PlayerGui, hide it too
+				local okH, h = pcall(gethui)
+				if okH and h then
+					for _, g in ipairs(h:GetChildren()) do
+						if g.Name == "WeaponPreviewGui" then pcall(hideGui, g) end
+					end
+				end
+			end
+			mine.conn = pg.ChildAdded:Connect(function(g) pcall(hideGui, g) end)
+			for _, name in ipairs(CORE_HIDE) do
+				local t = Enum.CoreGuiType[name]
+				local ok, on = pcall(StarterGui.GetCoreGuiEnabled, StarterGui, t)
+				if ok and on then
+					mine.core[t] = true
+					pcall(StarterGui.SetCoreGuiEnabled, StarterGui, t, false)
+				end
+			end
+			task.spawn(function() -- safety net: the interface always comes back, even if the shot ended without Stop
+				while ui == mine do
+					task.wait(0.5)
+					if ui == mine and (not state or os.clock() - state.t0 > state.duration + 1.5) then restoreUi() end
+				end
+			end)
+		end
+		local function keepUiHidden() -- some UI scripts switch themselves back on: hold them off every frame
+			if not ui then return end
+			for g in pairs(ui.guis) do
+				if g.Parent and g.Enabled then g.Enabled = false end
+			end
+		end
+		local cameraApi = { version = 3, hideUi = true }
+		function cameraApi.Stop(keepType)
+			if not state then return end
+			state = nil
+			restoreUi()
+			pcall(function() RunSvc:UnbindFromRenderStep(BIND) end)
+			local cam = workspace.CurrentCamera
+			if not keepType and cam and cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Custom end
+			if cam and cameraApi.fov0 then cam.FieldOfView = cameraApi.fov0 end
+		end
+		local function step()
+			local s = state
+			local cam = workspace.CurrentCamera
+			local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+			if not (s and cam and root) or cam.CameraType ~= Enum.CameraType.Scriptable then
+				cameraApi.Stop(true) -- someone else took the camera, or the character is gone: let go without touching it
+				return
+			end
+			local t = os.clock() - s.t0
+			if t >= s.duration then cameraApi.Stop() return end
+			keepUiHidden()
+			local a = 1
+			if t < BLEND then a = t / BLEND elseif t > s.duration - BLEND then a = (s.duration - t) / BLEND end
+			a = math.clamp(a, 0, 1)
+			a = a * a * (3 - 2 * a)
+			local p = math.clamp(t / s.duration, 0, 1)
+			p = p * p * (3 - 2 * p)
+			local base = root.CFrame * CFrame.Angles(0, SHOT.ang0 + (SHOT.ang1 - SHOT.ang0) * p, 0)
+			local aim = root.Position + SHOT.aim
+			local pos = base:PointToWorldSpace(Vector3.new(0, SHOT.height, -(SHOT.dist0 + (SHOT.dist1 - SHOT.dist0) * p)))
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = { lp.Character }
+			params.RespectCanCollide = true
+			local hit = workspace:Raycast(aim, pos - aim, params)
+			if hit then pos = aim + (hit.Position - aim) * 0.92 end -- stay in front of walls
+			cam.CFrame = s.saved:Lerp(CFrame.lookAt(pos, aim), a)
+			cam.FieldOfView = s.fov + (SHOT.fov - s.fov) * a
+		end
+		function cameraApi.Run(duration)
+			if state then -- already inspecting: keep the angle and just extend it
+				state.duration = (os.clock() - state.t0) + duration
+				return true
+			end
+			local cam = workspace.CurrentCamera
+			if not cam or cam.CameraType ~= Enum.CameraType.Custom or not (lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")) then return false end
+			cameraApi.fov0 = cam.FieldOfView
+			state = { t0 = os.clock(), duration = duration, saved = cam.CFrame, fov = cam.FieldOfView }
+			cam.CameraType = Enum.CameraType.Scriptable
+			RunSvc:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value + 1, step)
+			if cameraApi.hideUi then pcall(hideUi) end
+			return true
+		end
+		env.InspectCamera = cameraApi
+	end
+end
+
+-- ===== the Lightning Fork preview =====
+local FORK_NAME = "LightningFork"
+
+local function findForkTemplate()
+	local models = RS:FindFirstChild("Models")
+	local weapons = models and models:FindFirstChild("Weapons")
+	if not weapons then return nil end
+	local folder = weapons:FindFirstChild(FORK_NAME)
+	local direct = folder and folder:FindFirstChild(FORK_NAME)
+	if direct and direct:IsA("Tool") then return direct end
+	for _, d in ipairs(weapons:GetDescendants()) do
+		if d:IsA("Tool") and d.Name == FORK_NAME then return d end
+	end
+	return nil
+end
+
+-- there is no window any more: the flight code's status messages are dropped
+local function setStatus(_text) end
+
+local function removePreviews(noWait)
+	local hum = humanoid()
+	if hum and heldPreview() then
+		hum:UnequipTools()
+		if not noWait then task.wait(0.2) end
+	end
+	for _, c in ipairs({ backpack(), lp.Character }) do
+		if c then
+			for _, t in ipairs(c:GetChildren()) do
+				if t:IsA("Tool") and t:GetAttribute(PREVIEW_ATTR) then t:Destroy() end
+			end
+		end
+	end
+end
+
+-- Puts a client-side Lightning Fork preview into the Backpack (not equipped). Nothing is added when a real LightningFork is already owned
+-- or a preview already exists. Returns the preview tool, or nil when none was added.
+local function givePreview()
+	if destroyed then return nil end
+	local bp = backpack()
+	if not bp then return nil end
+	if realTool(FORK_NAME) then return nil end
+	for _, c in ipairs({ bp, lp.Character }) do
+		if c then
+			for _, t in ipairs(c:GetChildren()) do
+				if t:IsA("Tool") and t:GetAttribute(PREVIEW_ATTR) and t:GetAttribute(KEY_ATTR) == FORK_NAME then return t end
+			end
+		end
+	end
+	local template = findForkTemplate()
+	if not template then return nil end
+	local clone = template:Clone()
+	clone:SetAttribute(PREVIEW_ATTR, true)
+	clone:SetAttribute(KEY_ATTR, FORK_NAME)
+	applyForm(clone, false)
+	setupPreview(clone, FORK_NAME)
+	clone.Parent = bp
+	return clone
+end
+
+-- ===== Sailor flight (v5.0) =====
+-- Triple jump (jump, the game's own double jump, then one more press in the air) while a Sailor Spatula is Transformed starts free flight with the wings the game already
+-- gives the transformed spatula. No wing models are built here and nothing is flapped by this script: the wings are the game's own.
+-- Client-side only: nothing is fired to the server. Works for the preview tool (attribute WP_Key == "SailorSpatula") and for a real SailorSpatula, as long as
+-- the tool attribute Transformed == true and Inspecting ~= true.
+-- The body is driven by the avatar's own animations (no procedural joint poses any more): the avatar's Idle while hovering and its horizontal Run pose while flying,
+-- cross-faded by speed. The ids are read live: Config.Anim override first, then the pack chosen in the BundleAnimations tool, then the avatar's Animate script.
+-- The levitation is bouncy: a slow vertical float while hovering and an underdamped spring on vertical speed, so starts, stops and direction changes overshoot a little.
+-- Keys: G unfly/take off, W/A/S/D move (camera relative), Space ascend, LeftCtrl descend, LeftShift boost.
+-- Feathers: while flying the game's own wing feathers are denser, bigger and take the wings' live color (FK.Feather*); the hand/foot ribbons are a feather stream in that same color (FK.Trail*).
+do
+	if env.SailorWings and env.SailorWings.Destroy then pcall(env.SailorWings.Destroy) end
+	pcall(function() RunService:UnbindFromRenderStep("SailorFlightVisual") end)
+	local staleFx = Workspace:FindFirstChild("WP_SailorFlightFx")
+	if staleFx then pcall(function() staleFx:Destroy() end) end
+	local HttpService = game:GetService("HttpService")
+
+	local FK = {
+		ToolKeys = { LightningFork = true }, -- the only tool that can fly while Transformed
+		AirJumpDelay = 0.2, -- same lockout as MeleeWeapon's double jump: no air jump in the first 0.2s of an airtime
+		PressGap = 0.14, -- minimum time between the 2nd and 3rd press
+		LaunchBoost = 58,
+		-- feathers + trail: the game's own wing feathers get denser while flying and take the wings' live color; the white-to-pink ribbons are replaced by a feather stream
+		FeatherRate = 26, -- per wing, feathers per second while flying (the game's own emitter does 3)
+		FeatherBoostRate = 60, -- extra per second at full boost
+		FeatherBurstMult = 3, -- takeoff feather bursts are this many times bigger
+		FeatherSize = 0.4, -- studs while flying (the game's own is 0.25)
+		FeatherTexture = "rbxassetid://14992689187", -- measured live on the game's WingPart "feather" emitter; used by the trail when no game feather is found
+		WingColorFallback = Color3.fromRGB(244, 117, 255), -- measured live on the game's "Wing" particle (Wing Left / Wing right); used only when the wings are not found
+		TrailRate = 16, -- feathers per second from each hand and foot while moving
+		TrailSize = 0.35,
+		Cruise = 48,
+		BoostMultiplier = 1.9,
+		AscendSpeed = 36,
+		DescendSpeed = 46,
+		Accel = 4.2,
+		MaxClimb = 380, -- studs above the takeoff height
+		FovKick = 14,
+		LandRayLength = 4.5,
+		GroundSkim = 0.25, -- studs above standing floor height to skim when flying at ground level without landing
+		TakeoffFlourish = "Flip", -- stand-in when the flip animation cannot load: the procedural backflip instead of the twirl; -- played automatically right after the triple jump (set to nil to skip)
+		TakeoffFlourishDelay = 0.15,
+		-- levitation bounce
+		HoverBobHeight = 0.9, -- studs, amplitude of the up/down float while hovering
+		HoverBobRate = 0.55, -- cycles per second
+		HoverBobFadeSpeed = 14, -- the float fades out as the requested speed rises to this (studs/s)
+		HoverSway = 0.035, -- radians of gentle side roll while hovering
+		-- v6.25: backwards uses the default hover/glide animation (same as the rest) and sways; left/right steering gets a fancy roll kick
+		BackSway = 0.10, -- radians of side-to-side roll while flying backwards
+		BackSwayRate = 0.85, -- cycles per second of that sway
+		SteerRollKick = 0.30, -- one-off roll kick when a left/right key is first pressed
+		SteerRollRate = 9, -- how fast the steering kick decays
+		SteerAnimSpeed = 1.25, -- the glide animation plays this much faster while steering sideways
+		-- v6.26 boost animation: the "flying animation pack" (bundle 260979725792006). Its Run wrapper
+		-- (asset 124864187997834) holds the playable Animation 92072463944520, which is what plays while
+		-- boost is held; its playback speed follows the real boost so the motion matches the speed.
+		BoostAnimPack = 260979725792006, -- documented pack id (only for reference / re-resolving the wrapper)
+		BoostAnimWrapper = 124864187997834, -- the pack's "Run Animation" asset: GetObjects inside it gives the playable Animation
+		BoostAnimSpeedMin = 1.0, -- playback speed the moment the boost starts (x the clip's own speed)
+		BoostAnimSpeedMax = 1.9, -- playback speed at full boost: matches Cruise -> Cruise*BoostMultiplier
+		BounceFrequency = 8, -- vertical spring, rad/s: higher is snappier
+		BounceDamping = 0.55, -- 1 = no overshoot, lower = bouncier (0.55 is roughly a 12% overshoot)
+		-- avatar animations. Hover = the avatar's idle, Glide = its horizontal run pose.
+		-- Anim.<name> = "rbxassetid://..." overrides the lookup; nil reads the BundleAnimations pack, then the Animate script.
+		-- v6.11: the intended flight animations, used on any device/account when no active BundleAnimations pack is readable. Roblox catalog animations (Flying Animation Pack idle, Fly Godly Animation run, Front Flip), ids as resolved from the BundleAnimations pack in v6.10. R15 only; set a slot to nil to use that avatar's own animation instead.
+		IntendedAnims = { Hover = "rbxassetid://85564489381760", Glide = "rbxassetid://78632293552542", Flip = "rbxassetid://89710876204223", Boost = "rbxassetid://92072463944520" },
+		PreferLiveAnims = false, -- true = the avatar's live idle/run tracks win over IntendedAnims (the v6.10 behaviour)
+		Anim = { Hover = nil, Glide = nil, Flip = nil, Boost = nil }, -- v6.1: nil = read the user's current avatar animations (active BundleAnimations mix/bundle or character Animate); set an rbxassetid string here only to force an override
+		AnimateSlots = { Hover = { folder = "idle", prefer = "Animation1" }, Glide = { folder = "run", prefer = "RunAnim" }, Flip = { folder = "fall", prefer = "FallAnim" }, Boost = { folder = "run", prefer = "RunAnim" } },
+		AnimPriority = Enum.AnimationPriority.Action4,
+		AnimFade = 0.25,
+		-- takeoff flip: the avatar's own flip animation (the FallAnim of the chosen pack: "Front Flip" in the BundleAnimations mix) plays over the hover pose right after the
+		-- triple jump, instead of the procedural twirl. Anim.Flip = "rbxassetid://..." overrides the lookup. TakeoffFlip = false brings the old twirl back.
+		-- Without a flip animation (no pack chosen, only the stock fall pose) the twirl is used as before.
+		TakeoffFlip = true,
+		-- v6.0: the Lightning Fork takeoff is a segment of an emote (catalog id; the Animation inside is read with GetObjects). Start/Stop in seconds of the 8.4 s looped emote; the default 0.0..1.1 is the lift from the standing pose into the forward-tilted float (measured from the joint curve, NOT yet checked by eye: tune Start/Stop/Speed live). nil = off.
+		TakeoffEmote = { Id = 88425531063616, Start = 0.22, Stop = 1.12, Speed = 1.15, FadeIn = 0.12, FadeOut = 0.30 },
+		TakeoffEmoteForkOnly = true, -- the emote takeoff is for the Lightning Fork only; the Sailor Spatula keeps the flip
+		TakeoffEmoteLift = 16, -- studs/s of extra climb during the emote segment, easing out (UNCALIBRATED: 0 = no extra climb)
+		TakeoffRandom = false, -- each takeoff randomly plays either the avatar flip or the procedural twirl (FK.TakeoffFlourish); false = always the flip
+		FlipSpeed = 1.15,
+		TakeoffFlipSpeeds = { 1.45, 1.0 }, -- v5.2: one entry per flip, its animation speed: fast first flip, slower second flip = a hang at the top of the leap (nil = TakeoffFlipCount flips at FlipSpeed)
+		TakeoffForward = 22, -- studs/s of forward drive along the heading at the start of the flip, easing out (uncalibrated: 0 = straight up)
+		FlipPriority = Enum.AnimationPriority.Action4, -- Core is the LOWEST priority, so under the Action4 hover/glide tracks the flip never showed; hover/glide also fade out while it plays
+		FlipFadeIn = 0.06,
+		FlipFadeOut = 0.18,
+		FlipFallbackLength = 0.65, -- only used when the track has not reported its length yet
+		-- rigid wings: the game's wing sprites are locked to the UpperTorso, so they swayed (about 16 degrees) with the hover and glide animations. While flying, copies of the
+		-- two "Wing" emitters sit on an invisible anchor that follows the body's AVERAGE pose instead (the game's own emitters are switched off meanwhile and restored on landing).
+		-- The poses below (UpperTorso relative to HumanoidRootPart, averaged over one loop of each animation) were measured on this avatar with the two animation ids named here;
+		-- with other animations or ids the wings are left as the game made them. WingsRigid = false turns it off.
+		WingsRigid = true,
+		WingMode = "Glued", -- "Glued": the game's own wing emitters stay on the UpperTorso and nothing touches them, so the wings move exactly with the body and cannot detach; "Pinned": the v5.1 anchored copies (needs WingsRigid)
+		WingPinBlend = 6, -- how fast the wings settle into the rigid pose
+		WingsFollowFlip = true, -- false: the wings stay rigid on the body for the whole flight, flip and tricks included; true: they ride the torso during the takeoff flip
+		TakeoffFlipCount = 2, -- how many times the avatar's flip animation plays back to back at takeoff (1 = a single flip)
+		TakeoffArcLift = 22, -- studs/s of extra climb at the start of the takeoff flip, easing out over its length (uncalibrated: raise for a bigger leap)
+		TakeoffBursts = true, -- feather and star bursts plus a halo ring on every flip beat and at the end of the flip
+		TakeoffFovPunch = 9, -- degrees of extra field of view at takeoff that decay back (0 = off)
+		WingsFrozen = false, -- the wings keep ONE pose on the body for the whole flight: no slide between the hover and the glide pose when you start or stop moving (needs WingsRigid)
+		WingFrozenPose = "Hover", -- the pose the wings are frozen in: "Hover" (upright behind the back) or "Glide" (flat)
+		TakeoffSpiralTurns = 1, -- whole turns of the body during the corkscrew flip (Combo): keep it an integer so the avatar ends facing its heading
+		TakeoffGhosts = true, -- neon afterimages of the body left behind during the takeoff flips (Combo / Flip / Twirl)
+		TakeoffGhostInterval = 0.075, -- seconds between afterimages
+		TakeoffGhostLife = 0.45, -- seconds an afterimage takes to fade out
+		TakeoffGhostAlpha = 0.56, -- starting transparency of an afterimage (0 solid, 1 invisible)
+		WingRootsOnBody = true, -- every frame each wing's root is put back on the live torso's wing attachment, so the wings cannot drift off the body; false = the old single rigid anchor
+		WingFollowAngle = { 4, 20 }, -- degrees: the rigid wing orientation stays still while the live torso is within the first value of it and follows the torso fully at the second (nil = never follow)
+		WingPoseLatch = { 0.3, 0.7 }, -- the hover/glide wing pose switches only when the body's glide amount crosses these (hysteresis), so changes of speed do not move the wings (nil = follow the glide amount continuously)
+		TakeoffStyle = "Emote", -- v6.0 default (the Fork uses the emote segment, everything else the flip). v5.2 default was Flip: the clean double front flip. "Combo": the flip animation and a full spin together from the launch (a corkscrew flip); "Sequence": the old combo, the spin first and then the flips; "Twirl" or "Flip": only that one; "Random": a different one each takeoff. TakeoffFlip = false forces "Twirl"
+		TakeoffTwirlTime = 0.9, -- seconds of the takeoff spin
+		TakeoffTwirlTurns = 1, -- whole turns of the takeoff spin: keep it an integer, or the avatar ends the spin facing away from its heading
+		TakeoffTwirlLift = 14, -- studs/s of extra climb during the spin, easing out (uncalibrated: raise for a higher leap)
+		TakeoffBeatPunch = 4, -- degrees of extra field of view on every takeoff beat (spin start, each flip, the finish), decaying back
+		WingPoseRate = 12, -- per second: how fast the wing pose follows the body between the hover pose and the glide pose (the avatar lies flat when it glides, so the wings must turn with it)
+		WingSwayKeep = 0, -- v5.1: 0 now: the wing roots stay on the body (WingRootsOnBody) and WingFollowAngle only lets the wings follow the torso when it leaves the rigid pose. Older note: -- 0 = the wings are pinned to the body's average pose (any sway of the torso is ignored, they can look detached); 1 = they follow the animated torso exactly (the old sway). A little of the torso's motion is kept so they stay attached
+		WingFlipFollow = 22, -- per second: how fast the wings lock onto the torso while the takeoff flip plays (they ride the body through the flip instead of staying behind)
+		WingFallbackTau = 0.45, -- seconds of smoothing of the wing pose against the body when the calibrated pose does not match the animation ids in use
+		-- v5.3 wing alignment (WingMode = Glued): the game's wing sprites are flat panels in the torso's frontal plane, rooted about 1.4 studs behind its centre, made for an upright body. In the glide pose the torso lies face-down, so the panels turn horizontal (thin slivers from behind) and float above the back. While gliding each wing attachment is turned back to the upright orientation (relative to the root, so the wings also stop swaying with the torso animation) and moved onto the back. Client-only: only the attachments' local CFrame is changed, restored on landing.
+		WingGlideAlign = true, WingGlideIncline = 40, WingGlideDihedral = 40, -- v5.4 degrees (uncalibrated, set by screenshot): the wing panels rise toward the head so they face a camera behind and above; the outer edges lift above the back
+		WingGlideBackZ = 0.35, -- studs from the torso centre along its back axis while gliding (the game's own is about 1.4) (uncalibrated)
+		WingGlideYaw = 0, -- degrees: extra turn of the upright wing panels around the vertical (uncalibrated)
+		WingAlignRate = 10, -- per second: how fast the wings blend between the game's pose and the aligned pose
+		-- v5.5 rigid wings (WingMode = Glued): the wing attachments are re-posed every frame so the wings keep the torso's AVERAGE pose against the root (FK.WingPin for the two measured animation ids, a slow average of the torso for other ids) instead of swinging with the animated torso. The leash puts them back on the live torso when the body really leaves its average pose: fully rigid below the first value, fully on the live torso at the second.
+		WingRigid = true, -- false = the v5.4 behaviour: the wings ride the animated torso
+		WingRigidRot = { 40, 80 }, -- degrees between the live torso and the average pose (uncalibrated: the hover animation swings about 30)
+		WingRigidPos = { 0.9, 1.8 }, -- studs between the live and the average wing root (uncalibrated)
+		WingRigidRate = 14, -- per second: how fast the leash blends
+		-- v5.3 tilt (the sideways bank in glide): the old bank followed camera turns at gain 0.32 and strafing at 0.55, clamped at 1 rad with a fast response, so a mouse flick or an A/D tap snapped the body up to about 57 degrees
+		BankYawGain = 0.2,
+		BankLateralGain = 0.3,
+		BankMax = 0.42, -- rad (about 24 degrees): soft ceiling of the tilt
+		BankDeadzone = 0.12, -- rad/s of camera turn rate that is ignored
+		BankRate = 3.2, -- per second: how fast the tilt follows its target
+		BankMaxSpeed = 1.1, -- rad/s: the tilt never changes faster than this
+		TakeoffWingFlash = false, -- the game's big "WingBurst Flash" wing sprite (25 studs) at takeoff; false leaves it out, the feather burst stays
+		-- transform (inspect) while walking or flying: the inspect animation keys the whole body, legs and LowerTorso included. While it plays it is raised over the
+		-- locomotion, and whenever the character moves, is airborne or flies, the lower body is re-posed from the locomotion animations (their own keyframes at the live track time).
+		InspectLayer = true,
+		InspectPriority = Enum.AnimationPriority.Action2, -- above Action-authored pack animations, which otherwise tie 50/50 with the inspect
+		InspectFlightPriority = Enum.AnimationPriority.Action4, -- while flying; the flight tracks drop to ThrowFlightPriority meanwhile
+		InspectLayerBlend = 10, -- how fast the legs hand over between the inspect pose and the locomotion
+		WingPin = {
+			HoverId = "rbxassetid://114927178120749",
+			GlideId = "rbxassetid://78632293552542",
+			Hover = CFrame.new(-0.200180113, 0.803351402, 0.0264645051, 0.704131842, -0.125242054, -0.698936939, 0.103707738, 0.991906106, -0.0732604563, 0.702455103, -0.0209001452, 0.711421192),
+			Glide = CFrame.new(-0.137008116, -0.778506875, -1.08303678, 0.996870458, -0.00154030602, -0.0790382475, 0.0789678469, -0.0270607695, 0.99650979, -0.00367376581, -0.999632657, -0.0268544443),
+		},
+		-- throw while hovering/flying (uncalibrated: the throw animation keys the torso and legs too, so lower ThrowWeightGlide if it pulls the glide pose too far upright)
+		ThrowLayer = true, -- false = the throw stays hidden under the flight pose like before
+		ThrowPriority = Enum.AnimationPriority.Action4,
+		ThrowFlightPriority = Enum.AnimationPriority.Action3, -- flight tracks while a throw plays
+		ThrowWeightHover = 1,
+		ThrowWeightGlide = 1,
+		ThrowFadeIn = 0.05,
+		ThrowFadeOut = 0.1,
+		GlideStartSpeed = 6, -- below this the avatar hovers upright
+		GlideFullSpeed = 20, -- at this speed and above the body is fully in the glide pose
+		Keys = {
+			Boost = Enum.KeyCode.LeftShift,
+			Ascend = Enum.KeyCode.Space,
+			Descend = Enum.KeyCode.LeftControl,
+			Toggle = Enum.KeyCode.G,
+		},
+	}
+	flight.Config = FK
+	FK.Glow = GLOW -- v6.31: live knobs: Match, Strength, RefColor, AuraLightScale, AuraRangeScale
+	FK.FxIntensity = 1.0 -- v6.14: multiplier on emitter rates and bolt frequency in Lightning Fork flight (1 = the v6.13 amount, uncalibrated by eye: raise for more)
+	FK.ZapBudget = 420 -- v6.14: max live bolt parts at once (each bolt is up to 33 parts); extra bolts are skipped while over it
+	FK.TrailWidth = 1.6 -- v6.14: BlinkTrail width scale
+	FK.TrailLife = 0.8 -- v6.14: BlinkTrail lifetime in seconds
+	FK.AuraLight = true -- v6.14: pulsing PointLight on the root while the fork flies
+	FK.GroundArcs = true -- v6.14: bolts from the body down to the ground below
+	FK.Sfx = true -- v6.17: electricity sounds in Lightning Fork flight (false = silent)
+	FK.SfxVolume = 0.55 -- v6.28: master volume of the flight/transform sounds (was 2: too loud)
+	FK.SfxMax = 8 -- v6.28: most flight sounds playing at once, all flyers together (was 14)
+	FK.ThrowThunder = true -- v6.29: thunder crack + sky bolt where every Lightning Fork throw lands (local and other script users)
+	FK.ThrowThunderVolume = 0.9 -- v6.28: absolute volume of the throw thunder (not scaled by SfxVolume)
+	FK.RockVolume = 1.4 -- v6.28: earth rumble on impact (the game's own default is 0.2)
+	FK.RockRollOff = 160 -- v6.28: how far the rumble carries in studs (game default 80)
+	FK.TravelVolume = 0.9 -- v6.28: Travel blink sound (v6.39: no longer played; kept so older configs still load)
+	FK.StrikeSfxId = "rbxassetid://131300621" -- v6.39: sound of the first flight-takeoff lightning strike (8.29 s asset)
+	FK.StrikeSfxId2 = "rbxassetid://136200956329896" -- v6.40: sound of the second flight-takeoff strike (2.24 s asset)
+	FK.StrikeSfxVolume = 1 -- v6.39: absolute volume of that strike sound
+	FK.StrikeSfxDur = 2 -- v6.41: seconds of the first takeoff sound before its short fade (the asset is 8.29 s)
+	FK.StrikeSfxDur2 = 2.3 -- v6.41: seconds of the second takeoff sound (the asset is 2.24 s)
+	FK.StrikeSfxStart = 0 -- v6.39: where in the asset each strike starts
+	FK.TakeoffStrikeGap = 0.6 -- v6.41: seconds between the two takeoff strikes, so each bolt and its sound read separately
+	FK.SfxIds = { Loop = "rbxassetid://74768361388683", Crackle = "rbxassetid://118075222341359", Burst = "rbxassetid://118075222341359" } -- v6.22: Roblox library electricity sounds (see the header)
+	FK.SfxLayer = "rbxassetid://74768361388683" -- v6.22: second sound mixed with Crackle/Burst (nil = single sound)
+	FK.UseBundle = false -- v6.19: true = the active BundleAnimations pack drives the flight on this client (the v6.18 behaviour); false = always the intended animations, so every user flies the same
+	FK.RemoteAnimNormalize = true -- v6.19: replace other players' foreign looped flight animations with the intended Hover/Glide on this client
+	FK.SfxFile = "Weapon_Preview/ssj2_electric.mp3" -- v6.20: your sound file in the executor workspace folder (checked every 3 s until found)
+	FK.SfxId = nil -- v6.20: "rbxassetid://<id>" of the same sound uploaded to Roblox: the only route that needs nothing on other users' PCs
+	FK.SfxUrl = nil -- v6.20: direct download link of the mp3 (e.g. a raw GitHub link): users without the file download it once into SfxFile
+	FK.SfxPitch = 1 -- v6.20: playback speed of the custom sound
+	FK.SfxClipLength = 9.5 -- v6.20: length in seconds of the custom file (used until the engine reports TimeLength; measured 9.53 s on the supplied file)
+	FK.ThunderId = "rbxassetid://9120016037" -- v6.17: the game's own Sounds.Thunder (8.78 s long, only the first ~1.8 s is played); nil = no thunder
+	FK.TransformSfx = true -- v6.24: spin, electric charge, thrust & thunder SFX during Lightning Fork inspect/transformation
+	FK.TransformSfxIds = {
+		Spin = "rbxassetid://135315310485417",
+		SpinAlt = "rbxassetid://624706518",
+		Thrust = "rbxassetid://6767836089",
+		ThrustHit = "rbxassetid://6603295777",
+		ThrustBoom = "rbxassetid://5540424854",
+		Charge = "rbxassetid://74768361388683",
+		Zap = "rbxassetid://9116273379",
+		ZapAlt = "rbxassetid://118075222341359",
+		Thunder = "rbxassetid://9120016037",
+	}
+
+	local PI = math.pi
+	-- v6.0: the emote asset holds an Animation instance; its AnimationId is the one the Animator can load. Resolved once in the background.
+	local emoteInfo = { animId = nil, state = "idle" } -- idle | loading | ready | failed
+	local function resolveEmote()
+		local E = FK.TakeoffEmote
+		if not E or not E.Id or emoteInfo.state ~= "idle" then return end
+		emoteInfo.state = "loading"
+		task.spawn(function()
+			local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. tostring(E.Id)) end)
+			local a = ok and type(objs) == "table" and objs[1] or nil
+			local id = nil
+			if a and typeof(a) == "Instance" and a:IsA("Animation") and a.AnimationId ~= "" then id = a.AnimationId end
+			if a and typeof(a) == "Instance" then pcall(function() a:Destroy() end) end
+			if not id and tonumber(E.Id) == 88425531063616 then id = "rbxassetid://112089880074848" end
+			emoteInfo.animId = id
+			emoteInfo.state = id and "ready" or "failed"
+		end)
+	end
+	resolveEmote()
+	flight.EmoteInfo = emoteInfo
+	local ANIM_NAMES = { "Hover", "Glide", "Boost", "Flip" } -- Flip plays as a one-shot overlay; Boost blends in while boost is held; Hover/Glide blend by speed
+	local updateRemoteFx -- forward declaration so renderStep calls the real function instead of nil
+	-- v6.4: neutral Roblox-owned Idle IDs at Weight 0.0001 + Speed 0.01*idx encode flight + fork color silently without raising arms
+	local BEACON_COLORS = {
+		Color3.fromRGB(43, 135, 255),
+		BrickColor.new("New Yeller").Color,
+		BrickColor.new("Royal purple").Color,
+		BrickColor.new("Really red").Color,
+		BrickColor.new("Lime green").Color,
+		BrickColor.new("Institutional white").Color,
+		BrickColor.new("Hot pink").Color,
+	}
+	local BEACON_ID_R15, BEACON_ID_R6 = "507766388", "180435571"
+	local AIM_YAW_R15, AIM_PITCH_R15 = "507766666", "507768375"
+	local AIM_YAW_R6,  AIM_PITCH_R6  = "128777973", "128853357"
+	local BEACON_LEGACY_DECODE = {}
+	for idx, id in ipairs({ "507770239", "507770453", "507770677", "507770818", "507771019", "507776043", "507777268" }) do BEACON_LEGACY_DECODE[id] = idx end
+	for idx, id in ipairs({ "128777973", "128853357", "129423030", "129423131", "182435998", "182436842", "182436935" }) do BEACON_LEGACY_DECODE[id] = idx end
+	local STOCK_ANIM_IDS = {
+		["507766388"] = true, ["507766666"] = true, ["180435571"] = true,
+		["507768375"] = true, ["14618196485"] = true, ["112089880074848"] = true,
+		["913376220"] = true, ["913402848"] = true, ["180426354"] = true, ["507766666"] = true,
+		["507767968"] = true, ["507765000"] = true, ["180436148"] = true, ["125750702"] = true,
+		["507765644"] = true, ["913384386"] = true, ["913389285"] = true,
+	}
+	for id in pairs(BEACON_LEGACY_DECODE) do STOCK_ANIM_IDS[id] = true end
+	local liveAnims = setmetatable({}, { __mode = "k" }) -- ch -> { Hover = id, Glide = id }
+	local S = {
+		flying = false, mode = nil, landT = 0, wasEligible = false,
+		glide = 0, bobT = 0, bobW = 0, vyRate = 0,
+		backW = 0, steerW = 0, steerKick = 0, steerSign = 0, yawSteer = 0,
+		vel = Vector3.zero, heading = Vector3.new(0, 0, -1),
+		lean = 0.1, bank = 0, yawRate = 0, boost = 0, speedNow = 0, boostAnimF = 0,
+		takeoffPhase = nil, takeoffY = 0,
+		trails = nil, folder = nil, anim = nil,
+		rig = {}, charConns = {}, humTouched = false,
+		airSince = nil, airJumps = 0, lastPress = 0,
+		fov0 = nil, errored = false, dead = false,
+	}
+	flight.State = S
+
+	local function typing() return UIS:GetFocusedTextBox() ~= nil end -- v6.30
+	local function down(kc)
+		if typing() then return false end
+		return UIS:IsKeyDown(kc)
+	end
+	local MT = { up = false, down = false, boost = false, gui = nil, controls = nil, nextLookup = 0, stickX = 0, stickY = 0, stickOn = false } -- v5.8 touch state: held on-screen buttons
+	flight.Touch = MT
+	local function getControls()
+		if MT.controls then return MT.controls end
+		local now = os.clock()
+		if now < MT.nextLookup then return nil end
+		MT.nextLookup = now + 2
+		local ok, c = pcall(function()
+			local ps = lp:FindFirstChild("PlayerScripts")
+			local pm = ps and ps:FindFirstChild("PlayerModule")
+			return pm and require(pm):GetControls()
+		end)
+		if ok and c and type(c.GetMoveVector) == "function" then MT.controls = c end
+		return MT.controls
+	end
+	-- thumbstick / gamepad stick as (right, forward) in -1..1, relative to the camera like W/A/S/D; (0, 0) when idle
+	local function analogMove()
+		if MT.stickOn and (MT.stickX ~= 0 or MT.stickY ~= 0) then return MT.stickX, MT.stickY end -- v5.9 on-screen joystick
+		if typing() then return 0, 0 end -- v6.30
+		local c = getControls()
+		if c then
+			local ok, v = pcall(c.GetMoveVector, c)
+			if ok and typeof(v) == "Vector3" then
+				if v.X * v.X + v.Z * v.Z < 0.0004 then return 0, 0 end
+				return v.X, -v.Z -- the ControlModule vector has -Z forward
+			end
+		end
+		local hum = humanoid()
+		local md = hum and hum.MoveDirection or Vector3.zero
+		local cam = workspace.CurrentCamera
+		if md.Magnitude > 0.02 and cam then
+			local l = cam.CFrame.LookVector
+			local f = Vector3.new(l.X, 0, l.Z)
+			if f.Magnitude > 0.05 then
+				f = f.Unit
+				return md:Dot(f:Cross(Vector3.yAxis)), md:Dot(f)
+			end
+		end
+		return 0, 0
+	end
+	local function lerpn(a, b, t) return a + (b - a) * t end
+	local function smooth(x) x = math.clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+	local function ease(p) return p < 0.5 and 2 * p * p or 1 - ((-2 * p + 2) ^ 2) / 2 end
+
+	local function charParts()
+		local ch = lp.Character
+		if not ch then return nil end
+		local root = ch:FindFirstChild("HumanoidRootPart")
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 then return nil end
+		return ch, root, hum
+	end
+
+	-- v5.6 Lightning Fork helpers (the Fork flies like the Sailor, without wings; its effects use the fork's live colour)
+	local FORK = {}
+	flight.Fork = FORK
+	function FORK.isFork(t)
+		return t ~= nil and (t.Name == "LightningFork" or t:GetAttribute(KEY_ATTR) == "LightningFork")
+	end
+	function FORK.rawColor(t) -- v6.1: tracks WeaponColor (if cycled) and ZeusMain.Arc live (the real colour, v6.31: not brightness-matched)
+		local c = t and t:GetAttribute("WeaponColor")
+		if typeof(c) == "Color3" then return c end
+		local zg = t and t:FindFirstChild("ZeusGrip")
+		local zm = zg and zg:FindFirstChild("ZeusMain")
+		local arc = zm and zm:FindFirstChild("Arc")
+		if arc and arc:IsA("ParticleEmitter") then
+			local k = arc.Color.Keypoints[1]
+			if k then return k.Value end
+		end
+		if zm and zm:IsA("BasePart") then return zm.Color end
+		return Color3.fromRGB(43, 135, 255)
+	end
+	function FORK.color(t) return glowTone(FORK.rawColor(t)) end -- v6.31: what every glowing effect uses
+
+	local function sailorTool()
+		local ch = lp.Character
+		if not ch then return nil end
+		for _, t in ipairs(ch:GetChildren()) do
+			if t:IsA("Tool") and (FK.ToolKeys[t:GetAttribute(KEY_ATTR)] or FK.ToolKeys[t.Name]) then return t end
+		end
+		return nil
+	end
+
+	local function eligible(t)
+		return t ~= nil and t:GetAttribute("Transformed") == true and t:GetAttribute("Inspecting") ~= true
+	end
+
+	local function flatLook()
+		local cam = workspace.CurrentCamera
+		local l = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
+		local f = Vector3.new(l.X, 0, l.Z)
+		if f.Magnitude < 0.05 then return nil end
+		return f.Unit
+	end
+
+	-- ---------- effects ----------
+	local function ensureFolder()
+		if S.folder and S.folder.Parent then return S.folder end
+		local f = Instance.new("Folder")
+		f.Name = "WP_SailorFlightFx"
+		f.Parent = Workspace
+		S.folder = f
+		return f
+	end
+
+	local function ring(cf, grow)
+		local p = Instance.new("Part")
+		p.Shape = Enum.PartType.Cylinder
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+		p.Material = Enum.Material.Neon
+		p.Color = S.ringCol or Color3.fromRGB(255, 214, 240)
+		p.Transparency = 0.48
+		p.Size = Vector3.new(0.16, 2, 2)
+		p.CFrame = cf
+		p.Parent = ensureFolder()
+		TweenService:Create(p, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.16, grow, grow), Transparency = 1,
+		}):Play()
+		Debris:AddItem(p, 0.75)
+	end
+
+	-- ---------- lightning (Lightning Fork flight) ----------
+	FORK.fade = {}
+	function FORK.fxUpdate() -- v6.14: one shared fader for every bolt part (flicker, then fade out), instead of a Tween per part
+		local list = FORK.fade
+		local now = os.clock()
+		local i = 1
+		while i <= #list do
+			local f = list[i]
+			local p = f.p
+			local x = (now - f.t0) / f.life
+			if x >= 1 or not p.Parent then
+				if p.Parent then p:Destroy() end
+				list[i] = list[#list]
+				list[#list] = nil
+			else
+				local tr = f.a + (1 - f.a) * x * x
+				if x < 0.55 and math.random() < 0.18 then tr = math.min(tr + 0.35, 1) end
+				p.Transparency = tr
+				i += 1
+			end
+		end
+	end
+
+	function FORK.zap(a, b, col, thick, life, branches) -- v6.14: three-layer bolt (glow, coloured body, white core), tapered at both ends, with side forks
+		local dir = b - a
+		local len = dir.Magnitude
+		if len < 0.5 or typeof(col) ~= "Color3" then return end
+		if #FORK.fade > (FK.ZapBudget or 420) then return end
+		local u = dir.Unit
+		local up = math.abs(u.Y) > 0.95 and Vector3.xAxis or Vector3.yAxis
+		local side = u:Cross(up).Unit
+		local side2 = u:Cross(side).Unit
+		local segs = math.clamp(math.floor(len / 1.8), 4, 11)
+		local fold = ensureFolder()
+		local t0 = os.clock()
+		local white = col:Lerp(Color3.new(1, 1, 1), 0.85)
+		local glow = thick >= 0.14
+		local prev = a
+		local joints = {}
+		local function add(size, color, alpha, cf)
+			local seg = Instance.new("Part")
+			seg.Anchored, seg.CanCollide, seg.CanQuery, seg.CanTouch, seg.CastShadow = true, false, false, false, false
+			seg.Material = Enum.Material.Neon
+			seg.Color = color
+			seg.Transparency = alpha
+			seg.Size = size
+			seg.CFrame = cf
+			seg.Parent = fold
+			FORK.fade[#FORK.fade + 1] = { p = seg, t0 = t0, life = life, a = alpha }
+		end
+		for i = 1, segs do
+			local t = i / segs
+			local p = a + dir * t
+			if i < segs then
+				local j = len * 0.2 * math.sin(t * PI) -- the jitter dies out at both ends, so the bolt stays attached to its start and end
+				p += side * (math.random() - 0.5) * j + side2 * (math.random() - 0.5) * j
+				joints[#joints + 1] = p
+			end
+			local l = (p - prev).Magnitude
+			if l > 0.05 then
+				local cf = CFrame.lookAt((prev + p) / 2, p)
+				local th = thick * (0.55 + 0.45 * math.sin(t * PI))
+				local sl = l + th * 0.6 -- a little overlap so joints do not show gaps
+				if glow then add(Vector3.new(th * 2.8, th * 2.8, sl), col, 0.72, cf) end
+				add(Vector3.new(th, th, sl), col, 0.05, cf)
+				add(Vector3.new(th * 0.4, th * 0.4, sl), white, 0, cf)
+			end
+			prev = p
+		end
+		if branches and branches > 0 and #joints > 0 then
+			for _ = 1, branches do
+				local jp = joints[math.random(1, #joints)]
+				local off = (u * 0.4 + side * (math.random() - 0.5) * 1.4 + side2 * (math.random() - 0.5) * 1.4).Unit
+				FORK.zap(jp, jp + off * (len * (0.35 + math.random() * 0.25)), col, thick * 0.65, life * 0.8, 0)
+			end
+		end
+	end
+
+	function FORK.burst(n) -- bolts radiating from the body (takeoff, tricks, flourishes)
+		local _, root = charParts()
+		local tool = sailorTool()
+		if not (root and tool) then return end
+		local col = FORK.color(tool)
+		for _ = 1, math.clamp(math.floor(n / 8), 3, 12) do
+			local d = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5)
+			d = d.Magnitude < 0.05 and Vector3.yAxis or d.Unit
+			FORK.zap(root.Position + d * 1.2, root.Position + d * (7 + math.random() * 7), col, 0.2, 0.35, 1)
+		end
+	end
+
+	function FORK.travelFx(root, from, to, col, noSound) -- v6.13: the blink effect between two points (sound, bolts, trail, sparks); used for local and other script users' travel
+		if typeof(from) ~= "Vector3" or typeof(to) ~= "Vector3" or typeof(col) ~= "Color3" then return end
+		FORK.blinkHide(root) -- v6.36: the same 0.25s character/fork disappearance the game's own travel plays
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		-- v6.41: the game's own blink sound is back; no strikes were ever supposed to be part of the teleport
+		if not noSound and root and root.Parent then FORK.travelSfx(root) end
+		for i = 1, 3 do
+			local lift = Vector3.new(0, (i - 2) * 0.9, 0)
+			FORK.zap(from + lift, to + lift, col, 0.3, 0.35)
+		end
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+		p.Transparency = 1
+		p.Size = Vector3.new(0.2, 0.2, 0.2)
+		p.CFrame = CFrame.new(from)
+		p.Parent = ensureFolder()
+		local a0 = Instance.new("Attachment")
+		a0.Position = Vector3.new(0, 0.3, 0)
+		a0.Parent = p
+		local a1 = Instance.new("Attachment")
+		a1.Position = Vector3.new(0, -0.3, 0)
+		a1.Parent = p
+		local srcTrail = fx and fx:FindFirstChild("BlinkTrail")
+		if srcTrail and srcTrail:IsA("Trail") then
+			local tr = srcTrail:Clone()
+			tr.Attachment0, tr.Attachment1 = a0, a1
+			tr.Color = ColorSequence.new(col)
+			tr.Enabled = true
+			tr.Parent = p
+		end
+		local emitters = {}
+		for _, name in ipairs({ "BlinkArc", "BlinkSpark" }) do
+			local src = fx and fx:FindFirstChild(name)
+			if src and src:IsA("ParticleEmitter") then
+				local em = src:Clone()
+				em.Color = ColorSequence.new(col)
+				em.Rate = 160
+				em.Enabled = true
+				em.Parent = a0
+				emitters[#emitters + 1] = em
+			end
+		end
+		TweenService:Create(p, TweenInfo.new(0.12, Enum.EasingStyle.Linear), { CFrame = CFrame.new(to) }):Play()
+		task.delay(0.14, function()
+			for _, em in ipairs(emitters) do em.Enabled = false end
+		end)
+		Debris:AddItem(p, 1.6)
+	end
+
+	-- v6.36: the game's own travel (ThrowWeapon.playTravelStreak) hides the teleporting character for 0.25s on arrival:
+	-- every BasePart and Decal in the character gets LocalTransparencyModifier = 1, then 0. That property is client-only,
+	-- so every client running this script hides the teleporting player for itself; this is what makes the character and
+	-- the fork briefly disappear during the real Lightning Fork travel. Copied here for both the local and remote blink.
+	function FORK.blinkHide(root)
+		local ch = root and root.Parent
+		if not (ch and ch:IsA("Model")) then return end
+		local hidden = {}
+		for _, d in ipairs(ch:GetDescendants()) do
+			if d:IsA("BasePart") or d:IsA("Decal") then
+				d.LocalTransparencyModifier = 1
+				hidden[#hidden + 1] = d
+			end
+		end
+		task.delay(0.25, function()
+			for _, d in ipairs(hidden) do
+				if d.Parent then d.LocalTransparencyModifier = 0 end
+			end
+		end)
+	end
+
+	function FORK.radial(pos, col, n) -- bolts radiating from a point (no character or tool needed, so it also works for other players' flyers)
+		for _ = 1, math.clamp(math.floor(n / 8), 3, 12) do
+			local d = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5)
+			d = d.Magnitude < 0.05 and Vector3.yAxis or d.Unit
+			FORK.zap(pos + d * 1.2, pos + d * (7 + math.random() * 7), col, 0.2, 0.35, 1)
+		end
+	end
+
+	function FORK.colRing(cf, grow, col) -- ring() in a given colour (ring reads S.ringCol)
+		local prev = S.ringCol
+		S.ringCol = col
+		ring(cf, grow)
+		S.ringCol = prev
+	end
+
+	-- v6.38: one sky-to-ground lightning strike. v6.40: used only by the flight takeoff now (the teleport is silent);
+	-- the bolts, ring and arcs are drawn locally on every client, and the sound is parented to the strike point,
+	-- so other script users see and hear it exactly where it landed too. id/dur pick the sound per strike.
+	function FORK.travelStrike(root, pos, col, volScale, pitch, tag, id, dur)
+		if typeof(pos) ~= "Vector3" or typeof(col) ~= "Color3" then return end
+		tag = tag or "WP_StrikeSfx"
+		local ch = root and root.Parent
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.RespectCanCollide = true
+		local ig = { ensureFolder() }
+		if ch then ig[#ig + 1] = ch end
+		for _, n in ipairs({ "Projectiles", "ClientPets" }) do
+			local f = Workspace:FindFirstChild(n)
+			if f then ig[#ig + 1] = f end
+		end
+		rp.FilterDescendantsInstances = ig
+		local hit = Workspace:Raycast(pos + Vector3.new(0, 8, 0), Vector3.new(0, -40, 0), rp)
+		local ground = hit and hit.Position or (pos - Vector3.new(0, 3, 0))
+		local function r() return (math.random() - 0.5) * 2 end
+		local sky = ground + Vector3.new(r() * 5, 42 + math.random() * 8, r() * 5)
+		FORK.zap(sky, ground, col, 0.4, 0.42, 2)
+		FORK.zap(sky + Vector3.new(r() * 6, 0, r() * 6), ground, col, 0.19, 0.32, 1)
+		FORK.colRing(CFrame.new(ground + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, 0, PI / 2), 18, col)
+		FORK.radial(ground + Vector3.new(0, 1.2, 0), col, 30)
+		-- v6.39: one sound per strike (FK.StrikeSfxId / FK.StrikeSfxId2); the old thunder/boom/zap layers are gone
+		local a = Instance.new("Attachment")
+		a.Name = "WP_TravelStrike"
+		a.Parent = Workspace.Terrain
+		a.WorldPosition = ground + Vector3.new(0, 2, 0)
+		Debris:AddItem(a, (dur or FK.StrikeSfxDur or 3) + 0.4)
+		FORK.playAbs(a, id or FK.StrikeSfxId, (FK.StrikeSfxVolume or 1) * (volScale or 1), pitch or 1, dur or FK.StrikeSfxDur or 3, FK.StrikeSfxStart or 0, 300, tag)
+	end
+
+	-- v6.16: T is the flyer's state table: S for the local player, the remote record r for another script user.
+	-- It needs T.vel (Vector3), T.heading (Vector3), T.boost (0..1), optionally T.trick, and keeps T.zapT / T.aura itself.
+	FORK.sfxLive = 0
+	FORK.dl, FORK.assetResolved, FORK.assetId, FORK.assetNote, FORK.assetCheckT = nil, false, nil, nil, 0
+	local function sfxHttpGet(url)
+		local req = (syn and syn.request) or http_request or request or (http and http.request)
+		if req then
+			local ok, r = pcall(req, { Url = url, Method = "GET" })
+			if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" and #r.Body > 1000 then return r.Body end
+		end
+		local ok, body = pcall(function() return game:HttpGet(url) end)
+		if ok and type(body) == "string" and #body > 1000 then return body end
+		return nil
+	end
+	local function looksLikeMp3(b) return b:sub(1, 3) == "ID3" or (b:byte(1) == 0xFF and (b:byte(2) or 0) >= 0xE0) end
+	local function ensureSfxFile() -- one-time download for users who do not have the file
+		if not (FK.SfxUrl and FK.SfxFile and isfile and writefile) then return end
+		local okE, exists = pcall(isfile, FK.SfxFile)
+		if okE and exists then return end
+		FORK.dl = "pending"
+		task.spawn(function()
+			local body = sfxHttpGet(FK.SfxUrl)
+			if body and looksLikeMp3(body) then
+				local dir = FK.SfxFile:match("^(.*)/[^/]+$")
+				if dir and makefolder and isfolder then
+					local okD, has = pcall(isfolder, dir)
+					if okD and not has then pcall(makefolder, dir) end
+				end
+				FORK.dl = pcall(writefile, FK.SfxFile, body) and "done" or "failed"
+			else
+				FORK.dl = "failed"
+			end
+			FORK.assetResolved = false
+		end)
+	end
+	function FORK.sfxAsset() -- the custom sound, or nil (then the v6.18 library sounds play); SfxId > local file > nil
+		if FK.SfxId then return FK.SfxId end
+		if FORK.dl == "pending" then return nil end
+		if FORK.assetResolved and (FORK.assetId or os.clock() - FORK.assetCheckT < 3) then return FORK.assetId end
+		FORK.assetResolved, FORK.assetCheckT, FORK.assetId = true, os.clock(), nil
+		if FK.SfxFile and isfile and getcustomasset then
+			local okF, exists = pcall(isfile, FK.SfxFile)
+			if okF and exists then
+				local okA, a = pcall(getcustomasset, FK.SfxFile)
+				if okA and type(a) == "string" and a ~= "" then
+					FORK.assetId, FORK.assetNote = a, "file: " .. FK.SfxFile
+					task.spawn(function()
+						local ps = Instance.new("Sound")
+						ps.SoundId = a
+						ps.Parent = Workspace
+						pcall(function() game:GetService("ContentProvider"):PreloadAsync({ ps }) end)
+						ps:Destroy()
+					end)
+				else
+					FORK.assetNote = "getcustomasset failed for " .. FK.SfxFile
+				end
+			else
+				FORK.assetNote = "file not found: " .. tostring(FK.SfxFile)
+			end
+		else
+			FORK.assetNote = "executor lacks isfile/getcustomasset"
+		end
+		return FORK.assetId
+	end
+	ensureSfxFile()
+	function FORK.sfxOne(parent, kind, vol, pitch, dur, ovr) -- v6.18: "zap" = a crackle clip, "thunder" = the big burst; custom ids from FK.SfxIds win, the v6.17 fork sounds are the fallback
+		if FK.Sfx == false or not (parent and parent.Parent) then return end
+		if FORK.sfxLive >= (FK.SfxMax or 10) then return end
+		local ids = FK.SfxIds or {}
+		local mine = FORK.sfxAsset()
+		local custom = mine or ovr or (kind == "thunder" and ids.Burst) or (kind ~= "thunder" and ids.Crackle) or nil
+		local s
+		if custom then
+			s = Instance.new("Sound")
+			s.SoundId = custom
+			pitch = mine and (FK.SfxPitch or 1) * (0.92 + 0.16 * math.random()) or math.clamp(0.9 + (pitch - 1) * 0.25, 0.7, 1.3) -- the callers' pitches were made for the blink zap: squeeze them toward 1
+		elseif kind == "thunder" then
+			if not FK.ThunderId then return end
+			s = Instance.new("Sound")
+			s.SoundId = FK.ThunderId
+		else
+			local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+			local src = fx and fx:FindFirstChild("BlinkSound")
+			if not (src and src:IsA("Sound")) then return end
+			s = src:Clone()
+			pcall(function() s.TimePosition = math.random() * 0.4 end)
+		end
+		s.Name = "WP_FlightSfx"
+		s.Looped = false
+		s.Volume = math.clamp(vol, 0, 3) * (FK.SfxVolume or 0.6)
+		s.PlaybackSpeed = pitch
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.RollOffMinDistance, s.RollOffMaxDistance = 10, 90
+		s.Parent = parent
+		if custom then
+			local len = s.TimeLength > 0 and s.TimeLength or (mine and FK.SfxClipLength) or 0
+			if len > 0 then
+				if kind == "thunder" then dur = math.min(dur, len)
+				else pcall(function() s.TimePosition = math.random() * math.max(len - dur, 0) end) end -- a random slice of the longer recording
+			end
+		end
+		FORK.sfxLive += 1
+		s:Play()
+		task.delay(math.max(dur - 0.15, 0), function()
+			if s.Parent then TweenService:Create(s, TweenInfo.new(0.15), { Volume = 0 }):Play() end
+		end)
+		Debris:AddItem(s, dur + 0.05)
+		task.delay(dur + 0.1, function() FORK.sfxLive -= 1 end)
+	end
+
+	-- v6.28: one-shot sounds at an absolute volume (throw thunder, impact rumble, travel blink)
+	function FORK.playAbs(parent, id, vol, pitch, dur, startAt, rollMax, tag)
+		if FK.Sfx == false or not (id and parent and parent.Parent) then return nil end
+		local s = FORK.newSound and FORK.newSound(id) or Instance.new("Sound")
+		if s.SoundId == "" then s.SoundId = id end
+		s.Name = tag or "WP_Sfx"
+		s.Looped = false
+		s.Volume = math.clamp(vol or 1, 0, 4)
+		s.PlaybackSpeed = pitch or 1
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.RollOffMinDistance, s.RollOffMaxDistance = 20, rollMax or 160
+		s.Parent = parent
+		if startAt and startAt > 0 then pcall(function() s.TimePosition = startAt end) end
+		s:Play()
+		local life = dur or 3
+		task.delay(math.max(life - 0.15, 0.02), function()
+			if s.Parent then pcall(function() TweenService:Create(s, TweenInfo.new(0.15), { Volume = 0 }):Play() end) end
+		end)
+		Debris:AddItem(s, life + 0.05)
+		return s
+	end
+	function FORK.blinkId()
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		local snd = fx and fx:FindFirstChild("BlinkSound")
+		return (snd and snd:IsA("Sound") and snd.SoundId ~= "") and snd.SoundId or nil
+	end
+	function FORK.rockSoundId() -- DevWeap.ToyHammer.Handle.Rock: the sound the game's own impact plays
+		local ok, snd = pcall(function() return RS.Models.Weapons.DevWeap.ToyHammer.Handle.Rock end)
+		return (ok and snd and snd:IsA("Sound") and snd.SoundId ~= "") and snd.SoundId or "rbxassetid://18511963025"
+	end
+	-- v6.41: the game's own travel blink sound, restored. It is the only sound on the teleport;
+	-- the strike sounds belong to the flight takeoff alone.
+	function FORK.travelSfx(parent)
+		FORK.playAbs(parent, FORK.blinkId(), FK.TravelVolume or 0.9, 1, 1.0, 0, 180, "WP_TravelSfx")
+	end
+	function FORK.rockSfx(pos)
+		if FK.Sfx == false or typeof(pos) ~= "Vector3" then return end
+		local a = Instance.new("Attachment")
+		a.Name = "WP_RockSfx"
+		a.Parent = Workspace.Terrain
+		a.WorldPosition = pos
+		FORK.playAbs(a, FORK.rockSoundId(), FK.RockVolume or 1.4, 1, 4.2, 0, FK.RockRollOff or 160, "WP_RockSfx")
+		Debris:AddItem(a, 4.6)
+	end
+	FORK.thunderAt = setmetatable({}, { __mode = "k" })
+	function FORK.throwThunder(ch, root, col) -- thunder crack + a bolt from the sky onto the throwing hand
+		if FK.ThrowThunder == false or not (ch and root and root.Parent) then return end
+		local now = os.clock()
+		if now - (FORK.thunderAt[ch] or 0) < 0.6 then return end
+		FORK.thunderAt[ch] = now
+		col = typeof(col) == "Color3" and col or Color3.fromRGB(43, 135, 255)
+		local hand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
+		local p = (hand and hand:IsA("BasePart") and hand.Position) or (root.Position + Vector3.new(0, 1.5, 0))
+		local v = FK.ThrowThunderVolume or 0.9
+		local ids = FK.TransformSfxIds or {}
+		FORK.playAbs(root, FK.ThunderId or ids.Thunder, v, 1.08, 2.2, 0.28, 220, "WP_ThrowThunder")
+		FORK.playAbs(root, ids.ThrustBoom, v * 0.55, 1.2, 0.45, 0.04, 200, "WP_ThrowThunder")
+		FORK.playAbs(root, ids.ZapAlt, v * 0.5, 1.05, 0.5, 0, 200, "WP_ThrowThunder")
+		local sky = p + Vector3.new((math.random() - 0.5) * 6, 36, (math.random() - 0.5) * 6)
+		FORK.zap(sky, p, col, 0.38, 0.4, 2)
+		FORK.colRing(CFrame.new(p) * CFrame.Angles(0, 0, PI / 2), 12, col)
+		FORK.radial(p, col, 24)
+	end
+	function FORK.applyRocks() -- the game's impact reads hitStrike.Rocks for every Lightning Fork strike on this client
+		local lf = throwByTool.LightningFork
+		local r = lf and type(lf.hitStrike) == "table" and lf.hitStrike.Rocks
+		if type(r) ~= "table" then return end
+		if not env.WP_RocksOrig then env.WP_RocksOrig = { Volume = r.Volume, RollOff = r.RollOff } end
+		local v, ro = FK.RockVolume or 1.4, FK.RockRollOff or 160
+		if r.Volume ~= v then r.Volume = v end
+		if r.RollOff ~= ro then r.RollOff = ro end
+	end
+	function FORK.restoreRocks()
+		local lf = throwByTool.LightningFork
+		local r = lf and type(lf.hitStrike) == "table" and lf.hitStrike.Rocks
+		local o = env.WP_RocksOrig
+		if type(r) == "table" and o then r.Volume, r.RollOff = o.Volume, o.RollOff end
+	end
+	FORK.lastImpact = { t = 0, p = Vector3.zero }
+	function FORK.impactThunder(pos, col) -- v6.29: thunder strikes where the projectile lands (pos = the game's strike point, 3 studs above the ground)
+		if FK.ThrowThunder == false or typeof(pos) ~= "Vector3" then return end
+		local now = os.clock()
+		local L = FORK.lastImpact
+		if now - L.t < 0.3 and (pos - L.p).Magnitude < 8 then return end
+		L.t, L.p = now, pos
+		col = typeof(col) == "Color3" and col or Color3.fromRGB(43, 135, 255)
+		local a = Instance.new("Attachment")
+		a.Name = "WP_ImpactThunder"
+		a.Parent = Workspace.Terrain
+		a.WorldPosition = pos
+		Debris:AddItem(a, 3)
+		local v = FK.ThrowThunderVolume or 0.9
+		local ids = FK.TransformSfxIds or {}
+		FORK.playAbs(a, FK.ThunderId or ids.Thunder, v, 1.05, 2.4, 0.28, 260, "WP_ImpactThunder")
+		FORK.playAbs(a, ids.ThrustBoom, v * 0.6, 1.15, 0.5, 0.04, 220, "WP_ImpactThunder")
+		FORK.playAbs(a, ids.ZapAlt, v * 0.5, 1, 0.5, 0, 220, "WP_ImpactThunder")
+		local ground = pos - Vector3.new(0, 3, 0)
+		local sky = ground + Vector3.new((math.random() - 0.5) * 8, 48, (math.random() - 0.5) * 8)
+		FORK.zap(sky, ground, col, 0.45, 0.45, 3)
+		FORK.zap(sky + Vector3.new((math.random() - 0.5) * 10, 0, (math.random() - 0.5) * 10), ground, col, 0.22, 0.35, 1)
+		FORK.colRing(CFrame.new(ground + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, 0, PI / 2), 18, col)
+		FORK.radial(pos, col, 32)
+	end
+	do -- v6.29: every Lightning Fork strike the game draws on this client lands a thunder strike
+		local hooked = setmetatable({}, { __mode = "k" })
+		local function strikeColor(part)
+			for _, d in ipairs(part:GetDescendants()) do
+				if d:IsA("ParticleEmitter") and d:GetAttribute("NoTint") ~= true then
+					local k = d.Color.Keypoints[1]
+					if k then return k.Value end
+				end
+			end
+			return nil
+		end
+		local function onStrike(c)
+			if c.Name ~= "HitStrikeVfx" or not c:IsA("BasePart") then return end
+			if not (c:FindFirstChild("StrikeMain") or c:FindFirstChild("StrikeBolt")) then return end
+			pcall(FORK.impactThunder, c.Position, strikeColor(c))
+		end
+		local function hookFolder(f)
+			if hooked[f] then return end
+			hooked[f] = true
+			connect(f.ChildAdded, onStrike)
+		end
+		local pf = Workspace:FindFirstChild("Projectiles")
+		if pf then hookFolder(pf) end
+		connect(Workspace.ChildAdded, function(c) if c.Name == "Projectiles" and c:IsA("Folder") then hookFolder(c) end end)
+	end
+	pcall(FORK.applyRocks)
+
+	;(function() -- v6.18 / v6.24: preload flight + Lightning Fork transform sounds and keep templates cached so clones have IsLoaded = true immediately
+		local SoundService = game:GetService("SoundService")
+		local old = SoundService:FindFirstChild("WP_ForkSfxCache")
+		if old then pcall(function() old:Destroy() end) end
+		local folder = Instance.new("Folder")
+		folder.Name = "WP_ForkSfxCache"
+		folder.Parent = SoundService
+		FORK.sfxCacheFolder = folder
+		FORK.sfxCache = {}
+		function FORK.newSound(id)
+			local tmpl = FORK.sfxCache and id and FORK.sfxCache[id]
+			if tmpl and tmpl.Parent then
+				local s = tmpl:Clone()
+				s.TimePosition = 0
+				s.Volume = 0
+				s.PlaybackSpeed = 1
+				s.Looped = false
+				return s
+			end
+			local s = Instance.new("Sound")
+			if id then s.SoundId = id end
+			return s
+		end
+		task.spawn(function()
+			local list = {}
+			local function addId(id)
+				if type(id) == "string" and id ~= "" and not FORK.sfxCache[id] then
+					local s = Instance.new("Sound")
+					s.SoundId = id
+					s.Volume = 0
+					s.Parent = folder
+					FORK.sfxCache[id] = s
+					list[#list + 1] = s
+				end
+			end
+			for _, k in ipairs({ "Loop", "Crackle", "Burst", "Layer" }) do
+				addId(k == "Layer" and FK.SfxLayer or (FK.SfxIds or {})[k])
+			end
+			for _, id in pairs(FK.TransformSfxIds or {}) do addId(id) end
+			addId(FK.ThunderId) addId(FORK.blinkId()) addId(FORK.rockSoundId()) addId(FK.StrikeSfxId) addId(FK.StrikeSfxId2) -- v6.40: preload both takeoff strike sounds
+			if #list > 0 then
+				pcall(function() game:GetService("ContentProvider"):PreloadAsync(list) end)
+			end
+		end)
+	end)()
+
+	function FORK.sfx(parent, kind, vol, pitch, dur) -- v6.22: layered electricity
+		if FORK.sfxAsset() or not FK.SfxLayer then return FORK.sfxOne(parent, kind, vol, pitch, dur) end
+		local ids = FK.SfxIds or {}
+		local a = (kind == "thunder" and ids.Burst) or ids.Crackle
+		local b = FK.SfxLayer
+		if kind == "thunder" or dur >= 0.9 then
+			FORK.sfxOne(parent, kind, vol, pitch, dur, a)
+			FORK.sfxOne(parent, kind, vol * 0.8, pitch, dur, b)
+		else
+			FORK.sfxOne(parent, kind, vol, pitch, dur, math.random() < 0.5 and a or b)
+		end
+	end
+
+	;(function() -- v6.24: shared Lightning Fork inspect/transform audio + visual choreography (local & remote)
+		local RunService = game:GetService("RunService")
+		local SNAP_TIMES = { 2.88, 3.60, 4.34, 5.08 }
+
+		local function trackSfx(st, s)
+			if not (st and s) then return end
+			local arr = st.sounds
+			arr[#arr + 1] = s
+			if #arr > 20 then
+				for i = #arr, 1, -1 do
+					if typeof(arr[i]) ~= "Instance" or not arr[i].Parent then table.remove(arr, i) end
+				end
+			end
+		end
+
+		local function fadeStop(s, fade)
+			if typeof(s) ~= "Instance" or not s.Parent then return end
+			local t = fade or 0.14
+			pcall(function() TweenService:Create(s, TweenInfo.new(t), { Volume = 0 }):Play() end)
+			Debris:AddItem(s, t + 0.05)
+		end
+
+		local function setChargeEmitters(bodyFx, enabled)
+			if not bodyFx then return end
+			for _, inst in ipairs(bodyFx) do
+				if typeof(inst) == "Instance" and inst.Parent then
+					for _, d in ipairs(inst:GetDescendants()) do
+						if d:IsA("ParticleEmitter") then d.Enabled = enabled end
+					end
+				end
+			end
+		end
+
+		function FORK.playClip(parent, id, vol, pitch, dur, startAt, rollMax, tag)
+			if FK.Sfx == false or FK.TransformSfx == false or not (id and parent and parent.Parent) then return nil end
+			local s = FORK.newSound(id)
+			s.Name = tag or "WP_ForkInspectSfx"
+			s.Looped = false
+			s.Volume = math.clamp(vol or 1, 0, 3) * (FK.SfxVolume or 0.6)
+			s.PlaybackSpeed = pitch or 1
+			s.RollOffMode = Enum.RollOffMode.InverseTapered
+			s.RollOffMinDistance, s.RollOffMaxDistance = 20, rollMax or 130
+			s.Parent = parent
+			if startAt and startAt > 0 then pcall(function() s.TimePosition = startAt end) end
+			s:Play()
+			if dur and dur > 0 then
+				task.delay(math.max(dur - 0.14, 0.02), function()
+					if s.Parent then pcall(function() TweenService:Create(s, TweenInfo.new(0.14), { Volume = 0 }):Play() end) end
+				end)
+				Debris:AddItem(s, dur + 0.06)
+			else
+				Debris:AddItem(s, 9)
+			end
+			return s
+		end
+
+		function FORK.newInspectFx()
+			return {
+				spin1 = false,
+				spin1b = false,
+				spinSnap = false,
+				spinNextTp = 2.80,
+				spinIdx = 0,
+				zapNextTp = 2.78,
+				snapIdx = 0,
+				chargeOn = false,
+				chargeSfx = nil,
+				thrustDone = false,
+				thrustBoom = false,
+				climaxDone = false,
+				stopped = false,
+				sounds = {},
+				lastTp = 0,
+			}
+		end
+
+		function FORK.stopInspectFx(st, keepClimax)
+			if not st then return end
+			st.stopped = true
+			local keepTail = (keepClimax == nil) and st.climaxDone or keepClimax
+			if st.chargeSfx then
+				fadeStop(st.chargeSfx, 0.14)
+				st.chargeSfx = nil
+			end
+			for _, s in ipairs(st.sounds or {}) do
+				if typeof(s) == "Instance" and s.Parent and not (keepTail and s.Name == "WP_ForkClimaxSfx") then
+					fadeStop(s, 0.12)
+				end
+			end
+			if not keepTail then st.sounds = {} end
+		end
+
+		function FORK.fireInspectClimax(st, ch, root, col, opts)
+			if not (st and root and root.Parent) or st.climaxDone then return end
+			st.climaxDone = true
+			opts = opts or {}
+			local ids = FK.TransformSfxIds or {}
+			if st.chargeSfx then
+				fadeStop(st.chargeSfx, 0.12)
+				st.chargeSfx = nil
+			end
+			if not st.thrustDone then
+				st.thrustDone = true
+				trackSfx(st, FORK.playClip(root, ids.Thrust, 1.15, 1.12, 0.56, 0.14, 120, "WP_ForkClimaxSfx"))
+				trackSfx(st, FORK.playClip(root, ids.ThrustHit, 0.95, 1.22, 0.44, 0.02, 120, "WP_ForkClimaxSfx"))
+			end
+			if not st.thrustBoom then
+				st.thrustBoom = true
+				trackSfx(st, FORK.playClip(root, ids.ThrustBoom, 0.85, 1.26, 0.40, 0.04, 120, "WP_ForkClimaxSfx"))
+			end
+			trackSfx(st, FORK.playClip(root, ids.Thunder or FK.ThunderId, 1.35, 1.06, 2.5, 0.28, 135, "WP_ForkClimaxSfx"))
+			trackSfx(st, FORK.playClip(root, ids.Zap, 1.15, 1.02, 1.3, 0.22, 130, "WP_ForkClimaxSfx"))
+			trackSfx(st, FORK.playClip(root, ids.ZapAlt or (FK.SfxIds and FK.SfxIds.Crackle), 0.95, 0.85, 0.9, 0, 130, "WP_ForkClimaxSfx"))
+			col = col or Color3.fromRGB(43, 135, 255)
+			if opts.emitters and opts.burstFn then
+				pcall(opts.burstFn, ch, col)
+			elseif opts.bolt then
+				FORK.zap(root.Position + Vector3.new(0, 1.5, 0), root.Position + Vector3.new(0, 28, 0), col, 0.42, 0.45, 2)
+				FORK.colRing(CFrame.new(root.Position - Vector3.new(0, 2.2, 0)) * CFrame.Angles(0, 0, PI / 2), 26, col)
+				FORK.radial(root.Position + Vector3.new(0, 1.5, 0), col, 32)
+			end
+		end
+
+		function FORK.stepInspectFx(st, ch, root, col, tp, opts, prop, bodyFx)
+			if not (st and not st.stopped and ch and root and root.Parent and tp) then return end
+			if tp < (st.lastTp or 0) - 0.5 then return end
+			if tp > st.lastTp then st.lastTp = tp else tp = st.lastTp end
+			opts = opts or {}
+			col = col or Color3.fromRGB(43, 135, 255)
+			local ids = FK.TransformSfxIds or {}
+			local fCharge = math.clamp((tp - 2.76) / 3.12, 0, 1)
+
+			if not st.spin1 and tp >= 0.95 then
+				st.spin1 = true
+				trackSfx(st, FORK.playClip(root, ids.Spin, 1.35, 1.04, 0.58, 0.04, 120, "WP_ForkSpinSfx"))
+				trackSfx(st, FORK.playClip(root, ids.SpinAlt, 1.15, 1.12, 0.56, 0.04, 120, "WP_ForkSpinSfx"))
+			end
+
+			if not st.spin1b and tp >= 1.18 then
+				st.spin1b = true
+				trackSfx(st, FORK.playClip(root, ids.Spin, 1.15, 1.24, 0.46, 0.05, 120, "WP_ForkSpinSfx"))
+			end
+
+			if not st.spinSnap and tp >= 1.46 then
+				st.spinSnap = true
+				trackSfx(st, FORK.playClip(root, ids.SpinAlt, 0.80, 1.40, 0.34, 0.08, 120, "WP_ForkSpinSfx"))
+			end
+
+			if tp >= (st.spinNextTp or 2.80) and tp < 5.52 then
+				st.spinIdx += 1
+				local iv = lerpn(0.28, 0.21, fCharge)
+				st.spinNextTp = tp + iv
+				local pitch = lerpn(1.06, 1.48, fCharge) * (0.97 + 0.06 * math.random())
+				trackSfx(st, FORK.playClip(root, ids.Spin, 0.65 + 0.38 * fCharge, pitch, 0.48, 0.03, 120, "WP_ForkSpinSfx"))
+				if st.spinIdx % 2 == 0 then
+					trackSfx(st, FORK.playClip(root, ids.SpinAlt, 0.48 + 0.25 * fCharge, pitch * 1.08, 0.38, 0.05, 120, "WP_ForkSpinSfx"))
+				end
+			end
+
+			if not st.chargeOn and tp >= 2.76 then
+				st.chargeOn = true
+				setChargeEmitters(bodyFx, true)
+			end
+
+			if tp >= 2.76 and tp < 5.92 and FK.Sfx ~= false and FK.TransformSfx ~= false and ids.Charge then
+				if not (st.chargeSfx and st.chargeSfx.Parent) then
+					local cs = FORK.newSound(ids.Charge)
+					cs.Name = "WP_ForkChargeLoop"
+					cs.Looped = true
+					cs.Volume = 0
+					cs.RollOffMode = Enum.RollOffMode.InverseTapered
+					cs.RollOffMinDistance, cs.RollOffMaxDistance = 20, 130
+					cs.Parent = root
+					cs:Play()
+					st.chargeSfx = cs
+				end
+				st.chargeSfx.PlaybackSpeed = 1.0 + 0.34 * fCharge
+				st.chargeSfx.Volume = (0.28 + 0.64 * fCharge) * (FK.SfxVolume or 0.6)
+			elseif st.chargeSfx and tp >= 5.92 then
+				fadeStop(st.chargeSfx, 0.12)
+				st.chargeSfx = nil
+			end
+
+			local nxt = st.snapIdx + 1
+			if nxt <= #SNAP_TIMES and tp >= SNAP_TIMES[nxt] and tp < 5.75 then
+				st.snapIdx = nxt
+				local useAlt = (nxt % 2 == 0)
+				local clipId = useAlt and ids.ZapAlt or ids.Zap
+				local startOff = useAlt and 0 or (0.24 + math.random() * 0.9)
+				trackSfx(st, FORK.playClip(root, clipId, 0.58 + 0.35 * fCharge, 1.08 + 0.28 * fCharge, 0.42, startOff, 120, "WP_ForkZapSfx"))
+			end
+
+			if (opts.emitters or opts.bolt) and not opts.noChargeZaps and tp >= 2.76 and tp < 5.90 and tp >= (st.zapNextTp or 2.78) then
+				st.zapNextTp = tp + lerpn(0.26, 0.13, fCharge)
+				local mainPart = (prop and prop:FindFirstChild("Main", true)) or opts.localMain
+				local rHand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
+				local anchor = (mainPart and mainPart:IsA("BasePart") and mainPart)
+					or (rHand and rHand:IsA("BasePart") and rHand)
+					or root
+				local center = anchor.Position + Vector3.new(0, 1.0, 0)
+				local d1 = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5)
+				d1 = d1.Magnitude < 0.05 and Vector3.yAxis or d1.Unit
+				local d2 = Vector3.new(math.random() - 0.5, math.random() - 0.2, math.random() - 0.5)
+				d2 = d2.Magnitude < 0.05 and Vector3.xAxis or d2.Unit
+				local span = opts.emitters and (2.2 + 2.6 * fCharge) or (1.6 + 1.8 * fCharge)
+				FORK.zap(center + d1 * 0.4, center + d2 * span, col, 0.09 + 0.06 * fCharge, 0.18, 1)
+			end
+
+			if not st.thrustDone and tp >= 5.72 then
+				st.thrustDone = true
+				trackSfx(st, FORK.playClip(root, ids.Thrust, 1.20, 1.12, 0.56, 0.14, 125, "WP_ForkThrustSfx"))
+				trackSfx(st, FORK.playClip(root, ids.ThrustHit, 1.00, 1.22, 0.44, 0.02, 125, "WP_ForkThrustSfx"))
+			end
+
+			if not st.thrustBoom and tp >= 5.84 then
+				st.thrustBoom = true
+				trackSfx(st, FORK.playClip(root, ids.ThrustBoom, 0.90, 1.26, 0.42, 0.04, 125, "WP_ForkThrustSfx"))
+				trackSfx(st, FORK.playClip(root, ids.ZapAlt, 0.85, 1.24, 0.34, 0, 125, "WP_ForkZapSfx"))
+			end
+
+			if not st.climaxDone and tp >= 5.94 then
+				setChargeEmitters(bodyFx, false)
+				FORK.fireInspectClimax(st, ch, root, col, opts)
+			end
+		end
+
+		function FORK.attachInspectWatcher(animator, ch, conns, isPreviewFn)
+			local curSt, curHb
+			local function stopCur(keepClimax)
+				if curHb then curHb:Disconnect() curHb = nil end
+				if curSt then FORK.stopInspectFx(curSt, keepClimax) curSt = nil end
+			end
+			local function onTrack(tr)
+				local anim = tr and tr.Animation
+				if not (anim and anim.AnimationId:find("123045974633773", 1, true)) then return end
+				local forkTool = ch:FindFirstChild("LightningFork")
+				if not forkTool then return end
+				stopCur(false)
+				local st = FORK.newInspectFx()
+				curSt = st
+				local function finish()
+					if curSt ~= st then return end
+					stopCur()
+				end
+				tr.Stopped:Once(finish)
+				curHb = RunService.Heartbeat:Connect(function()
+					if curSt ~= st then return end
+					if S.dead or not ch.Parent or not tr.IsPlaying then finish() return end
+					local tNow = ch:FindFirstChild("LightningFork")
+					if not tNow then finish() return end
+					local root = ch:FindFirstChild("HumanoidRootPart")
+					if not root then return end
+					local isPrev = (isPreviewFn and isPreviewFn(tNow)) or (tNow:GetAttribute(KEY_ATTR) ~= nil)
+					local mainPart = tNow:FindFirstChild("Main", true)
+					FORK.stepInspectFx(st, ch, root, FORK.color(tNow), tr.TimePosition, {
+						bolt = isPrev,
+						emitters = false,
+						noChargeZaps = true, -- v6.35: no electric bolts around the fork while it is still un-transformed; the climax burst at the transform stays
+						localMain = mainPart,
+					})
+				end)
+				conns[#conns + 1] = curHb
+			end
+			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do pcall(onTrack, tr) end
+			conns[#conns + 1] = animator.AnimationPlayed:Connect(onTrack)
+		end
+	end)()
+
+	function FORK.sfxTick(T, root, speedFrac, isHover) -- the crackle that follows the bolts: rarer and softer while hovering
+		local now = os.clock()
+		if now < (T.sfxNext or 0) then return end
+		T.sfxNext = now + (isHover and 0.6 or (0.34 - 0.18 * speedFrac)) * (0.7 + 0.6 * math.random())
+		FORK.sfx(root, "zap", isHover and 0.3 or (0.4 + 0.5 * speedFrac), (isHover and 2.2 or (1.7 + 0.7 * speedFrac)) * (0.9 + 0.2 * math.random()), 0.28)
+	end
+
+	function FORK.zapStepFor(T, root, dt, col, speedFrac, isHover) -- forked bolts behind the body, lightning wings off the shoulders, crackle around the body while hovering
+		T.zapT = (T.zapT or 0) + dt
+		local I = FK.FxIntensity or 1
+		local rate = (isHover and 6 or (T.trick and 30 or (9 + 11 * (speedFrac or 0)))) * I
+		if T.zapT < 1 / rate then return end
+		FORK.sfxTick(T, root, speedFrac, isHover)
+		T.zapT = 0
+		local function r() return (math.random() - 0.5) * 2 end
+		local pos = root.Position
+		if isHover then
+			for _ = 1, 2 do
+				local d1 = Vector3.new(r(), r(), r())
+				d1 = d1.Magnitude < 0.05 and Vector3.yAxis or d1.Unit
+				local d2 = Vector3.new(r(), r(), r())
+				d2 = d2.Magnitude < 0.05 and Vector3.xAxis or d2.Unit
+				FORK.zap(pos + d1 * (1.2 + math.random() * 1.2), pos + d2 * (3.5 + math.random() * 3.0), col, 0.13, 0.26, 1)
+			end
+			return
+		end
+		local v = T.vel
+		local fwd = v.Magnitude > 2 and v.Unit or (T.heading or root.CFrame.LookVector)
+		local back = -fwd
+		local a = pos + back * (0.8 + math.random() * 2) + Vector3.new(r(), r(), r()) * 1.8
+		local b = a + back * (5.5 + math.random() * 8) + Vector3.new(r(), r(), r()) * 1.8
+		FORK.zap(a, b, col, 0.16, 0.32, ((T.boost or 0) > 0.2 or T.trick) and 2 or 1)
+		local right = fwd:Cross(Vector3.yAxis)
+		if right.Magnitude > 0.05 then
+			right = right.Unit
+			for _, sg in ipairs({ 1, -1 }) do
+				local a2 = pos + right * sg * 1.1 + Vector3.new(0, 0.3 + math.random() * 0.6, 0)
+				local b2 = a2 + right * sg * (3 + math.random() * 3.5) + back * (2 + math.random() * 4) + Vector3.new(0, r() * 1.4, 0)
+				FORK.zap(a2, b2, col, 0.12, 0.26, 1)
+			end
+		end
+	end
+
+	function FORK.zapStep(dt, col, speedFrac, isHover) -- the local player
+		local _, root = charParts()
+		if root then FORK.zapStepFor(S, root, dt, col, speedFrac, isHover) end
+	end
+
+	function FORK.auraFor(T, ch, root, dt, col, speedFrac, hovering) -- body light, ground strikes, boost shockwave
+		local A = T.aura
+		if not A then
+			A = { groundT = 0, prevBoost = 0 }
+			T.aura = A
+			if FK.AuraLight ~= false then
+				local l = Instance.new("PointLight")
+				l.Name = "WP_FlightLight"
+				l.Range, l.Brightness, l.Shadows, l.Color = 16 * GLOW.AuraRangeScale, 3 * GLOW.AuraLightScale, false, col
+				l.Parent = root
+				A.light = l
+			end
+		end
+		local flick = 0.6 + 0.4 * math.random()
+		if A.light and A.light.Parent then
+			A.light.Color = col
+			A.light.Range = (14 + 10 * speedFrac) * GLOW.AuraRangeScale
+			A.light.Brightness = (hovering and 2 or (3.5 + 3 * speedFrac)) * flick * 1.6 * GLOW.AuraLightScale
+		end
+		local lid = FORK.sfxAsset() or (FK.SfxIds or {}).Loop -- v6.18: looping aura under the flyer, louder with speed
+		if lid and FK.Sfx ~= false then
+			if not (A.loop and A.loop.Parent) then
+				local s = Instance.new("Sound")
+				s.Name = "WP_FlightLoop"
+				s.SoundId = lid
+				s.Looped = true
+				s.Volume = 0
+				s.RollOffMode = Enum.RollOffMode.InverseTapered
+				s.RollOffMinDistance, s.RollOffMaxDistance = 10, 90
+				s.Parent = root
+				s:Play()
+				A.loop = s
+			end
+			local target = (hovering and 0.2 or (0.3 + 0.25 * speedFrac)) * (FK.SfxVolume or 0.6)
+			A.loop.Volume += (target - A.loop.Volume) * (1 - math.exp(-6 * dt))
+		end
+		local boost = T.boost or 0
+		if boost > 0.6 and A.prevBoost <= 0.6 then
+			FORK.colRing(CFrame.lookAt(root.Position, root.Position + (T.heading or root.CFrame.LookVector)) * CFrame.Angles(0, PI / 2, 0), 30, col)
+			FORK.radial(root.Position, col, 48)
+			FORK.sfx(root, "zap", 1, 0.65, 1.0)
+			FORK.sfx(root, "thunder", 0.4, 1.4, 1.2)
+		end
+		A.prevBoost = boost
+		if FK.GroundArcs ~= false then
+			A.groundT += dt
+			local iv = hovering and 0.7 or math.max(0.18, 0.4 - 0.2 * speedFrac)
+			if A.groundT >= iv then
+				A.groundT = 0
+				A.rp = A.rp or RaycastParams.new()
+				A.rp.FilterType = Enum.RaycastFilterType.Exclude
+				A.rp.FilterDescendantsInstances = { ch, ensureFolder() }
+				local hit = Workspace:Raycast(root.Position, Vector3.new(0, -70, 0), A.rp)
+				if hit then
+					FORK.zap(root.Position - Vector3.new(0, 1.5, 0), hit.Position + Vector3.new(0, 0.1, 0), col, 0.2, 0.28, 2)
+					FORK.sfx(root, "zap", 0.45, 2.0 * (0.9 + 0.2 * math.random()), 0.3)
+					FORK.colRing(CFrame.new(hit.Position + Vector3.new(0, 0.15, 0)) * CFrame.Angles(0, 0, PI / 2), 5 + 4 * speedFrac, col)
+				end
+			end
+		end
+	end
+
+	function FORK.auraStep(dt, col, speedFrac, hovering) -- the local player
+		local ch, root = charParts()
+		if ch and root then FORK.auraFor(S, ch, root, dt, col, speedFrac, hovering) end
+	end
+
+	function FORK.destroyAuraFor(T)
+		local A = T.aura
+		if not A then return end
+		T.aura = nil
+		if A.light then pcall(function() A.light:Destroy() end) end
+		if A.loop then
+			local l = A.loop
+			pcall(function() TweenService:Create(l, TweenInfo.new(0.35), { Volume = 0 }):Play() end)
+			Debris:AddItem(l, 0.45)
+		end
+	end
+
+	function FORK.destroyAura() FORK.destroyAuraFor(S) end
+
+	function FORK.buildFxOn(ch, col, prefix) -- v6.2: shared R15 + R6 lightning trail/emitter builder (used for local and synced script flyers)
+		prefix = prefix or "WP_Flight"
+		local list = {}
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		local srcTrail = fx and fx:FindFirstChild("BlinkTrail")
+		local height = (srcTrail and srcTrail:GetAttribute("Height")) or 0.7
+		local limbDefs = {
+			{ "RightHand", 0 }, { "LeftHand", 0 }, { "RightFoot", 0 }, { "LeftFoot", 0 }, { "UpperTorso", 0 },
+			{ "Right Arm", -0.65 }, { "Left Arm", -0.65 }, { "Right Leg", -0.65 }, { "Left Leg", -0.65 }, { "Torso", 0 },
+		}
+		for _, def in ipairs(limbDefs) do
+			local part = ch:FindFirstChild(def[1])
+			if part and part:IsA("BasePart") then
+				local yOff = def[2]
+				local a0 = Instance.new("Attachment")
+				a0.Name = prefix .. "Trail0"
+				a0.Position = Vector3.new(0, yOff + height / 2, 0)
+				a0.Parent = part
+				local a1 = Instance.new("Attachment")
+				a1.Name = prefix .. "Trail1"
+				a1.Position = Vector3.new(0, yOff - height / 2, 0)
+				a1.Parent = part
+				local tr = (srcTrail and srcTrail:IsA("Trail")) and srcTrail:Clone() or Instance.new("Trail")
+				tr.Name = prefix .. "LightningTrail"
+				tr.Attachment0, tr.Attachment1 = a0, a1
+				tr.Color = ColorSequence.new(col)
+				if not srcTrail then tr.LightEmission = 1 end -- v6.30: a trail cloned from the game keeps its own glow
+				tr.MinLength = 0.05
+				tr.Lifetime = FK.TrailLife or 0.8
+				tr.WidthScale = NumberSequence.new(FK.TrailWidth or 1.6)
+				if not srcTrail then
+					tr.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.05), NumberSequenceKeypoint.new(0.7, 0.4), NumberSequenceKeypoint.new(1, 1) })
+				end
+				tr.Enabled = false
+				tr.Parent = part
+				list[#list + 1] = { tr, a0, a1, kind = "trail" }
+			end
+		end
+		local function addEmitter(part, src, name, hoverRate, flightRate, sizeScale)
+			if not (part and part:IsA("BasePart") and src and src:IsA("ParticleEmitter")) then return end
+			local a = Instance.new("Attachment")
+			a.Name = prefix .. "TrailFx_" .. name
+			a.Parent = part
+			local em = src:Clone()
+			em.Name = prefix .. "Lightning" .. name
+			em.Color = ColorSequence.new(col)
+			if sizeScale then em.Size = NumberSequence.new(sizeScale) end
+			em.Rate = hoverRate
+			em.Enabled = false
+			em.Parent = a
+			list[#list + 1] = { em, a, kind = "emitter", hoverRate = hoverRate, flightRate = flightRate }
+		end
+		local root = ch:FindFirstChild("HumanoidRootPart")
+		local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or root
+		local rHand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
+		local lHand = ch:FindFirstChild("LeftHand") or ch:FindFirstChild("Left Arm")
+		if fx then
+			if root then
+				addEmitter(root, fx:FindFirstChild("BlinkArc"), "BlinkArc", 5, 18, 0.75)
+				addEmitter(root, fx:FindFirstChild("BlinkSpark"), "BlinkSpark", 4, 14, 0.75)
+			end
+			if torso then
+				addEmitter(torso, fx:FindFirstChild("Crackle"), "Crackle", 4, 12, nil)
+				addEmitter(torso, fx:FindFirstChild("Cloak"), "Cloak", 3, 8, nil)
+			end
+			local strikeMain = fx:FindFirstChild("StrikeMain")
+			local l1 = strikeMain and strikeMain:FindFirstChild("Lighting1")
+			local strikeBolt = fx:FindFirstChild("StrikeBolt")
+			local l2 = strikeBolt and strikeBolt:FindFirstChild("Lightning")
+			if rHand and l1 then addEmitter(rHand, l1, "HandArcR", 3, 10, 0.45) end
+			if lHand and l1 then addEmitter(lHand, l1, "HandArcL", 3, 10, 0.45) end
+			if torso and l2 then addEmitter(torso, l2, "TorsoBolt", 2, 7, 0.55) end
+		elseif torso then
+			local a = Instance.new("Attachment")
+			a.Name = prefix .. "TrailFx_Spark"
+			a.Parent = torso
+			local em = Instance.new("ParticleEmitter")
+			em.Name = prefix .. "LightningSpark"
+			em.Color = ColorSequence.new(col)
+			em.LightEmission = 1
+			em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+			em.Lifetime = NumberRange.new(0.25, 0.45)
+			em.Speed = NumberRange.new(4, 10)
+			em.SpreadAngle = Vector2.new(180, 180)
+			em.Rate = 8
+			em.Enabled = false
+			em.Parent = a
+			list[#list + 1] = { em, a, kind = "emitter", hoverRate = 8, flightRate = 24 }
+		end
+		return list
+	end
+
+	function FORK.makeTrails(ch) -- v6.2: R15 + R6 BlinkTrail ribbons + ambient & flight lightning emitters
+		local col = FORK.color(sailorTool())
+		S.forkCol = col -- v6.42: latch the fork's colour for the whole flight (unequipping it mid-air must not turn the FX blue)
+		S.wingCol, S.ringCol = col, col
+		S.trails = FORK.buildFxOn(ch, col, "WP_Flight")
+		S.trailCol = col
+		S.forkFx = true
+	end
+
+	-- ---------- wing color + feathers ----------
+	-- The feathers come from the wing effects the game already put on the character (WingVFXParts); no wing models are built here.
+	-- Color: read live from the game's own "Wing" particle (Wing Left / Wing right), so feathers and trail always match the wings, including the weapon's color cycle.
+	local featherOrig = setmetatable({}, { __mode = "k" }) -- emitter -> { Rate, Color, Size } exactly as the game made it
+
+	local function refreshWingFx()
+		local ch = lp.Character
+		local feathers, stars, col = {}, {}, nil
+		if ch then
+			for _, d in ipairs(ch:GetDescendants()) do
+				if d:IsA("ParticleEmitter") then
+					if d.Name == "feather" and d.Parent and d.Parent.Name == "WingPart" then
+						feathers[#feathers + 1] = d
+					elseif d.Name == "Star30" and d.Parent and d.Parent.Name == "WingPart" then
+						stars[#stars + 1] = d
+					elseif not col and d.Name == "Wing" and d.Parent and (d.Parent.Name == "Wing Left" or d.Parent.Name == "Wing right") then
+						local k = d.Color.Keypoints[1]
+						col = k and k.Value or nil
+					end
+				end
+			end
+		end
+		local ft = sailorTool()
+		if FORK.isFork(ft) then
+			S.forkCol = FORK.color(ft)
+			col = S.forkCol -- the fork has no wings: its lightning colour drives trails, ghosts and sparks
+		elseif S.forkFx and S.forkCol then
+			col = S.forkCol -- v6.42: fork unequipped mid-flight: keep the latched colour instead of falling back to blue
+		end
+		S.featherList, S.starList, S.wingCol, S.wingFxT = feathers, stars, col, os.clock()
+	end
+
+	local function featherList()
+		if not S.featherList or os.clock() - (S.wingFxT or 0) > 0.4 then refreshWingFx() end
+		return S.featherList
+	end
+
+	local function emitFeathers(n)
+		if FORK.isFork(sailorTool()) then FORK.burst(n) return end
+		n = math.floor(n * FK.FeatherBurstMult)
+		for _, d in ipairs(featherList()) do pcall(d.Emit, d, n) end
+	end
+
+	local function emitStars(n)
+		if FORK.isFork(sailorTool()) then FORK.burst(n * 0.5) return end
+		featherList() -- also refreshes the star list
+		for _, d in ipairs(S.starList or {}) do pcall(d.Emit, d, n) end
+	end
+
+	local function haloRing(grow) -- a vertical ring around the body, facing the heading
+		local _, root = charParts()
+		if root then ring(CFrame.lookAt(root.Position, root.Position + S.heading) * CFrame.Angles(0, PI / 2, 0), grow) end
+	end
+
+	-- every frame while flying: far more feathers, bigger, in the wings' color. On landing they go back exactly as the game made them.
+	local function applyFeathers(flying)
+		for _, d in ipairs(featherList()) do
+			local o = featherOrig[d]
+			if flying then
+				if not o then
+					o = { Rate = d.Rate, Color = d.Color, Size = d.Size }
+					featherOrig[d] = o
+				end
+				d.Rate = FK.FeatherRate + FK.FeatherBoostRate * S.boost
+				d.Size = NumberSequence.new(FK.FeatherSize)
+				if S.wingCol then d.Color = ColorSequence.new(S.wingCol) end
+			elseif o then
+				d.Rate, d.Color, d.Size = o.Rate, o.Color, o.Size
+				featherOrig[d] = nil
+			end
+		end
+	end
+
+	-- feather stream from hands and feet (replaces the old white-to-pink ribbons, which read as a jet exhaust): small feathers in the wings' color
+	-- that stay in the air where you passed. S.trails keeps the { emitter, attachment } shape that the render step and destroyTrails already use.
+	local function makeTrails(ch)
+		refreshWingFx()
+		S.forkFx = false
+		if FORK.isFork(sailorTool()) then return FORK.makeTrails(ch) end
+		local list = {}
+		local col = S.wingCol or FK.WingColorFallback
+		local src = S.featherList[1]
+		local texture = (src and src.Texture ~= "" and src.Texture) or FK.FeatherTexture
+		for _, n in ipairs({ "RightHand", "LeftHand", "RightFoot", "LeftFoot", "Right Arm", "Left Arm", "Right Leg", "Left Leg" }) do
+			local part = ch:FindFirstChild(n)
+			if part and part:IsA("BasePart") then
+				local a = Instance.new("Attachment")
+				a.Name = "WP_FlightTrail0"
+				a.Parent = part
+				local em = Instance.new("ParticleEmitter")
+				em.Name = "WP_FlightTrailFeather"
+				em.Texture = texture
+				em.Color = ColorSequence.new(col)
+				em.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, FK.TrailSize * 0.6),
+					NumberSequenceKeypoint.new(0.3, FK.TrailSize),
+					NumberSequenceKeypoint.new(1, 0),
+				})
+				em.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(0.15, 0.15),
+					NumberSequenceKeypoint.new(0.6, 0.3),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				em.Lifetime = NumberRange.new(0.8, 1.3)
+				em.Speed = NumberRange.new(0.3, 1.2)
+				em.SpreadAngle = Vector2.new(30, 30)
+				em.Rotation = NumberRange.new(0, 360)
+				em.RotSpeed = NumberRange.new(-120, 120)
+				em.Acceleration = Vector3.new(0, -1.5, 0)
+				em.Drag = 1.5
+				em.LightEmission = 0.5
+				em.LightInfluence = 0
+				em.ZOffset = 0.2
+				em.LockedToPart = false
+				em.Rate = FK.TrailRate
+				em.Enabled = false
+				em.Parent = a
+				list[#list + 1] = { em, a }
+			end
+		end
+		S.trails = list
+		S.trailCol = col
+	end
+
+	local function destroyTrails()
+		FORK.destroyAura()
+		if not S.trails then return end
+		for _, e in ipairs(S.trails) do
+			for _, i in ipairs(e) do pcall(function() i:Destroy() end) end
+		end
+		S.trails = nil
+	end
+
+	-- ---------- flight constraints ----------
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.RespectCanCollide = true
+
+	local function buildRig(root)
+		local att = Instance.new("Attachment")
+		att.Name = "WP_FlightAtt"
+		att.Parent = root
+		local lv = Instance.new("LinearVelocity")
+		lv.Name = "WP_FlightLV"
+		lv.Attachment0 = att
+		lv.RelativeTo = Enum.ActuatorRelativeTo.World
+		lv.MaxForce = math.huge
+		lv.VectorVelocity = Vector3.zero
+		lv.Parent = root
+		local ao = Instance.new("AlignOrientation")
+		ao.Name = "WP_FlightAO"
+		ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+		ao.Attachment0 = att
+		ao.RigidityEnabled = false
+		ao.MaxTorque = math.huge
+		ao.MaxAngularVelocity = math.huge
+		ao.Responsiveness = 28
+		ao.CFrame = root.CFrame.Rotation
+		ao.Parent = root
+		S.rig = { att = att, lv = lv, ao = ao }
+	end
+
+	local function destroyRig()
+		for _, i in pairs(S.rig) do pcall(function() i:Destroy() end) end
+		S.rig = {}
+	end
+
+	-- ---------- avatar animations ----------
+	local function firstId(t, prefer)
+		if type(t) ~= "table" then return nil end
+		if prefer and type(t[prefer]) == "string" then return t[prefer] end
+		local keys = {}
+		for k, v in pairs(t) do
+			if type(v) == "string" then keys[#keys + 1] = k end
+		end
+		table.sort(keys)
+		return keys[1] and t[keys[1]] or nil
+	end
+
+	-- the pack chosen in the BundleAnimations tool (only when active via __BundleAnimCleanup or autoLoad)
+	local function bundleIds()
+		if not (isfile and readfile) then return nil end
+		local ok, res = pcall(function()
+			if not (isfile("BundleAnimations/config.json") and isfile("BundleAnimations/anims_cache.json")) then return nil end
+			local cfg = HttpService:JSONDecode(readfile("BundleAnimations/config.json"))
+			if env.__BundleAnimCleanup == nil and cfg.autoLoad ~= true then return nil end
+			if cfg.lastMode == "mix" and type(cfg.mix) == "table" then
+				-- "mix" mode of the BundleAnimations tool: each slot names its own bundle (hover = IdleAnimation slot, glide = RunAnimation slot)
+				local cacheMix = HttpService:JSONDecode(readfile("BundleAnimations/anims_cache.json"))
+				local function mixId(slot, prefer)
+					local m = cfg.mix[slot]
+					local bundle = type(m) == "table" and cacheMix[tostring(m.id)] or nil
+					return type(bundle) == "table" and firstId(bundle[slot], prefer) or nil
+				end
+				local h, g, f = mixId("IdleAnimation", "Animation1"), mixId("RunAnimation", "RunAnim"), mixId("FallAnimation", "FallAnim")
+				if h or g or f then return { Hover = h, Glide = g, Flip = f } end
+				return nil
+			end
+			if cfg.lastMode ~= "bundle" or not cfg.lastBundle then return nil end
+			local cache = HttpService:JSONDecode(readfile("BundleAnimations/anims_cache.json"))
+			local b = cache[tostring(cfg.lastBundle)]
+			if type(b) ~= "table" then return nil end
+			return { Hover = firstId(b.IdleAnimation, "Animation1"), Glide = firstId(b.RunAnimation, "RunAnim"), Flip = firstId(b.FallAnimation, "FallAnim") }
+		end)
+		if ok then return res end
+		return nil
+	end
+
+	local function animateId(ch, folderName, prefer)
+		local an = ch:FindFirstChild("Animate")
+		local f = an and an:FindFirstChild(folderName)
+		if not f then return nil end
+		local a = prefer and f:FindFirstChild(prefer)
+		if a and a:IsA("Animation") and a.AnimationId ~= "" then return a.AnimationId end
+		for _, c in ipairs(f:GetChildren()) do
+			if c:IsA("Animation") and c.AnimationId ~= "" then return c.AnimationId end
+		end
+		return nil
+	end
+
+	local function isNonLocoAnim(ch, num)
+		local an = ch:FindFirstChild("Animate")
+		if an then
+			for _, fn in ipairs({ "mood", "toolnone", "toolslash", "toollunge", "sit", "climb", "swim", "swimidle", "jump", "fall" }) do
+				local f = an:FindFirstChild(fn)
+				if f then
+					for _, c in ipairs(f:GetChildren()) do
+						if c:IsA("Animation") and c.AnimationId:match("(%d+)%s*$") == num then return true end
+					end
+				end
+			end
+		end
+		return false
+	end
+	local function captureLiveTrack(ch, tr)
+		if not (ch and tr and tr.Animation and tr.Looped) then return end
+		local id = tr.Animation.AnimationId
+		local num = id and id:match("(%d+)%s*$")
+		if not num or STOCK_ANIM_IDS[num] or isNonLocoAnim(ch, num) then return end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		local st = hum and hum:GetState()
+		local H = Enum.HumanoidStateType
+		local grounded = st == H.Running or st == H.RunningNoPhysics or st == H.Landed
+		local rec = liveAnims[ch]
+		if not rec then rec = {} liveAnims[ch] = rec end
+		local pr = tr.Priority
+		if (pr == Enum.AnimationPriority.Idle or pr == Enum.AnimationPriority.Core) and grounded then
+			rec.Hover = id
+		elseif pr == Enum.AnimationPriority.Movement and st ~= H.Freefall and st ~= H.Jumping then
+			rec.Glide = id
+		end
+	end
+
+	local function resolveAnimIds(ch, hum)
+		local ids, src = {}, {}
+		local isR6 = hum and hum.RigType == Enum.HumanoidRigType.R6
+		local animator = hum and hum:FindFirstChildOfClass("Animator")
+		if animator then
+			-- Refresh Hover from currently playing looped Idle/Core track so stopped emotes are never kept
+			local cur = liveAnims[ch]
+			if cur then cur.Hover = nil end
+			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+				captureLiveTrack(ch, tr)
+			end
+		end
+		local live = liveAnims[ch]
+		local b = (not isR6) and FK.UseBundle == true and bundleIds() or nil
+		local FALLBACK_ANIMS = isR6
+			and { Hover = "rbxassetid://180435571", Glide = "rbxassetid://180426354" }
+			or { Hover = "rbxassetid://85564489381760", Glide = "rbxassetid://78632293552542" }
+		for _, name in ipairs(ANIM_NAMES) do
+			local id, from = FK.Anim[name], "override"
+			if not id and b and b[name] then id, from = b[name], "bundle" end
+			local intended = (not isR6) and type(FK.IntendedAnims) == "table" and FK.IntendedAnims[name] or nil
+			if not id and FK.PreferLiveAnims and live and live[name] then id, from = live[name], "live" end
+			if not id and intended then id, from = intended, "intended" end
+			if not id and live and live[name] then id, from = live[name], "live" end
+			if not id then
+				local slot = FK.AnimateSlots[name]
+				id, from = animateId(ch, slot.folder, slot.prefer), "animate"
+				if not id and name == "Glide" then
+					id, from = animateId(ch, "walk", "WalkAnim"), "animate"
+				end
+				if name == "Flip" and id and (id:find("507767968", 1, true) or id:find("180436148", 1, true)) then id = nil end -- the stock fall pose is not a flip
+			end
+			if not id and FALLBACK_ANIMS[name] then id, from = FALLBACK_ANIMS[name], "fallback" end
+			if id and (name ~= "Flip" or FK.TakeoffFlip) then ids[name], src[name] = id, from end
+		end
+		return ids, src, isR6
+	end
+
+	local L = nil -- inspect layer state while an inspect (transform) animation plays; see "transform (inspect) layer" below
+	local function flightPriority(A)
+		if A.throw or (L and S.flying) then return FK.ThrowFlightPriority end
+		return FK.AnimPriority
+	end
+
+	-- ---------- throw while hovering or flying ----------
+	-- The game's ThrowWeapon plays the tool's own "Animation" child (Action2, 0.4s, keys the whole body, its "Hit" marker releases the projectile).
+	-- The flight tracks sit at Action4, so that animation was hidden. While it plays, it is raised to ThrowPriority and the flight tracks drop to
+	-- ThrowFlightPriority, so the throw shows over the hover/glide pose and the flight underneath keeps running. Nothing of the game's throw is changed.
+	local function setFlightPriority(A, p)
+		if A.prioNow == p then return end
+		A.prioNow = p
+		for _, tr in pairs(A.tracks) do pcall(function() tr.Priority = p end) end
+	end
+	local function endThrow(A)
+		local T = A.throw
+		if not T then return end
+		A.throw = nil
+		pcall(function() T.track.Priority = T.prio0 end)
+		setFlightPriority(A, flightPriority(A))
+	end
+	local function updateThrow(A)
+		local T = A.throw
+		if T then
+			local tr = T.track
+			local ok, playing = pcall(function() return tr.IsPlaying end)
+			if not ok or not playing then
+				endThrow(A)
+				return
+			end
+			-- fade the layer out over the last ThrowFadeOut seconds so the flight pose does not pop back
+			if not T.fading and tr.Length > 0 and tr.TimePosition >= tr.Length - FK.ThrowFadeOut then
+				T.fading = true
+				pcall(function() tr:AdjustWeight(0.001, FK.ThrowFadeOut) end)
+			end
+			return
+		end
+		if not FK.ThrowLayer then return end
+		local tool = sailorTool()
+		local anim = tool and tool:FindFirstChildOfClass("Animation")
+		local animator = A.animator
+		if not (anim and animator and animator.Parent) then return end
+		for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+			if tr.Animation == anim and tr.IsPlaying and tr.TimePosition < math.max(tr.Length - FK.ThrowFadeOut, 0.05) then -- a finished track is still listed for a moment: only a playing one that has not reached its tail is a new throw
+				A.throw = { track = tr, prio0 = tr.Priority, fading = false }
+				setFlightPriority(A, FK.ThrowFlightPriority)
+				tr.Priority = FK.ThrowPriority
+				tr:AdjustWeight(S.glide > 0.5 and FK.ThrowWeightGlide or FK.ThrowWeightHover, FK.ThrowFadeIn)
+				return
+			end
+		end
+	end
+
+	local function nearestBeaconIdx(col)
+		if not col then return 1 end
+		local bestIdx, bestD = 1, math.huge
+		for i, c in ipairs(BEACON_COLORS) do
+			local dr, dg, db = col.R - c.R, col.G - c.G, col.B - c.B
+			local d = dr * dr + dg * dg + db * db
+			if d < bestD then bestD, bestIdx = d, i end
+		end
+		return bestIdx
+	end
+	local localBeacon = { track = nil, yawTrack = nil, pitchTrack = nil, code = nil, ch = nil, isR6 = nil, throwUntil = 0, throwDir = nil, travelUntil = 0 }
+	local THROW_ANCHOR_Y = 1.5
+	local function computeThrowAimDir(root, tool)
+		local h = tool and tool:FindFirstChild("Handle")
+		local origin = (h and h:IsA("BasePart") and h.Position) or (root and root.Position)
+		if not origin then return Vector3.new(0, 0, -1) end
+		local okM, mouse = pcall(function() return lp:GetMouse() end)
+		local hitPos = okM and mouse and mouse.Hit and mouse.Hit.Position
+		if typeof(hitPos) == "Vector3" then
+			local d = hitPos - origin
+			if d.Magnitude >= 0.05 then return d.Unit end
+		end
+		local cam = Workspace.CurrentCamera
+		if cam then
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			local ig = { lp.Character }
+			for _, fn in ipairs({ "Projectiles", "ClientPets", "ToyHammerEffects", "WP_SailorFlightFx" }) do
+				local f = Workspace:FindFirstChild(fn)
+				if f then ig[#ig + 1] = f end
+			end
+			params.FilterDescendantsInstances = ig
+			params.RespectCanCollide = true
+			local look = cam.CFrame.LookVector
+			local aim = Workspace:Raycast(cam.CFrame.Position, look * 300, params)
+			local target = aim and aim.Position or (cam.CFrame.Position + look * 300)
+			local d = target - origin
+			if d.Magnitude >= 0.2 then return d.Unit end
+		end
+		return root and root.CFrame.LookVector or Vector3.new(0, 0, -1)
+	end
+	local function rootAnchoredAim(ch, root, origin, dir, pf)
+		if not (ch and root and typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and dir.Magnitude > 0.05) then
+			return dir
+		end
+		local u = dir.Unit
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local ig = { ch }
+		for _, fn in ipairs({ "ClientCandySnow", "ToyHammerEffects", "WP_SailorFlightFx", "Projectiles" }) do
+			local f = Workspace:FindFirstChild(fn)
+			if f then ig[#ig + 1] = f end
+		end
+		if pf and not table.find(ig, pf) then ig[#ig + 1] = pf end
+		rp.FilterDescendantsInstances = ig
+		rp.RespectCanCollide = true
+		local hit = Workspace:Raycast(origin, u * 150, rp)
+		local targetPos = hit and hit.Position or (origin + u * 150)
+		local anchor = root.Position + Vector3.new(0, THROW_ANCHOR_Y, 0)
+		local fromAnchor = targetPos - anchor
+		if fromAnchor.Magnitude < 0.2 then return u end
+		local chk = Workspace:Raycast(anchor, fromAnchor, rp)
+		if not chk or (chk.Position - targetPos).Magnitude < 1.5 then
+			return fromAnchor.Unit
+		end
+		return u
+	end
+	local function stopAimTracks()
+		for _, k in ipairs({ "yawTrack", "pitchTrack" }) do
+			local t = localBeacon[k]
+			localBeacon[k] = nil
+			if t then
+				pcall(function() t:Stop(0) end)
+				pcall(function() t:Destroy() end)
+			end
+		end
+	end
+	local function forkInThrowMode(tool)
+		if not FORK.isFork(tool) then return false end
+		local tcfg = throwByTool[tool.Name]
+		-- The Lightning Fork plays the SAME tool animation for a melee swing and for a throw,
+		-- so the animation's Hit marker alone cannot tell them apart. The fork only really
+		-- throws in throw form (config.throwWhenTransformed); a swing must never be announced
+		-- to remote users or they draw a lightning bolt that was never thrown.
+		if type(tcfg) == "table" and tcfg.throwWhenTransformed then
+			return tool:GetAttribute("Transformed") == true
+		end
+		return true
+	end
+	local function markLocalThrow(explicitDir)
+		local tool = sailorTool()
+		if not FORK.isFork(tool) then return end
+		local ch = lp.Character
+		local root = ch and ch:FindFirstChild("HumanoidRootPart")
+		local dir = explicitDir
+		if not (typeof(dir) == "Vector3" and dir.Magnitude > 0.1) then
+			local h = tool:FindFirstChild("Handle")
+			local hPos = (h and h:IsA("BasePart") and h.Position) or (root and root.Position)
+			dir = rootAnchoredAim(ch, root, hPos, computeThrowAimDir(root, tool), Workspace:FindFirstChild("Projectiles"))
+		end
+		localBeacon.throwDir = (typeof(dir) == "Vector3" and dir.Magnitude > 0.1) and dir.Unit or Vector3.new(0, 0, -1)
+		-- v6.27: hold the state-5 pulse a little longer than before (0.34 -> 0.46 s). The beacon and
+		-- aim speeds replicate a network tick behind the animation, so a short pulse could be missed
+		-- by observers and the remote bolt arrived late or not at all.
+		localBeacon.throwUntil = os.clock() + 0.46
+
+	end
+	local function stopLocalBeacon()
+		local bt = localBeacon.track
+		localBeacon.track, localBeacon.code, localBeacon.ch, localBeacon.isR6, localBeacon.throwUntil, localBeacon.throwDir = nil, nil, nil, nil, 0, nil
+		localBeacon.travelUntil = 0
+		if bt then
+			pcall(function() bt:Stop(0) end)
+			pcall(function() bt:Destroy() end)
+		end
+		stopAimTracks()
+	end
+	local function updateLocalBeacon()
+		if S.dead then stopLocalBeacon() return end
+		local ch = lp.Character
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		if not (ch and hum and hum.Health > 0) then stopLocalBeacon() return end
+		local tool = sailorTool()
+		if not FORK.isFork(tool) then stopLocalBeacon() return end
+		local throwing = os.clock() < localBeacon.throwUntil
+		local state = throwing and 5 or (S.flying and 4 or (tool:GetAttribute("Inspecting") == true and 2 or (tool:GetAttribute("Transformed") == true and 3 or 1)))
+		if not throwing and os.clock() < (localBeacon.travelUntil or 0) then state = 6 end -- v6.13: travel pulse (state 6 -> codes 36..42)
+		local idx = nearestBeaconIdx(FORK.rawColor(tool))
+		local code = (state - 1) * 7 + idx -- 1..35 (state 5 = throw)
+		local isR6 = hum.RigType == Enum.HumanoidRigType.R6
+		local animator = hum:FindFirstChildOfClass("Animator") or hum
+		if throwing and localBeacon.throwDir then
+			local d = localBeacon.throwDir
+			local yaw = math.atan2(d.X, d.Z)
+			local pitch = math.asin(math.clamp(d.Y, -1, 1))
+			local yawSpd = 0.10 + ((yaw + PI) / (2 * PI)) * 0.62
+			local pitchSpd = 0.10 + ((pitch + PI / 2) / PI) * 0.62
+			local function ensureAim(field, id, spd)
+				local tr = localBeacon[field]
+				if tr and localBeacon.ch == ch and localBeacon.isR6 == isR6 then
+					local okP, pl = pcall(function() return tr.IsPlaying end)
+					if okP and pl then pcall(function() tr:AdjustSpeed(spd) end) return end
+				end
+				if tr then pcall(function() tr:Stop(0) tr:Destroy() end) end
+				local a = Instance.new("Animation")
+				a.AnimationId = "rbxassetid://" .. id
+				local okA, ntr = pcall(function() return animator:LoadAnimation(a) end)
+				a:Destroy()
+				if okA and ntr then
+					ntr.Priority = Enum.AnimationPriority.Core
+					ntr.Looped = true
+					pcall(function() ntr:Play(0, 0.005, spd) end)
+					localBeacon[field] = ntr
+				end
+			end
+			ensureAim("yawTrack", isR6 and AIM_YAW_R6 or AIM_YAW_R15, yawSpd)
+			ensureAim("pitchTrack", isR6 and AIM_PITCH_R6 or AIM_PITCH_R15, pitchSpd)
+		elseif localBeacon.yawTrack or localBeacon.pitchTrack then
+			stopAimTracks()
+		end
+		if localBeacon.track and localBeacon.ch == ch and localBeacon.isR6 == isR6 then
+			local okP, playing = pcall(function() return localBeacon.track.IsPlaying end)
+			if okP and playing then
+				if localBeacon.code ~= code then
+					localBeacon.code = code
+					pcall(function() localBeacon.track:AdjustSpeed(0.01 * code) end)
+				end
+				return
+			end
+		end
+		local old = localBeacon.track
+		if old then pcall(function() old:Stop(0) old:Destroy() end) end
+		local ba = Instance.new("Animation")
+		ba.AnimationId = "rbxassetid://" .. (isR6 and BEACON_ID_R6 or BEACON_ID_R15)
+		local okB, btr = pcall(function() return animator:LoadAnimation(ba) end)
+		ba:Destroy()
+		if okB and btr then
+			btr.Priority = Enum.AnimationPriority.Core
+			btr.Looped = true
+			pcall(function() btr:Play(0, 0.005, 0.01 * code) end)
+			localBeacon.track, localBeacon.code, localBeacon.ch, localBeacon.isR6 = btr, code, ch, isR6
+		end
+	end
+	flight.BeaconState = function() return localBeacon end
+	flight.MarkTravel = function() localBeacon.travelUntil = os.clock() + 0.45 end -- v6.13: called by the preview fork's travel
+
+	local function stopAnims(fade)
+		local A = S.anim
+		S.anim = nil
+		if not A then return end
+		endThrow(A)
+		for _, tr in pairs(A.tracks) do
+			pcall(function() tr:Stop(fade) end)
+			task.delay(fade + 0.1, function() pcall(function() tr:Destroy() end) end)
+		end
+		if A.emote then
+			local et = A.emote
+			A.emote = nil
+			pcall(function() et:Stop(fade) end)
+			task.delay(fade + 0.1, function() pcall(function() et:Destroy() end) end)
+		end
+		if A.flip then
+			local ft = A.flip
+			A.flip = nil
+			pcall(function() ft:Stop(fade) end)
+			task.delay(fade + 0.1, function() pcall(function() ft:Destroy() end) end)
+		end
+	end
+
+	-- Animate stops its own tracks while the humanoid is PlatformStand, so the flight plays the avatar's animations itself
+	local function startAnims(hum, ch)
+		stopAnims(0)
+		local animator = hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 1) or hum
+		local ids, src, isR6 = resolveAnimIds(ch, hum)
+		local A = { tracks = {}, ids = ids, src = src, animator = animator, isR6 = isR6 }
+		for _, name in ipairs(ANIM_NAMES) do
+			local id = ids[name]
+			if id then
+				local a = Instance.new("Animation")
+				a.AnimationId = id
+				local ok, tr = pcall(function() return animator:LoadAnimation(a) end)
+				a:Destroy()
+				if ok and tr then
+					if name == "Flip" then
+						tr.Priority = FK.FlipPriority
+						tr.Looped = false
+						A.flip = tr
+					else
+						tr.Priority = FK.AnimPriority
+						tr.Looped = true
+						tr:Play(FK.AnimFade, 0.001, 1)
+						A.tracks[name] = tr
+					end
+				end
+			end
+		end
+		if emoteInfo.state == "failed" then emoteInfo.state = "idle" resolveEmote() end -- one more try on the next flight
+		if not isR6 and FK.TakeoffEmote and emoteInfo.animId then
+			local ea = Instance.new("Animation")
+			ea.AnimationId = emoteInfo.animId
+			local okE, etr = pcall(function() return animator:LoadAnimation(ea) end)
+			ea:Destroy()
+			if okE and etr then
+				etr.Priority = FK.FlipPriority
+				etr.Looped = false
+				A.emote = etr
+			end
+		end
+		if next(A.tracks) == nil and not isR6 then return false end
+		S.anim = A
+		return true
+	end
+
+	-- hover <-> glide by speed; while boost is held the boost animation takes over and its
+	-- playback speed follows the real boost speed (v6.26: "flying animation pack" Run)
+	local function updateAnims(dt)
+		local A = S.anim
+		if not A then return end
+		local g = S.glide
+		updateThrow(A)
+		-- a track that never finished loading (Length 0: the asset was removed or is not loadable)
+		-- is treated as absent, otherwise it would fade hover/glide out and leave the body unposed
+		local boostTr = A.tracks.Boost
+		local boostReady = false
+		if boostTr then
+			local okLen, len = pcall(function() return boostTr.Length end)
+			boostReady = okLen and type(len) == "number" and len > 0
+		end
+		local b = boostReady and math.clamp(S.boost or 0, 0, 1) or 0
+		b = b * math.clamp((S.speedNow - FK.Cruise * 0.55) / math.max(FK.Cruise * 0.45, 1), 0, 1) -- v6.30
+		local want = { Hover = (1 - g) * (1 - b), Glide = g * (1 - b), Boost = b }
+		if not A.tracks.Hover then want.Glide, want.Hover = want.Glide + want.Hover, 0 end
+		if not A.tracks.Glide then want.Hover, want.Glide = want.Hover + want.Glide, 0 end
+		-- the takeoff flip owns the whole body while it plays: hover/glide/boost fade out under it and back in as it fades
+		local flipping = A.flipEnd ~= nil and os.clock() < A.flipEnd - FK.FlipFadeOut
+		A.flipW = (A.flipW or 0) + ((flipping and 1 or 0) - (A.flipW or 0)) * (1 - math.exp(-25 * (dt or 1 / 60)))
+		local k = 1 - A.flipW
+		for name in pairs(want) do want[name] = want[name] * k end
+		for name, tr in pairs(A.tracks) do
+			pcall(function() tr:AdjustWeight(math.max(want[name] or 0, 0.001), 0) end)
+		end
+		local gt = A.tracks.Glide
+		if gt then
+			local f = math.clamp(S.speedNow / (FK.Cruise * FK.BoostMultiplier), 0, 1)
+			-- v6.25: the glide pose plays faster while steering sideways, which reads as a fancier turn
+			pcall(function() gt:AdjustSpeed(lerpn(0.9, 1.45, f) * (1 + (FK.SteerAnimSpeed - 1) * (S.steerW or 0))) end)
+		end
+		local bt = A.tracks.Boost
+		if bt and boostReady then
+			-- 1x at cruise, BoostAnimSpeedMax at full boost. The target comes from the real speed so
+			-- the clip ramps exactly as the body accelerates (not when Shift goes down), and it is
+			-- smoothed so a bump or a collision does not make the pose stutter.
+			local base = math.max(FK.Cruise, 1)
+			local target = math.clamp((S.speedNow - base) / (base * math.max((FK.BoostMultiplier or 1.9) - 1, 0.01)), 0, 1) * math.clamp(S.boost or 0, 0, 1)
+			S.boostAnimF = (S.boostAnimF or 0) + (target - (S.boostAnimF or 0)) * (1 - math.exp(-4 * (dt or 1 / 60)))
+			pcall(function() bt:AdjustSpeed(lerpn(FK.BoostAnimSpeedMin or 1, FK.BoostAnimSpeedMax or 1.9, S.boostAnimF)) end)
+		end
+	end
+
+	-- ---------- takeoff flip ----------
+	-- plays the avatar's flip once (Core priority, over the hover/glide tracks) and returns how long the takeoff trick should last
+	local function playFlip()
+		local A = S.anim
+		local tr = A and A.flip
+		if not tr then return nil end
+		local speeds = FK.TakeoffFlipSpeeds
+		if type(speeds) ~= "table" or #speeds == 0 then
+			speeds = {}
+			for i = 1, math.max(math.floor(FK.TakeoffFlipCount or 1), 1) do speeds[i] = FK.FlipSpeed end
+		end
+		local count = #speeds
+		pcall(function() tr.Looped = count > 1 end)
+		if not pcall(function() tr:Play(FK.FlipFadeIn, 1, math.max(speeds[1], 0.05)) end) then return nil end
+		local len = tr.Length > 0 and tr.Length or FK.FlipFallbackLength
+		local starts, pers, dur = {}, {}, 0
+		for i = 1, count do
+			starts[i] = dur
+			pers[i] = math.max(len / math.max(speeds[i], 0.05), 0.2)
+			dur += pers[i]
+		end
+		A.flipEnd = os.clock() + dur
+		for i = 2, count do -- every flip after the first runs at its own speed
+			task.delay(starts[i], function()
+				if S.anim ~= A or not S.flying then return end
+				pcall(function() tr:AdjustSpeed(math.max(speeds[i], 0.05)) end)
+			end)
+		end
+		if FK.TakeoffBursts then
+			local function beat(grow, nFeathers, nStars)
+				if S.anim ~= A or not S.flying then return end
+				emitFeathers(nFeathers)
+				emitStars(nStars)
+				haloRing(grow)
+				local _, r = charParts()
+				if r then ring(CFrame.new(r.Position - Vector3.new(0, 2.6, 0)) * CFrame.Angles(0, 0, PI / 2), grow * 0.8) end
+				S.punch = (S.punch or 0) + (FK.TakeoffBeatPunch or 0)
+			end
+			for i = 1, count do
+				task.delay(starts[i] + pers[i] * 0.5, function() beat(22 + 6 * i, 22, 14) end)
+			end
+			task.delay(dur, function() beat(44, 40, 30) end)
+		end
+		task.delay(math.max(dur - FK.FlipFadeOut, 0), function()
+			if S.anim == A and tr.IsPlaying then pcall(function() tr:Stop(FK.FlipFadeOut) end) end
+		end)
+		return dur
+	end
+
+	-- ---------- v6.0 takeoff emote segment ----------
+	-- plays FK.TakeoffEmote.Start..Stop of the emote over the hover pose and returns how long the takeoff trick lasts, or nil when the emote track is not available
+	local function playEmote()
+		local A = S.anim
+		local E = FK.TakeoffEmote
+		if not (A and E) then return nil end
+		local speed = math.max(E.Speed or 1, 0.05)
+		local from = math.max(E.Start or 0, 0)
+		local to = math.max(E.Stop or (from + 1), from + 0.2)
+		local dur = (to - from) / speed
+		local fadeOut = math.min(E.FadeOut or 0.35, dur * 0.6)
+		local tr = A.emote
+		if A.isR6 then
+			-- R6 rigs cannot play the R15 emote asset; updateR6Pose drives a matching superhero lift curve procedurally
+			tr = nil
+		else
+			if not tr then return nil end
+			if not pcall(function()
+				tr:Play(E.FadeIn or 0.08, 1, speed)
+				tr.TimePosition = from
+			end) then return nil end
+		end
+		-- hover/glide fade out under the emote and come back exactly while it fades
+		A.flipEnd = os.clock() + dur - fadeOut + FK.FlipFadeOut
+		if FK.TakeoffBursts then
+			local function beat(grow, nFeathers, nStars, bolts)
+				if S.anim ~= A or not S.flying then return end
+				emitFeathers(nFeathers)
+				emitStars(nStars)
+				haloRing(grow)
+				local _, r = charParts()
+				if r and bolts then
+					local col = (S.forkFx and S.forkCol) or FORK.color(sailorTool())
+					S.ringCol = col
+					FORK.zap(r.Position - Vector3.new(0, 3, 0), r.Position + Vector3.new(0, 26, 0), col, 0.35, 0.42, 2)
+					FORK.burst(48)
+				end
+				S.punch = (S.punch or 0) + (FK.TakeoffBeatPunch or 0)
+			end
+			task.delay(dur * 0.42, function() beat(22, 22, 14, true) end)
+			task.delay(dur * 0.88, function() beat(30, 36, 26, true) end)
+		end
+		if tr then
+			task.delay(math.max(dur - fadeOut, 0), function()
+				if S.anim == A and tr.IsPlaying then pcall(function() tr:Stop(fadeOut) end) end
+			end)
+		end
+		return dur
+	end
+
+	-- ---------- transform (inspect) layer ----------
+	-- The inspect (transform) animation keys every joint, legs and LowerTorso included, so walking or flying during it froze the legs in the inspect pose,
+	-- and at Action it tied 50/50 with Action-authored pack animations. Animations can't be masked per joint, so the legs are re-posed after the Animator:
+	-- each Stepped the lower-body Motor6D.Transform is rebuilt from the locomotion animations' own keyframes, sampled at their live TimePosition.
+	local KSP = game:GetService("KeyframeSequenceProvider")
+	local LOWER_POSES = { LowerTorso = true, LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true, RightUpperLeg = true, RightLowerLeg = true, RightFoot = true }
+	local LOCO_FOLDERS = { "walk", "run", "idle", "jump", "fall", "climb", "swim", "swimidle" }
+	local PRIO_RANK = { Core = 0, Idle = 1, Movement = 2, Action = 3, Action2 = 4, Action3 = 5, Action4 = 6 }
+	local EASE_STYLE = { Linear = Enum.EasingStyle.Linear, Cubic = Enum.EasingStyle.Cubic, CubicV2 = Enum.EasingStyle.Cubic, Elastic = Enum.EasingStyle.Elastic, Bounce = Enum.EasingStyle.Bounce }
+	local ksCache, ksPending = {}, {} -- id -> { poses = { [poseName] = { key, ... } } } | false when the fetch failed
+
+	local function idKey(id)
+		return id and tostring(id):match("(%d+)%s*$") or nil
+	end
+
+	local function loadKs(id)
+		local key = idKey(id)
+		if not key then return nil end
+		local c = ksCache[key]
+		if c ~= nil then return c or nil end
+		if ksPending[key] then return nil end
+		ksPending[key] = true
+		task.spawn(function()
+			local ok, res = pcall(function()
+				local ks = KSP:GetKeyframeSequenceAsync("rbxassetid://" .. key)
+				local poses = {}
+				local kfs = ks:GetKeyframes()
+				table.sort(kfs, function(a, b) return a.Time < b.Time end)
+				for _, kf in ipairs(kfs) do
+					for _, p in ipairs(kf:GetDescendants()) do
+						if p:IsA("Pose") and LOWER_POSES[p.Name] and p.Weight > 0 then
+							local list = poses[p.Name]
+							if not list then list = {} poses[p.Name] = list end
+							list[#list + 1] = {
+								t = kf.Time, cf = p.CFrame, hold = p.EasingStyle.Name == "Constant",
+								style = EASE_STYLE[p.EasingStyle.Name], dir = Enum.EasingDirection[p.EasingDirection.Name],
+							}
+						end
+					end
+				end
+				ks:Destroy()
+				return { poses = poses }
+			end)
+			ksCache[key] = ok and res or false
+			ksPending[key] = nil
+		end)
+		return nil
+	end
+
+	local function samplePose(list, t)
+		local n = #list
+		if n == 0 then return nil end
+		if n == 1 or t <= list[1].t then return list[1].cf end
+		if t >= list[n].t then return list[n].cf end
+		for i = 1, n - 1 do
+			local a, b = list[i], list[i + 1]
+			if t < b.t then
+				if a.hold then return a.cf end
+				local span = b.t - a.t
+				local x = span > 0 and (t - a.t) / span or 1
+				if a.style and a.style ~= Enum.EasingStyle.Linear then x = TweenService:GetValue(x, a.style, a.dir or Enum.EasingDirection.In) end
+				return a.cf:Lerp(b.cf, x)
+			end
+		end
+		return list[n].cf
+	end
+
+	local function locoIds(ch)
+		local set = {}
+		local an = ch:FindFirstChild("Animate")
+		if not an then return set end
+		for _, fn in ipairs(LOCO_FOLDERS) do
+			local f = an:FindFirstChild(fn)
+			if f then
+				for _, a in ipairs(f:GetChildren()) do
+					local k = a:IsA("Animation") and idKey(a.AnimationId)
+					if k then set[k] = true end
+				end
+			end
+		end
+		return set
+	end
+
+	local function refreshFlightPriority()
+		local A = S.anim
+		if A and not A.throw then setFlightPriority(A, flightPriority(A)) end
+	end
+
+	local function applyLayerPriority()
+		local l = L
+		if not l then return end
+		local want = S.flying and FK.InspectFlightPriority or FK.InspectPriority
+		if l.prio ~= want then
+			l.prio = want
+			pcall(function() l.track.Priority = want end)
+		end
+		refreshFlightPriority()
+	end
+
+	-- any inspect animation of the tool in hand (preview or real), not only the Sailor's
+	local function onAnimationPlayed(track)
+		if not FK.InspectLayer or S.dead then return end
+		local ch = lp.Character
+		local tool = ch and ch:FindFirstChildOfClass("Tool")
+		local anim = track.Animation
+		if not (tool and anim) then return end
+		local id = inspectIdOf(tool.Name) or inspectIdOf(tool:GetAttribute(KEY_ATTR) or "")
+		if not (id and anim.AnimationId:find(tostring(id), 1, true)) then return end
+		local motors = {}
+		for _, j in ipairs(ch:GetDescendants()) do -- Motor6D rigs and the physics-joint rig (AnimationConstraint): both carry the animated Transform
+			local part1 = (j:IsA("Motor6D") and j.Part1) or (j:IsA("AnimationConstraint") and j.Attachment1 and j.Attachment1.Parent) or nil
+			if part1 and part1.Parent == ch and LOWER_POSES[part1.Name] then motors[part1.Name] = j end
+		end
+		if not motors.LowerTorso then return end -- R15 only
+		L = { track = track, ch = ch, motors = motors, m = 0, loco = locoIds(ch) }
+		for k in pairs(L.loco) do loadKs(k) end
+		if S.anim then for _, aid in pairs(S.anim.ids) do loadKs(aid) end end
+		applyLayerPriority()
+	end
+
+	local R6_JOINTS = { "RootJoint", "Neck", "Left Shoulder", "Right Shoulder", "Left Hip", "Right Hip" }
+	local function updateR6Pose()
+		if not (S.flying or S.mode == "land") then return end
+		local A = S.anim
+		if not (A and A.isR6) then return end
+		local ch = lp.Character
+		if not ch then return end
+		local torso = ch:FindFirstChild("Torso")
+		local root = ch:FindFirstChild("HumanoidRootPart")
+		if not (torso and root) then return end
+		local joints = {}
+		for _, jn in ipairs(R6_JOINTS) do
+			local j = root:FindFirstChild(jn) or torso:FindFirstChild(jn)
+			if j and j:IsA("Motor6D") then joints[jn] = j end
+		end
+		local g = S.glide or 0
+		local w = S.mode == "land" and math.max(0, 1 - (os.clock() - S.landT) / 0.34) or 1
+		local tr = S.takeoffPhase
+		local isEmote = tr and tr.name == "TakeoffEmote"
+		local hId = A.ids and A.ids.Hover or ""
+		local gId = A.ids and A.ids.Glide or ""
+		local isStockR6 = (A.src and A.src.Hover == "fallback") or (hId:find("180435571", 1, true) ~= nil and (gId == "" or gId:find("180426354", 1, true) ~= nil))
+		if not isEmote and not isStockR6 then return end
+		local lift = 0
+		if isEmote then
+			local p = math.clamp((os.clock() - tr.t0) / math.max(tr.dur, 0.01), 0, 1)
+			lift = math.sin(p * PI)
+			g = math.max(g, smooth((p - 0.15) / 0.7) * 0.85)
+		end
+		local function blend(name, target)
+			local j = joints[name]
+			if j then j.Transform = j.Transform:Lerp(target, w) end
+		end
+		local pitch = -(0.12 + 0.55 * g + 0.4 * lift)
+		local armSweep = 0.25 + 0.45 * g + 0.5 * lift
+		local legTuck = 0.18 + 0.25 * g + 0.3 * lift
+		blend("RootJoint", CFrame.new(0, 0.15 * lift, 0) * CFrame.Angles(pitch, 0, 0))
+		blend("Neck", CFrame.Angles(-pitch * 0.55, 0, 0))
+		blend("Left Shoulder", CFrame.Angles(-armSweep, 0, -0.22 - 0.15 * lift))
+		blend("Right Shoulder", CFrame.Angles(-armSweep, 0, 0.22 + 0.15 * lift))
+		blend("Left Hip", CFrame.Angles(-legTuck, 0, -0.06))
+		blend("Right Hip", CFrame.Angles(-legTuck * 0.7, 0, 0.06))
+	end
+
+	local function layerStep(dt)
+		updateR6Pose()
+		local l = L
+		if not l then return end
+		local ch = lp.Character
+		local ok, playing = pcall(function() return l.track.IsPlaying end)
+		if not ok or not playing or ch ~= l.ch then
+			L = nil
+			refreshFlightPriority()
+			return
+		end
+		applyLayerPriority()
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if not hum then return end
+		local H = Enum.HumanoidStateType
+		local st = hum:GetState()
+		local grounded = st == H.Running or st == H.RunningNoPhysics or st == H.Landed
+		local flyingNow = S.flying or S.mode == "land"
+		local want = (flyingNow or not grounded or hum.MoveDirection.Magnitude > 0.05) and 1 or 0
+		l.m += (want - l.m) * (1 - math.exp(-FK.InspectLayerBlend * dt))
+		if l.m < 0.01 then return end
+		local src = {}
+		if flyingNow then
+			local A = S.anim
+			if A then
+				for name, tr in pairs(A.tracks) do
+					local c = loadKs(A.ids[name])
+					if c then src[#src + 1] = { c = c, t = tr.TimePosition, w = tr.WeightCurrent, p = 0 } end
+				end
+			end
+		else
+			local animator = hum:FindFirstChildOfClass("Animator")
+			if animator then
+				for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+					local k = tr ~= l.track and tr.Animation and idKey(tr.Animation.AnimationId)
+					if k and l.loco[k] then
+						local c = loadKs(k)
+						if c then src[#src + 1] = { c = c, t = tr.TimePosition, w = tr.WeightCurrent, p = PRIO_RANK[tr.Priority.Name] or 0 } end
+					end
+				end
+			end
+		end
+		if #src == 0 then return end -- locomotion keyframes not loaded (yet): the legs keep the inspect pose
+		for name, motor in pairs(l.motors) do
+			if motor.Parent then
+				local best, acc, sum = -1, nil, 0
+				for _, sc in ipairs(src) do
+					local list = sc.c.poses[name]
+					if list and sc.w > 0.01 and sc.p >= best then
+						local cf = samplePose(list, sc.t)
+						if cf then
+							if sc.p > best then best, acc, sum = sc.p, nil, 0 end
+							sum += sc.w
+							acc = acc and acc:Lerp(cf, sc.w / sum) or cf
+						end
+					end
+				end
+				if acc then motor.Transform = motor.Transform:Lerp(acc, l.m) end
+			end
+		end
+	end
+	for _, aid in pairs(FK.Anim) do loadKs(aid) end
+
+	-- ---------- rigid wings ----------
+	-- The game's wing sprites are two "Wing" emitters on the UpperTorso attachments "Wing Left" / "Wing right". They ride the animated torso, so they swayed with the
+	-- hover/glide animations and stayed behind in the flip. While flying, copies of the two emitters sit on an invisible anchor that is set every frame, after the animation:
+	--   * rigid pose: the torso's AVERAGE pose against the root (measured for the two animation ids in FK.WingPin), blended between hover and glide only when the body really
+	--     switches pose (hysteresis), so the wings neither sway with the run cycle nor slide with every speed change;
+	--   * flip: the anchor locks onto the live torso while the takeoff flip plays, so the wings stay attached to the body;
+	--   * other animation ids: the wing pose is the torso's pose against the root, smoothed over FK.WingFallbackTau seconds.
+	-- The game's own emitters are cleared and muted while the copies run (a wing the game switches on is muted at once, so nothing doubles) and restored on landing.
+	local function destroyWingPin()
+		local P = S.wingPin
+		if not P then return end
+		S.wingPin = nil
+		for _, e in ipairs(P.list) do
+			if e.conn then e.conn:Disconnect() e.conn = nil end
+			if e.orig and e.orig.Parent then e.orig.Enabled = e.enabled0 end
+			if e.cloneEm then e.cloneEm.Enabled = false end
+		end
+		local anchor, ut = P.anchor, P.ut
+		if anchor and anchor.Parent then
+			if ut and ut.Parent then
+				-- the copies' last sprites fade out while following the body instead of hanging in the air
+				anchor.Anchored = false
+				local w = Instance.new("Weld")
+				w.Part0, w.Part1, w.C0 = ut, anchor, ut.CFrame:ToObjectSpace(anchor.CFrame)
+				w.Parent = anchor
+				Debris:AddItem(anchor, 1.5)
+			else
+				anchor:Destroy()
+			end
+		end
+	end
+
+	local function buildWingPin(ch)
+		destroyWingPin()
+		S.wingPinNote = nil
+		if not FK.WingsRigid or FK.WingMode ~= "Pinned" then S.wingPinNote = "wings: the game's own, welded to the torso" return end
+		local ut = ch:FindFirstChild("UpperTorso")
+		if not ut then S.wingPinNote = "wings left as the game made them: no UpperTorso (R6)" return end
+		local root = ch:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+		local list = {}
+		for _, n in ipairs({ "Wing Left", "Wing right" }) do
+			local a = ut:FindFirstChild(n)
+			local e = a and a:IsA("Attachment") and a:FindFirstChild("Wing")
+			if e and e:IsA("ParticleEmitter") then list[#list + 1] = { att = a, orig = e } end
+		end
+		if #list == 0 then S.wingPinNote = "wings left as the game made them: wing emitters not found" return end
+		local fx = ensureFolder()
+		for _, old in ipairs(fx:GetChildren()) do
+			if old.Name == "WP_WingAnchor" then old:Destroy() end -- a copy still fading from the last flight would show a second pair of wings
+		end
+		local pin, ids = FK.WingPin, S.anim and S.anim.ids
+		local calibrated = pin ~= nil and ids ~= nil and ids.Hover == pin.HoverId and ids.Glide == pin.GlideId
+		local anchor = Instance.new("Part")
+		anchor.Name = "WP_WingAnchor"
+		anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.CanTouch, anchor.CastShadow, anchor.Massless = true, false, false, false, false, true
+		anchor.Transparency = 1
+		anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+		anchor.CFrame = ut.CFrame -- starts on the torso, where the game's wings were: no jump at takeoff
+		anchor.Parent = fx
+		local P = { anchor = anchor, ut = ut, list = list, follow = 1, wg = 0, wgTarget = 0, calibrated = calibrated, rel = root.CFrame:ToObjectSpace(ut.CFrame) }
+		S.wingPin = P
+		for _, e in ipairs(list) do
+			local c = e.att:Clone()
+			c.Name = e.att.Name .. " (rigid)"
+			c.Parent = anchor
+			e.cloneEm = c:FindFirstChild("Wing")
+			e.clone, e.base = c, e.att.CFrame -- the copy's local CFrame is rewritten every frame to keep the wing root on the live torso
+			e.enabled0 = e.orig.Enabled
+			if e.cloneEm then e.cloneEm.Enabled = e.enabled0 end
+			e.mute = true
+			e.orig.Enabled = false
+			pcall(function() e.orig:Clear() end) -- sprites the game already emitted would show next to the copy for up to a second
+			e.mute = false
+			e.conn = e.orig:GetPropertyChangedSignal("Enabled"):Connect(function()
+				if e.mute or S.wingPin ~= P then return end
+				e.enabled0 = e.orig.Enabled -- what the game wants: the copy mirrors it, the original stays muted
+				if e.cloneEm then e.cloneEm.Enabled = e.enabled0 end
+				if e.enabled0 then
+					e.mute = true
+					e.orig.Enabled = false
+					e.mute = false
+				end
+			end)
+		end
+		if not calibrated then S.wingPinNote = "wings: smoothed against the body (the calibrated pose is for other animation ids)" end
+	end
+
+	local function updateWingPin(dt)
+		local P = S.wingPin
+		if not P then return end
+		local ch, root = charParts()
+		local ut = P.ut
+		if not (ch and root and ut and ut.Parent and P.anchor.Parent) then destroyWingPin() return end
+		local A = S.anim
+		local flipping = FK.WingsFollowFlip and A ~= nil and A.flipEnd ~= nil and os.clock() < A.flipEnd
+		local k = flipping and FK.WingFlipFollow or FK.WingPinBlend
+		P.follow += ((flipping and 1 or 0) - P.follow) * (1 - math.exp(-k * dt))
+		local rel
+		if P.calibrated then
+			local pin = FK.WingPin
+			local gt = math.clamp(S.glide, 0, 1)
+			local lt = FK.WingPoseLatch
+			if lt and not FK.WingsFrozen then
+				if P.latch == nil then P.latch = gt > 0.5 end
+				if P.latch and gt < lt[1] then P.latch = false elseif not P.latch and gt > lt[2] then P.latch = true end
+				gt = P.latch and 1 or 0
+			end
+			if FK.WingsFrozen then gt = FK.WingFrozenPose == "Glide" and 1 or 0 end
+			P.wgTarget = gt
+			P.wg += (gt - P.wg) * (1 - math.exp(-FK.WingPoseRate * dt))
+			rel = pin.Hover:Lerp(pin.Glide, smooth(P.wg))
+		else
+			local cur = root.CFrame:ToObjectSpace(ut.CFrame)
+			if flipping then P.rel = cur else P.rel = P.rel:Lerp(cur, 1 - math.exp(-dt / math.max(FK.WingFallbackTau, 0.02))) end
+			rel = P.rel
+		end
+		local rigid = root.CFrame * rel
+		local keep = math.clamp(FK.WingSwayKeep or 0, 0, 1)
+		if keep > 0 and P.calibrated then rigid = rigid:Lerp(ut.CFrame, keep) end
+		local target = P.follow > 0.999 and ut.CFrame or ut.CFrame:Lerp(rigid, 1 - P.follow)
+		if FK.WingRootsOnBody then
+			local fa = FK.WingFollowAngle
+			if fa and P.calibrated and P.follow < 0.999 then
+				-- the more the live torso leaves the rigid pose (a pose change, a trick) the more the wings follow it: still while the body only sways, never detached when it really moves
+				local r = ut.CFrame:ToObjectSpace(target)
+				local err = math.deg(math.acos(math.clamp((r.RightVector.X + r.UpVector.Y - r.LookVector.Z - 1) / 2, -1, 1)))
+				local w = smooth((err - fa[1]) / math.max(fa[2] - fa[1], 1e-3))
+				P.fw = (P.fw or 0) + (w - (P.fw or 0)) * (1 - math.exp(-14 * dt))
+				target = target:Lerp(ut.CFrame, P.fw)
+			end
+			local anchorCF = CFrame.new(ut.Position) * target.Rotation
+			P.anchor.CFrame = anchorCF
+			for _, e in ipairs(P.list) do
+				if e.clone and e.base then
+					local live = ut.CFrame:PointToWorldSpace(e.base.Position)
+					e.clone.CFrame = CFrame.new(anchorCF:PointToObjectSpace(live)) * e.base.Rotation
+				end
+			end
+		else
+			P.anchor.CFrame = target
+		end
+	end
+
+	-- ---------- wing alignment (v5.3), rigid on the back (v5.5) ----------
+	local wingAlign = { base = setmetatable({}, { __mode = "k" }), k = 0, wg = 0, follow = 1, fwR = 0, fwP = 0 }
+	local WING_ATTACHMENTS = { "Wing Left", "Wing right" }
+	local function restoreWingAlign()
+		for att, base in pairs(wingAlign.base) do
+			if att.Parent then att.CFrame = base end
+		end
+		table.clear(wingAlign.base)
+		wingAlign.k, wingAlign.wg, wingAlign.follow, wingAlign.fwR, wingAlign.fwP = 0, 0, 1, 0, 0
+		wingAlign.latch, wingAlign.rel = nil, nil
+	end
+	-- the torso's average pose against the root: the pose the wings keep
+	local function wingRigidRel(dt, root, ut)
+		local W = wingAlign
+		local pin, ids = FK.WingPin, S.anim and S.anim.ids
+		if pin and ids and ids.Hover == pin.HoverId and ids.Glide == pin.GlideId then
+			local gt = math.clamp(S.glide, 0, 1)
+			local lt = FK.WingPoseLatch
+			if lt and not FK.WingsFrozen then
+				if W.latch == nil then W.latch = gt > 0.5 end
+				if W.latch and gt < lt[1] then W.latch = false elseif not W.latch and gt > lt[2] then W.latch = true end
+				gt = W.latch and 1 or 0
+			end
+			if FK.WingsFrozen then gt = FK.WingFrozenPose == "Glide" and 1 or 0 end
+			W.wg += (gt - W.wg) * (1 - math.exp(-FK.WingPoseRate * dt))
+			return pin.Hover:Lerp(pin.Glide, smooth(W.wg))
+		end
+		local cur = root.CFrame:ToObjectSpace(ut.CFrame)
+		W.rel = W.rel and W.rel:Lerp(cur, 1 - math.exp(-dt / math.max(FK.WingFallbackTau, 0.02))) or cur
+		return W.rel
+	end
+	local function updateWingAlign(dt)
+		local gliding = S.flying or S.mode == "land"
+		local ch, root = charParts()
+		local ut = ch and ch:FindFirstChild("UpperTorso")
+		if not (FK.WingGlideAlign and FK.WingMode == "Glued" and gliding and root and ut) then
+			if next(wingAlign.base) then restoreWingAlign() end
+			return
+		end
+		local W = wingAlign
+		W.k += (math.clamp(S.glide, 0, 1) - W.k) * (1 - math.exp(-FK.WingAlignRate * dt))
+		local g = smooth(W.k)
+		local liveCF = ut.CFrame
+		local liveRot = liveCF.Rotation
+		-- each wing root and orientation in the torso's own frame (the game's pose, moved and tilted for the glide)
+		local entries = {}
+		for _, n in ipairs(WING_ATTACHMENTS) do
+			local att = ut:FindFirstChild(n)
+			if att and att:IsA("Attachment") then
+				local base = W.base[att]
+				if not base then
+					base = att.CFrame
+					W.base[att] = base
+				end
+				local sideZ = base.Z >= 0 and 1 or -1
+				local sx = base.X >= 0 and 1 or -1
+				local aligned = CFrame.Angles(0, -sx * math.rad(FK.WingGlideDihedral or 0), 0) * CFrame.Angles(math.rad(FK.WingGlideIncline or 0), 0, 0) * base.Rotation
+				entries[#entries + 1] = {
+					att = att,
+					pos = Vector3.new(base.X, base.Y, lerpn(base.Z, sideZ * FK.WingGlideBackZ, g)),
+					rot = base.Rotation:Lerp(aligned, g),
+				}
+			end
+		end
+		local rigidCF, wr, wp = nil, 1, 1 -- wr / wp: 0 = fully on the average pose, 1 = fully on the live torso
+		if FK.WingRigid and #entries > 0 then
+			local A = S.anim
+			local flipping = FK.WingsFollowFlip and A ~= nil and A.flipEnd ~= nil and os.clock() < A.flipEnd
+			W.follow += ((flipping and 1 or 0) - W.follow) * (1 - math.exp(-(flipping and FK.WingFlipFollow or FK.WingPinBlend) * dt))
+			rigidCF = root.CFrame * wingRigidRel(dt, root, ut)
+			local r = liveRot:Inverse() * rigidCF.Rotation
+			local errRot = math.deg(math.acos(math.clamp((r.RightVector.X + r.UpVector.Y - r.LookVector.Z - 1) / 2, -1, 1)))
+			local errPos = 0
+			for _, e in ipairs(entries) do
+				local d = (liveCF:PointToWorldSpace(e.pos) - rigidCF:PointToWorldSpace(e.pos)).Magnitude
+				if d > errPos then errPos = d end
+			end
+			local lr, lq = FK.WingRigidRot, FK.WingRigidPos
+			local tR = smooth((errRot - lr[1]) / math.max(lr[2] - lr[1], 1e-3))
+			local tP = smooth((errPos - lq[1]) / math.max(lq[2] - lq[1], 1e-3))
+			local kk = 1 - math.exp(-FK.WingRigidRate * dt)
+			W.fwR += (tR - W.fwR) * kk
+			W.fwP += (tP - W.fwP) * kk
+			wr = math.max(W.follow, W.fwR)
+			wp = math.max(W.follow, W.fwP)
+		end
+		for _, e in ipairs(entries) do
+			local worldPos, refRot = liveCF:PointToWorldSpace(e.pos), liveRot
+			if rigidCF then
+				worldPos = worldPos:Lerp(rigidCF:PointToWorldSpace(e.pos), 1 - wp)
+				refRot = rigidCF.Rotation:Lerp(liveRot, wr)
+			end
+			e.att.CFrame = CFrame.new(liveCF:PointToObjectSpace(worldPos)) * (liveRot:Inverse() * refRot * e.rot)
+		end
+	end
+
+	-- ---------- state changes ----------
+	local function restoreFov()
+		local cam = workspace.CurrentCamera
+		if cam and S.fov0 and cam.CameraType ~= Enum.CameraType.Scriptable then cam.FieldOfView = S.fov0 end
+		S.fov0 = nil
+	end
+
+	local function restoreHumanoid()
+		if not S.humTouched then return end
+		S.humTouched = false
+		local ch = lp.Character
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		local root = ch and ch:FindFirstChild("HumanoidRootPart")
+		if root then root.AssemblyAngularVelocity = Vector3.zero end
+		if hum then
+			hum.PlatformStand = false
+			hum.AutoRotate = true
+			if hum.Health > 0 then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Freefall) end) end
+		end
+	end
+
+	local function cleanupNow()
+		S.flying, S.mode, S.takeoffPhase = false, nil, nil
+		pcall(applyFeathers, false)
+		pcall(destroyWingPin)
+		pcall(restoreWingAlign)
+		destroyRig()
+		restoreHumanoid()
+		destroyTrails()
+		stopAnims(0.1)
+		S.glide, S.boost, S.bobW, S.vyRate, S.boostAnimF = 0, 0, 0, 0, 0
+		S.backW, S.steerW, S.steerKick, S.steerSign, S.yawSteer = 0, 0, 0, 0, 0
+		S.punch = 0
+		restoreFov()
+	end
+
+	local function finishLanding()
+		S.mode = nil
+		pcall(destroyWingPin)
+		pcall(restoreWingAlign)
+		destroyRig()
+		restoreHumanoid()
+		stopAnims(FK.AnimFade)
+	end
+
+	local function buildRayIgnore(ch)
+		local ig = { ch, ensureFolder() }
+		for _, fn in ipairs({ "Projectiles", "ClientPets", "ClientCandySnow", "ToyHammerEffects" }) do
+			local f = Workspace:FindFirstChild(fn)
+			if f then ig[#ig + 1] = f end
+		end
+		return ig
+	end
+
+	local startTakeoffPhase
+	local function takeoff()
+		if S.dead or S.flying or S.mode then return false end
+		local ch, root, hum = charParts()
+		if not ch then return false end
+		local tool = sailorTool()
+		if not eligible(tool) then return false end
+		if not startAnims(hum, ch) then
+			setStatus("flight: could not load the avatar's animations (set Flight.Config.Anim.Hover / .Glide to animation ids)")
+			return false
+		end
+		destroyTrails()
+		rayParams.FilterDescendantsInstances = buildRayIgnore(ch)
+		makeTrails(ch)
+		pcall(buildWingPin, ch)
+		buildRig(root)
+		hum.PlatformStand = true
+		hum.AutoRotate = false
+		S.humTouched = true
+		S.flying = true
+		S.takeoffY = root.Position.Y
+		local look = root.CFrame.LookVector
+		local flat = Vector3.new(look.X, 0, look.Z)
+		S.heading = flatLook() or (flat.Magnitude > 0.05 and flat.Unit) or Vector3.new(0, 0, -1)
+		S.vel = root.AssemblyLinearVelocity + Vector3.new(0, FK.LaunchBoost, 0)
+		S.lean, S.bank, S.yawRate, S.boost = 0.2, 0, 0, 0
+		S.glide, S.bobT, S.bobW, S.vyRate = 0, 0, 0, 0
+		S.backW, S.steerW, S.steerKick, S.steerSign, S.yawSteer = 0, 0, 0, 0, 0
+		S.takeoffPhase = nil
+		local cam = workspace.CurrentCamera
+		if cam and not S.fov0 then S.fov0 = cam.FieldOfView end
+		local forkCol = FORK.isFork(tool) and FORK.color(tool) or nil
+		S.ringCol = forkCol
+		ring(CFrame.new(root.Position - Vector3.new(0, 2.8, 0)) * CFrame.Angles(0, 0, PI / 2), forkCol and 24 or 34)
+		local st = previewState[tool]
+		if forkCol then
+			-- v6.41: two lightning strikes at flight takeoff, each with its own sound and its own flash:
+			-- strike 1 (131300621) now, strike 2 (136200956329896) FK.TakeoffStrikeGap later, so the two booms do not overlap.
+			FORK.travelStrike(root, root.Position, forkCol, 1, 1, "WP_TakeoffStrike", FK.StrikeSfxId, FK.StrikeSfxDur)
+			local strikeAng = math.random() * math.pi * 2
+			local strikeOff = Vector3.new(math.cos(strikeAng), 0, math.sin(strikeAng)) * (3.5 + math.random() * 2.5)
+			task.delay(FK.TakeoffStrikeGap or 0.6, function()
+				if S.flying and root.Parent then
+					FORK.travelStrike(root, root.Position + strikeOff, forkCol, 1, 0.95, "WP_TakeoffStrike", FK.StrikeSfxId2, FK.StrikeSfxDur2)
+				end
+			end)
+			FORK.zap(root.Position - Vector3.new(0, 3, 0), root.Position + Vector3.new(0, 28, 0), forkCol, 0.42, 0.45, 2)
+			FORK.burst(64)
+		end
+		if st and not FORK.isFork(tool) then
+			spawnFx(st, "SailorSpatula", "WingBurst", "flight", true)
+			if FK.TakeoffWingFlash then spawnFx(st, "SailorSpatula", "WingBurst Flash", "flight", true) end
+		end
+		task.delay(0.12, function()
+			if not S.flying then return end
+			emitFeathers(40)
+			if FK.TakeoffBursts then emitStars(24) end
+		end)
+		S.punch = FK.TakeoffFovPunch or 0
+		local style = FK.TakeoffStyle or "Emote"
+		if style == "Emote" and (not FK.TakeoffEmote or (FK.TakeoffEmoteForkOnly and not FORK.isFork(tool))) then style = "Flip" end
+		local function flipPhase()
+			if not S.flying or S.takeoffPhase then return end
+			local len = FK.TakeoffFlip and playFlip() or nil
+			startTakeoffPhase("TakeoffFlip", len or 0.75)
+		end
+		local function emotePhase()
+			if not S.flying or S.takeoffPhase then return end
+			local len = playEmote()
+			if len then
+				startTakeoffPhase("TakeoffEmote", len)
+			else
+				flipPhase()
+			end
+		end
+		if style == "Emote" then
+			emotePhase()
+		else
+			flipPhase()
+		end
+		setStatus("flying: WASD move, Space ascend, Ctrl descend, Shift boost, G unfly")
+		return true
+	end
+
+	local function land(reason)
+		if not S.flying then return end
+		S.flying = false
+		S.takeoffPhase = nil
+		S.mode = "land"
+		S.landT = os.clock()
+		S.lastLand = reason or "land"
+	end
+
+	local function currentPhi() -- body pitch from the velocity direction, in radians (0 level, negative nose up, positive nose down)
+		return (S.lean - PI / 2) * S.glide
+	end
+
+	-- afterimage: a neon copy of the body parts, left where the avatar was and faded out
+	local GHOST_PARTS = { "Head", "UpperTorso", "LowerTorso", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg", "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot" }
+	local function spawnGhost(k)
+		local ch = lp.Character
+		if not ch then return end
+		local col = S.wingCol or FK.WingColorFallback
+		local folder = ensureFolder()
+		local life = FK.TakeoffGhostLife or 0.5
+		for _, n in ipairs(GHOST_PARTS) do
+			local p = ch:FindFirstChild(n)
+			if p and p:IsA("BasePart") then
+				local ok, c = pcall(function() return p:Clone() end)
+				if ok and c then
+					for _, d in ipairs(c:GetChildren()) do
+						if not d:IsA("DataModelMesh") then d:Destroy() end -- joints, attachments, face decal, surface appearance: only a mesh stays
+					end
+					c.Anchored, c.CanCollide, c.CanQuery, c.CanTouch, c.CastShadow, c.Massless = true, false, false, false, false, true
+					c.Material = Enum.Material.Neon
+					c.Color = ((k or 0) % 2 == 0) and col or col:Lerp(Color3.new(1, 1, 1), 0.55)
+					c.Transparency = FK.TakeoffGhostAlpha or 0.45
+					if c:IsA("MeshPart") then pcall(function() c.TextureID = "" end) end
+					c.CFrame = p.CFrame
+					c.Parent = folder
+					TweenService:Create(c, TweenInfo.new(life, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1 }):Play()
+					Debris:AddItem(c, life + 0.1)
+				end
+			end
+		end
+	end
+
+	startTakeoffPhase = function(name, dur)
+		if not S.flying or S.takeoffPhase then return end
+		local _, root = charParts()
+		S.takeoffPhase = { name = name, t0 = os.clock(), dur = math.max(dur or 0.8, 0.1) }
+		if root then
+			S.punch = (S.punch or 0) + (FK.TakeoffBeatPunch or 0)
+		end
+		if name == "TakeoffFlip" and FK.TakeoffBursts and root then
+			local mine = S.takeoffPhase
+			ring(CFrame.new(root.Position - Vector3.new(0, 2.6, 0)) * CFrame.Angles(0, 0, PI / 2), 30)
+			task.delay(mine.dur * 0.5, function()
+				if S.takeoffPhase == mine and S.flying then
+					emitStars(10)
+					haloRing(32)
+				end
+			end)
+			task.spawn(function()
+				while S.takeoffPhase == mine and S.flying and not S.dead do
+					emitFeathers(2)
+					task.wait(0.06)
+				end
+			end)
+		end
+		if FK.TakeoffGhosts and root and (name == "TakeoffFlip" or name == "TakeoffEmote") then
+			local ghostFor, gk = S.takeoffPhase, 0
+			task.spawn(function()
+				while S.takeoffPhase == ghostFor and S.flying and not S.dead do
+					gk += 1 pcall(spawnGhost, gk)
+					task.wait(math.max(FK.TakeoffGhostInterval or 0.05, 0.02))
+				end
+			end)
+		end
+		emitFeathers(25)
+		if root and name ~= "TakeoffEmote" then
+			ring(CFrame.lookAt(root.Position, root.Position + S.heading) * CFrame.Angles(0, PI / 2, 0), 26)
+		end
+	end
+
+	-- ---------- per-frame ----------
+	local function physicsStep(dt)
+		local tool = sailorTool()
+		local ok = eligible(tool)
+		if ok and not S.wasEligible then setStatus((FORK.isFork(tool) and "Lightning Fork" or "Sailor") .. " flight ready: triple jump to fly (G toggles)") end
+		S.wasEligible = ok
+		if S.flying and not ok and not (tool and tool:GetAttribute("Inspecting") == true) then land("untransformed") end -- a transform mid-air keeps flying
+		if not (S.flying or S.mode) then return end
+
+		local ch, root, hum = charParts()
+		if not ch then return end
+		local lv, ao = S.rig.lv, S.rig.ao
+		if not (lv and ao and lv.Parent and ao.Parent) then cleanupNow() return end
+
+		if S.mode == "land" then
+			local t = os.clock() - S.landT
+			ao.CFrame = CFrame.lookAt(Vector3.zero, S.heading)
+			local tv = Vector3.new(S.vel.X * 0.15, math.max(S.vel.Y * 0.3, -6), S.vel.Z * 0.15)
+			S.vel = S.vel:Lerp(tv, 1 - math.exp(-9 * dt))
+			S.vyRate = 0
+			lv.VectorVelocity = S.vel
+			S.speedNow = S.vel.Magnitude
+			S.boost += (0 - S.boost) * (1 - math.exp(-6 * dt))
+			S.glide += (0 - S.glide) * (1 - math.exp(-9 * dt))
+			if t > 0.34 then finishLanding() end
+			return
+		end
+
+		if hum and not hum.PlatformStand then hum.PlatformStand = true end
+		if hum and hum.AutoRotate then hum.AutoRotate = false end
+
+		local cam = workspace.CurrentCamera
+		local cl = cam.CFrame
+		local fl = flatLook()
+		local prev = S.heading
+		if fl then
+			S.heading = S.heading:Lerp(fl, 1 - math.exp(-5 * dt))
+			if S.heading.Magnitude < 0.05 then S.heading = fl end
+			S.heading = S.heading.Unit
+		end
+		local hv = S.heading
+		local rightH = hv:Cross(Vector3.yAxis)
+		local yr = prev:Cross(hv).Y / math.max(dt, 1e-3) -- >0 turning left
+		S.yawRate += (math.clamp(yr, -4, 4) - S.yawRate) * (1 - math.exp(-8 * dt))
+
+		local mx = (down(Enum.KeyCode.D) and 1 or 0) - (down(Enum.KeyCode.A) and 1 or 0)
+		local mz = (down(Enum.KeyCode.W) and 1 or 0) - (down(Enum.KeyCode.S) and 1 or 0)
+		if mx == 0 and mz == 0 then mx, mz = analogMove() end
+		-- v6.25: remember the steering direction so the animation blend can react (backwards vs left/right)
+		local backTarget = (mz < -0.15) and 1 or 0
+		local steerTarget = (math.abs(mx) > 0.15) and 1 or 0
+		S.backW = (S.backW or 0) + (backTarget - (S.backW or 0)) * (1 - math.exp(-9 * dt))
+		S.steerW = (S.steerW or 0) + (steerTarget - (S.steerW or 0)) * (1 - math.exp(-9 * dt))
+		local steerSign = mx > 0.15 and 1 or (mx < -0.15 and -1 or 0)
+		if steerSign ~= 0 and steerSign ~= (S.steerSign or 0) then S.steerKick = (S.steerKick or 0) + steerSign * (FK.SteerRollKick or 0) end
+		S.steerSign = steerSign
+		S.steerKick = (S.steerKick or 0) * math.exp(-(FK.SteerRollRate or 9) * dt)
+		local my = ((down(FK.Keys.Ascend) or MT.up) and 1 or 0) - ((down(FK.Keys.Descend) or MT.down) and 1 or 0)
+		local boosting = (down(FK.Keys.Boost) or MT.boost) and (mx ~= 0 or mz ~= 0) -- v6.30: Shift alone is not a boost
+		local speed = FK.Cruise * (boosting and FK.BoostMultiplier or 1)
+		S.boost += ((boosting and 1 or 0) - S.boost) * (1 - math.exp(-6 * dt))
+
+		local dir = cl.LookVector * mz + cl.RightVector * mx
+		if dir.Magnitude > 1 then dir = dir.Unit end
+		local target = dir * speed
+		if my > 0 then target += Vector3.new(0, FK.AscendSpeed, 0) elseif my < 0 then target -= Vector3.new(0, FK.DescendSpeed, 0) end
+
+		-- ground below: keep flying even on ground by smoothly skimming just above floor height
+		local fallSpeed = math.max(0, -S.vel.Y)
+		local ground = Workspace:Raycast(root.Position, Vector3.new(0, -(math.max(FK.LandRayLength, 8) + fallSpeed * 0.14), 0), rayParams)
+
+		local accel = FK.Accel
+		local tr = S.takeoffPhase
+		if tr then
+			local p = (os.clock() - tr.t0) / tr.dur
+			if p >= 1 then
+				S.takeoffPhase = nil
+				tr = nil
+			else
+				accel = math.max(FK.Accel * 2, 9)
+				if tr.name == "TakeoffFlip" then
+					target = target * 0.35 + hv * ((FK.TakeoffForward or 0) * (1 - 0.6 * smooth(p))) + Vector3.new(0, (FK.TakeoffArcLift or 0) * (1 - smooth(p)) + 4, 0)
+				elseif tr.name == "TakeoffEmote" then
+					target = target * 0.35 + hv * ((FK.TakeoffForward or 0) * (1 - 0.6 * smooth(p))) + Vector3.new(0, (FK.TakeoffEmoteLift or 0) * (1 - smooth(p)) + 4, 0)
+				end
+			end
+		end
+
+		if root.Position.Y > S.takeoffY + FK.MaxClimb and target.Y > 0 then target = Vector3.new(target.X, 0, target.Z) end
+
+		-- levitation: a slow float that fades out while the player is steering, plus an underdamped spring on vertical speed
+		S.bobT += dt
+		local bobOmega = 2 * PI * FK.HoverBobRate
+		local bobWT = tr and 0 or (1 - math.clamp(target.Magnitude / FK.HoverBobFadeSpeed, 0, 1))
+		S.bobW += (bobWT - S.bobW) * (1 - math.exp(-4 * dt))
+		local bobVel = FK.HoverBobHeight * bobOmega * math.cos(bobOmega * S.bobT) * S.bobW
+		local ty = target.Y + bobVel
+		local w0 = tr and FK.BounceFrequency * 1.6 or FK.BounceFrequency
+		local zeta = tr and 0.9 or FK.BounceDamping
+		if ground then
+			local floorH = (hum and hum.RigType == Enum.HumanoidRigType.R15) and (hum.HipHeight + root.Size.Y * 0.35) or 3
+			local gap = root.Position.Y - (ground.Position.Y + floorH + (FK.GroundSkim or 0.25))
+			if gap < 0 then
+				ty = math.max(ty, -gap * 14)
+				if S.vel.Y < 0 then S.vel = Vector3.new(S.vel.X, math.max(S.vel.Y, -gap * 12), S.vel.Z) end
+				S.vyRate = math.max(S.vyRate, 0)
+				w0, zeta = math.max(w0, 16), 1.0
+			elseif ty < 0 then
+				ty = math.max(ty, -gap * 7)
+				w0, zeta = math.max(w0, 14), 1.0
+			end
+		end
+		local vy, vr = S.vel.Y, S.vyRate
+		local steps = math.clamp(math.ceil(dt * 120), 1, 8)
+		local h = dt / steps
+		for _ = 1, steps do
+			vr += (w0 * w0 * (ty - vy) - 2 * zeta * w0 * vr) * h
+			vy += vr * h
+		end
+		vy = math.clamp(vy, -math.max(FK.DescendSpeed, 46) * 1.4, math.max(FK.LaunchBoost, FK.AscendSpeed) * 1.3)
+		S.vyRate = vr
+		local horiz = Vector3.new(S.vel.X, 0, S.vel.Z):Lerp(Vector3.new(target.X, 0, target.Z), 1 - math.exp(-accel * dt))
+		S.vel = Vector3.new(horiz.X, vy, horiz.Z)
+		lv.VectorVelocity = S.vel
+
+		local sp = S.vel.Magnitude
+		-- v6.25: pitch from the HORIZONTAL speed, not the forward component, so backwards and sideways flight lie flat instead of flipping upside down
+		local hSpeed = math.sqrt(S.vel.X * S.vel.X + S.vel.Z * S.vel.Z)
+		local leanT = 0.1
+		if sp > 4 then leanT = math.atan2(hSpeed, S.vel.Y) * math.clamp(sp / 10, 0.15, 1) end
+		leanT = math.clamp(leanT, -0.5, 2.9)
+		S.lean += (leanT - S.lean) * (1 - math.exp(-7 * dt))
+
+		-- how far the body is in the glide pose (the avatar's horizontal run) instead of hovering upright
+		local speedGlide = smooth((sp - FK.GlideStartSpeed) / math.max(FK.GlideFullSpeed - FK.GlideStartSpeed, 1))
+		local glideT = speedGlide
+		if tr then
+			if tr.name == "TakeoffEmote" then
+				local p = math.clamp((os.clock() - tr.t0) / math.max(tr.dur, 0.01), 0, 1)
+				glideT = speedGlide * smooth((p - 0.65) / 0.35)
+			else
+				glideT = 0
+			end
+		end
+		S.glide += (glideT - S.glide) * (1 - math.exp(-6 * dt))
+
+		local lateral = S.vel:Dot(rightH)
+		local fwLevel = S.lean >= PI / 2 and 1 or math.clamp(math.sin(math.max(S.lean, 0)), 0, 1)
+		local yawIn = S.yawRate
+		local dz = FK.BankDeadzone
+		if math.abs(yawIn) <= dz then yawIn = 0 else yawIn -= dz * (yawIn > 0 and 1 or -1) end
+		local rawBank = -yawIn * FK.BankYawGain + lateral / FK.Cruise * FK.BankLateralGain
+		local bankT = (rawBank / (1 + math.abs(rawBank) / FK.BankMax)) * fwLevel * S.glide
+		local bankLimit = FK.BankMaxSpeed * dt
+		S.bank += math.clamp((bankT - S.bank) * (1 - math.exp(-FK.BankRate * dt)), -bankLimit, bankLimit)
+
+		-- the glide animation already lies the torso flat, so the root only follows the velocity direction (phi) instead of tipping the whole body 90 degrees
+		local phi = currentPhi()
+		-- v6.25: pressing S turns the body the opposite way so it faces where it is travelling; sideways steering still turns into travel.
+		local yawT = 0
+		local backW = S.backW or 0
+		local df = Vector3.new(dir.X, 0, dir.Z)
+		if df.Magnitude > 0.05 then
+			local t = df.Unit
+			local a = math.atan2(hv:Cross(t).Y, hv:Dot(t))
+			if backW > 0.5 then
+				yawT = a -- full turn: backwards faces along the backward travel direction
+			else
+				yawT = math.clamp(a, -PI / 2, PI / 2)
+			end
+		end
+		local yawW = math.max(S.steerW or 0, backW)
+		S.yawSteer = (S.yawSteer or 0) + (yawT * yawW - (S.yawSteer or 0)) * (1 - math.exp(-10 * dt))
+
+		local frame = CFrame.lookAt(Vector3.zero, hv)
+		local sway = FK.HoverSway * S.bobW * math.sin(S.bobT * bobOmega * 0.8)
+		-- v6.25: a slow side-to-side sway while flying backwards, and a decaying roll kick when steering left/right
+		local backSway = (FK.BackSway or 0) * (S.backW or 0) * math.sin(S.bobT * 2 * PI * (FK.BackSwayRate or 0.85))
+		local steerKick = (S.steerKick or 0) * (S.steerW or 0)
+		local roll = S.bank + sway + backSway + steerKick
+		ao.CFrame = frame * CFrame.Angles(0, S.yawSteer, 0) * CFrame.Angles(-phi, 0, 0) * CFrame.Angles(0, 0, -roll)
+		S.speedNow = sp
+	end
+
+	local function renderStep(dt)
+		local active = S.flying or S.mode == "land"
+		FORK.fxUpdate() -- v6.14: fades every live bolt part
+		FORK.applyRocks() -- v6.28: keeps the impact rumble at FK.RockVolume / FK.RockRollOff (live-tunable)
+		updateAnims(dt)
+		updateWingPin(dt)
+		updateWingAlign(dt)
+
+		if S.flying then
+			applyFeathers(true)
+			S.featherDirty = true
+		elseif S.featherDirty then
+			applyFeathers(false)
+			S.featherDirty = false
+		end
+
+		if S.trails and not active then destroyTrails() end
+		pcall(updateLocalBeacon)
+		if updateRemoteFx then local okR, errR = pcall(updateRemoteFx, dt) if not okR and not S.remoteErrored then S.remoteErrored = true warn("[SailorFlight] remoteFx: " .. tostring(errR)) end end
+		if S.trails then
+			local col = S.wingCol
+			if S.forkFx then
+				local ft = sailorTool()
+				if FORK.isFork(ft) then S.forkCol = FORK.color(ft) end
+				col = S.forkCol or FORK.color(ft) -- v6.42: latched fork colour, so unequipping it mid-flight never flashes blue
+				S.wingCol, S.ringCol = col, col
+			end
+			local trailsOn = S.flying and (S.speedNow > (S.forkFx and 6 or 25) or S.takeoffPhase ~= nil)
+			local fxOn = S.flying and S.forkFx or trailsOn
+			local speedFrac = math.clamp(S.speedNow / math.max(FK.Cruise * FK.BoostMultiplier, 1), 0, 1)
+			local rateMult = 1 + S.boost * 0.9
+			local recolor = col ~= nil and col ~= S.trailCol
+			for _, e in ipairs(S.trails) do
+				local obj = e[1]
+				if obj:IsA("Trail") then
+					obj.Enabled = trailsOn
+				elseif e.kind == "emitter" then
+					obj.Enabled = fxOn
+					if fxOn then
+						local r = lerpn(e.hoverRate, e.flightRate, speedFrac) * rateMult * (FK.FxIntensity or 1)
+						obj.Rate = r
+					end
+				else
+					obj.Enabled = trailsOn
+				end
+				if recolor then obj.Color = ColorSequence.new(col) end
+			end
+			if recolor then S.trailCol = col end
+			if S.flying and S.forkFx then
+				FORK.zapStep(dt, col, speedFrac, not (S.speedNow > 10 or S.takeoffPhase ~= nil))
+				FORK.auraStep(dt, col, speedFrac, not (S.speedNow > 10 or S.takeoffPhase ~= nil))
+			end
+		end
+
+		local cam = workspace.CurrentCamera
+		if S.fov0 and cam and cam.CameraType ~= Enum.CameraType.Scriptable then
+			S.punch = (S.punch or 0) * math.exp(-4 * dt)
+			local tgt = S.fov0 + (S.flying and S.punch or 0) + (S.flying and FK.FovKick * math.clamp(S.speedNow / (FK.Cruise * FK.BoostMultiplier), 0, 1) or 0)
+			cam.FieldOfView += (tgt - cam.FieldOfView) * (1 - math.exp(-5 * dt))
+			if not active and math.abs(cam.FieldOfView - S.fov0) < 0.05 then
+				cam.FieldOfView = S.fov0
+				S.fov0 = nil
+			end
+		end
+	end
+
+	-- ---------- input ----------
+	local function onJumpPress()
+		if S.dead or S.flying or S.mode then return end
+		if not eligible(sailorTool()) then return end
+		local _, _, hum = charParts()
+		if not hum then return end
+		local state = hum:GetState()
+		if state ~= Enum.HumanoidStateType.Freefall and state ~= Enum.HumanoidStateType.Jumping then return end
+		local now = os.clock()
+		if not S.airSince or now - S.airSince < FK.AirJumpDelay then return end
+		if now - S.lastPress < FK.PressGap then return end
+		S.lastPress = now
+		S.airJumps += 1
+		if S.airJumps >= 2 then -- 1st air jump = the game's double jump, 2nd = the triple jump
+			S.airJumps = 0
+			takeoff()
+		end
+	end
+
+	local function hookCharacter(ch)
+		for _, c in ipairs(S.charConns) do c:Disconnect() end
+		table.clear(S.charConns)
+		S.airSince, S.airJumps = nil, 0
+		task.spawn(function()
+			local hum = ch:WaitForChild("Humanoid", 10)
+			if not hum or lp.Character ~= ch or S.dead then return end
+			local H = Enum.HumanoidStateType
+			S.charConns[#S.charConns + 1] = hum.StateChanged:Connect(function(_, new)
+				if new == H.Freefall or new == H.Jumping then
+					S.airSince = S.airSince or os.clock()
+				elseif new == H.Landed or new == H.Running or new == H.RunningNoPhysics or new == H.Swimming
+					or new == H.Climbing or new == H.Seated or new == H.GettingUp then
+					S.airSince, S.airJumps = nil, 0
+				end
+			end)
+			S.charConns[#S.charConns + 1] = hum.Died:Connect(cleanupNow)
+			local cur = hum:GetState()
+			if cur == H.Freefall or cur == H.Jumping then S.airSince = os.clock() end
+			local animator = hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5)
+			if animator and lp.Character == ch and not S.dead then
+				local lastThrowAnimT, lastZeusLaunchT = 0, 0
+				pcall(FORK.attachInspectWatcher, animator, ch, S.charConns, function(t) return heldPreview() == t end)
+				for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do pcall(captureLiveTrack, ch, tr) end
+				S.charConns[#S.charConns + 1] = animator.AnimationPlayed:Connect(function(tr)
+					pcall(captureLiveTrack, ch, tr)
+					pcall(onAnimationPlayed, tr)
+					local anim = tr and tr.Animation
+					if anim and anim.AnimationId:find("135974492686126", 1, true) and forkInThrowMode(sailorTool()) then
+						lastThrowAnimT = os.clock()
+						pcall(function()
+							tr:GetMarkerReachedSignal("Hit"):Once(function()
+								if S.dead or lp.Character ~= ch or not forkInThrowMode(sailorTool()) then return end
+								-- v6.27: give the local FastCast projectile a couple of frames to show up first.
+								-- Its real launch direction is the ground truth; only if it was not seen do we
+								-- fall back to the aim estimate, so a throw is never announced twice with two
+								-- slightly different directions.
+								task.delay(0.03, function()
+									if S.dead or lp.Character ~= ch then return end
+									if (os.clock() - lastZeusLaunchT) > 0.09 then
+										markLocalThrow()
+									end
+								end)
+							end)
+						end)
+					end
+				end)
+				local hookedProj = nil
+				local function hookProjFolder(pf)
+					if not pf or pf == hookedProj or lp.Character ~= ch or S.dead then return end
+					hookedProj = pf
+					local function onProjChild(child)
+						if not (child and child.Name == "ZeusMain" and child:IsA("BasePart")) then return end
+						local tool = sailorTool()
+						if not FORK.isFork(tool) then return end
+						local function handleSpawn()
+							if not child.Parent or lp.Character ~= ch then return end
+							local root = ch:FindFirstChild("HumanoidRootPart")
+							local h = tool:FindFirstChild("Handle")
+							local refPos = (h and h:IsA("BasePart") and h.Position) or (root and root.Position)
+							local p0 = child.Position
+							if not (root and refPos and (p0 - refPos).Magnitude < (h and 5 or 14)) then return end
+							lastZeusLaunchT = os.clock()
+							local l0 = child.CFrame.LookVector
+							markLocalThrow(rootAnchoredAim(ch, root, p0, l0, pf))
+						end
+						if child.Position.Magnitude < 0.01 then
+							task.defer(function()
+								if child.Parent then handleSpawn() end
+							end)
+						else
+							handleSpawn()
+						end
+					end
+					S.charConns[#S.charConns + 1] = pf.ChildAdded:Connect(onProjChild)
+					for _, c in ipairs(pf:GetChildren()) do onProjChild(c) end
+				end
+				local existingPf = Workspace:FindFirstChild("Projectiles")
+				if existingPf then hookProjFolder(existingPf) end
+				S.charConns[#S.charConns + 1] = Workspace.ChildAdded:Connect(function(c)
+					if c.Name == "Projectiles" then hookProjFolder(c) end
+				end)
+			end
+		end)
+	end
+
+	connect(UIS.InputBegan, function(input, gpe)
+		if S.dead or UIS:GetFocusedTextBox() then return end
+		local kc = input.KeyCode
+		if kc == Enum.KeyCode.Space or kc == Enum.KeyCode.ButtonA then
+			onJumpPress()
+			return
+		end
+		if gpe then return end
+		local K = FK.Keys
+		if kc == K.Toggle then
+			if S.flying then land("toggle") elseif not S.mode then takeoff() end
+		end
+	end)
+	-- touch jump button (no key to see): a request that does not come from Space or gamepad A
+	connect(UIS.JumpRequest, function()
+		if typing() then return end
+		if down(Enum.KeyCode.Space) or UIS:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA) then return end
+		onJumpPress()
+	end)
+
+	-- ---------- touch controls (v5.9 joystick + v6.23 ContextActionUtility round buttons matching Travel) ----------
+	;(function()
+		local GuiService = game:GetService("GuiService")
+		local holds = {} -- input object -> "up" / "down" / "boost"
+		local function buttonsWanted()
+			if FK.TouchButtons == false or FK.TouchUI == false then return false end
+			return FK.TouchButtons == true or UIS.TouchEnabled
+		end
+		local function stickWanted() -- v5.9 joystick
+			return FK.TouchStick == true or (FK.TouchStick == nil and UIS.TouchEnabled)
+		end
+		local function releaseAll()
+			table.clear(holds)
+			MT.up, MT.down, MT.boost = false, false, false
+		end
+
+		local ACT_FLY = "WP_FlightFly"
+		local ACT_UNFLY = "WP_FlightUnfly"
+		local ACT_UP = "WP_FlightUp"
+		local ACT_BOOST = "WP_FlightBoost"
+		local ACT_DOWN = "WP_FlightDown"
+		local POS_TOGGLE = UDim2.new(0.715, 0, -0.4169, 0) -- CAU slot 3: right-upper of JumpButton
+		local POS_UP = UDim2.new(-0.0396, 0, -1.1077, 0) -- CAU slot 6: top above JumpButton
+		local POS_BOOST = UDim2.new(-0.858, 0, -0.858, 0) -- CAU slot 5: upper-left outer above Travel
+		local POS_DOWN = UDim2.new(-1.75, 0, -0.62, 0) -- left-above Travel & below Boost (clear of Travel/MobileServe/Inspect)
+
+		local cauRequested, cauRef = false, nil
+		local fallbackBtns = {}
+		local curFlyShown, curCtrlsShown = false, false
+
+		local function getCau()
+			if cauRef then return cauRef end
+			if not cauRequested then
+				cauRequested = true
+				task.spawn(function()
+					local m = RS:FindFirstChild("ContextActionUtility") or RS:WaitForChild("ContextActionUtility", 5)
+					if m and not S.dead then
+						local ok, res = pcall(require, m)
+						if ok and type(res) == "table" and not S.dead then cauRef = res end
+					end
+				end)
+			end
+			return cauRef
+		end
+
+		local function getJumpButton()
+			local pg = lp:FindFirstChildOfClass("PlayerGui")
+			local tg = pg and pg:FindFirstChild("TouchGui")
+			local tcf = tg and tg:FindFirstChild("TouchControlFrame")
+			return tcf and tcf:FindFirstChild("JumpButton")
+		end
+
+		local function unbindFallback(name)
+			local fb = fallbackBtns[name]
+			if not fb then return end
+			fallbackBtns[name] = nil
+			for _, c in ipairs(fb.conns) do pcall(function() c:Disconnect() end) end
+			if fb.btn then pcall(function() fb.btn:Destroy() end) end
+		end
+
+		local function bindFallbackButton(name, titleText, pos, fn)
+			unbindFallback(name)
+			local jb = getJumpButton()
+			if not jb then return nil end
+			local btn = Instance.new("ImageButton")
+			btn.Name = name .. "Button"
+			btn.BackgroundTransparency = 1
+			btn.Size = UDim2.new(0.8, 0, 0.8, 0)
+			btn.Image = "rbxassetid://5713982324"
+			btn.ImageTransparency = 0.5
+			btn.AnchorPoint = Vector2.new(0.5, 0.5)
+			btn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+			btn.BorderColor3 = Color3.fromRGB(125, 125, 125)
+			btn.Position = pos
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.5, 0)
+			corner.Parent = btn
+			local lbl = Instance.new("TextLabel")
+			lbl.Name = "title"
+			lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+			lbl.Position = UDim2.new(0.5, 0, 0.5, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.Size = UDim2.new(0.75, 0, 0.45, 0)
+			lbl.Font = Enum.Font.SourceSansBold
+			lbl.TextScaled = true
+			lbl.TextTransparency = 0.5
+			lbl.TextColor3 = Color3.new(255, 255, 255)
+			lbl.TextXAlignment = Enum.TextXAlignment.Center
+			lbl.TextYAlignment = Enum.TextYAlignment.Center
+			lbl.Text = titleText
+			lbl.Parent = btn
+			local function setTint(c)
+				btn.ImageColor3 = c
+				lbl.TextColor3 = c
+			end
+			local conns = {}
+			conns[#conns + 1] = btn.InputBegan:Connect(function(input)
+				fn(name, Enum.UserInputState.Begin, input)
+				setTint(btn.BorderColor3)
+			end)
+			conns[#conns + 1] = btn.InputChanged:Connect(function(input)
+				fn(name, Enum.UserInputState.Change, input)
+			end)
+			local function onEnd(input)
+				fn(name, Enum.UserInputState.End, input)
+				setTint(btn.BackgroundColor3)
+			end
+			conns[#conns + 1] = btn.InputEnded:Connect(onEnd)
+			conns[#conns + 1] = GuiService.MenuOpened:Connect(function() onEnd(nil) end)
+			conns[#conns + 1] = btn.MouseLeave:Connect(function() setTint(btn.BackgroundColor3) end)
+			btn.Parent = jb
+			fallbackBtns[name] = { btn = btn, conns = conns }
+			return btn
+		end
+
+		local function unbindActionBtn(name)
+			unbindFallback(name)
+			if cauRef then
+				pcall(function() cauRef:UnbindAction(name) end)
+			end
+		end
+
+		local function bindActionBtn(name, titleText, pos, fn)
+			local cau = getCau()
+			if not cau then return false end
+			unbindFallback(name)
+			local ok = pcall(function()
+				cau:BindAction(name, fn, true)
+				local b = cau:GetButton(name)
+				if b then b.Position = pos end
+				cau:SetTitle(name, titleText)
+			end)
+			if not ok then
+				pcall(function() cau:UnbindAction(name) end)
+				bindFallbackButton(name, titleText, pos, fn)
+			end
+			return true
+		end
+
+		local function isActionButtonAlive(name)
+			if fallbackBtns[name] then
+				return fallbackBtns[name].btn and fallbackBtns[name].btn.Parent ~= nil
+			end
+			if cauRef then
+				local ok, b = pcall(function() return cauRef:GetButton(name) end)
+				return ok and b ~= nil and b.Parent ~= nil
+			end
+			return false
+		end
+
+		local function isTapInput(input)
+			if not input then return true end
+			local t = input.UserInputType
+			return t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1
+		end
+		local function makeHoldHandler(which)
+			return function(_, state, input)
+				if state == Enum.UserInputState.Begin then
+					if not isTapInput(input) then return Enum.ContextActionResult.Pass end
+					if input then holds[input] = which end
+					MT[which] = true
+				elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+					if input then
+						holds[input] = nil
+						local still = false
+						for _, w in pairs(holds) do if w == which then still = true break end end
+						MT[which] = still
+					else
+						for inp, w in pairs(holds) do if w == which then holds[inp] = nil end end
+						MT[which] = false
+					end
+				end
+				return Enum.ContextActionResult.Sink
+			end
+		end
+
+		local function onFlyBtn(_, state, input)
+			if state == Enum.UserInputState.Begin then
+				if not isTapInput(input) then return Enum.ContextActionResult.Pass end
+				if not S.flying and not S.mode and not S.dead then takeoff() end
+			end
+			return Enum.ContextActionResult.Sink
+		end
+		local function onUnflyBtn(_, state, input)
+			if state == Enum.UserInputState.Begin then
+				if not isTapInput(input) then return Enum.ContextActionResult.Pass end
+				if S.flying and not S.dead then land("touch") end
+			end
+			return Enum.ContextActionResult.Sink
+		end
+		local onUpBtn = makeHoldHandler("up")
+		local onBoostBtn = makeHoldHandler("boost")
+		local onDownBtn = makeHoldHandler("down")
+
+		local function unbindAllButtons()
+			curFlyShown, curCtrlsShown = false, false
+			releaseAll()
+			for _, n in ipairs({ ACT_FLY, ACT_UNFLY, ACT_UP, ACT_BOOST, ACT_DOWN }) do
+				unbindActionBtn(n)
+			end
+		end
+
+		local function syncButtons()
+			local wantBtns = buttonsWanted() and UIS.TouchEnabled and not S.dead
+			local wantFly = wantBtns and (not S.flying) and (not S.mode) and (S.wasEligible == true)
+			local wantCtrls = wantBtns and (S.flying == true)
+			if (wantFly or wantCtrls) and not getCau() then return end
+			if wantCtrls ~= curCtrlsShown or (wantCtrls and not isActionButtonAlive(ACT_UNFLY)) then
+				curCtrlsShown = wantCtrls
+				if wantCtrls then
+					bindActionBtn(ACT_UNFLY, "Unfly", POS_TOGGLE, onUnflyBtn)
+					bindActionBtn(ACT_UP, "Up", POS_UP, onUpBtn)
+					bindActionBtn(ACT_BOOST, "Boost", POS_BOOST, onBoostBtn)
+					bindActionBtn(ACT_DOWN, "Down", POS_DOWN, onDownBtn)
+				else
+					releaseAll()
+					for _, n in ipairs({ ACT_UNFLY, ACT_UP, ACT_BOOST, ACT_DOWN }) do unbindActionBtn(n) end
+				end
+			end
+			if wantFly ~= curFlyShown or (wantFly and not isActionButtonAlive(ACT_FLY)) then
+				curFlyShown = wantFly
+				if wantFly then
+					bindActionBtn(ACT_FLY, "Fly", POS_TOGGLE, onFlyBtn)
+				else
+					unbindActionBtn(ACT_FLY)
+				end
+			end
+		end
+
+		local stickZone, stickReset
+		local function buildTouchUI()
+			if MT.gui or S.dead then return end
+			local parent
+			if gethui then
+				local okH, h = pcall(gethui)
+				if okH and h then parent = h end
+			end
+			parent = parent or lp:FindFirstChildOfClass("PlayerGui")
+			if not parent then return end
+			local old = parent:FindFirstChild("WeaponPreviewTouch")
+			if old then old:Destroy() end
+			local g = Instance.new("ScreenGui")
+			g.Name = "WeaponPreviewTouch"
+			g.ResetOnSpawn = false
+			g.DisplayOrder = 50
+			-- v5.9 on-screen joystick: a touch that starts inside the zone is the neutral point, the offset from it (clamped to StickRadius) is the stick
+			stickZone = Instance.new("Frame")
+			stickZone.Name = "WPStick"
+			stickZone.BackgroundTransparency = 1
+			stickZone.Active = true
+			stickZone.AnchorPoint, stickZone.Position, stickZone.Size = Vector2.new(0, 1), UDim2.new(0, 24, 1, -24), UDim2.fromOffset(200, 200)
+			stickZone.Visible = false
+			stickZone.Parent = g
+			local stickBase = Instance.new("Frame")
+			stickBase.BackgroundColor3, stickBase.BackgroundTransparency, stickBase.BorderSizePixel = Color3.fromRGB(20, 24, 36), 0.5, 0
+			stickBase.AnchorPoint, stickBase.Position, stickBase.Size = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(140, 140)
+			stickBase.Parent = stickZone
+			Instance.new("UICorner", stickBase).CornerRadius = UDim.new(1, 0)
+			local baseStroke = Instance.new("UIStroke", stickBase)
+			baseStroke.Color, baseStroke.Transparency, baseStroke.Thickness = Color3.new(1, 1, 1), 0.6, 2
+			local stickThumb = Instance.new("Frame")
+			stickThumb.BackgroundColor3, stickThumb.BackgroundTransparency, stickThumb.BorderSizePixel = Color3.fromRGB(150, 200, 255), 0.2, 0
+			stickThumb.AnchorPoint, stickThumb.Position, stickThumb.Size = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(62, 62)
+			stickThumb.Parent = stickBase
+			Instance.new("UICorner", stickThumb).CornerRadius = UDim.new(1, 0)
+			local stickInput, stickStart
+			stickReset = function()
+				stickInput, stickStart = nil, nil
+				MT.stickX, MT.stickY = 0, 0
+				stickThumb.Position = UDim2.fromScale(0.5, 0.5)
+			end
+			MT.stickReset = stickReset
+			connect(stickZone.InputBegan, function(input)
+				if stickInput then return end
+				if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+					stickInput = input
+					stickStart = Vector2.new(input.Position.X, input.Position.Y)
+				end
+			end)
+			connect(UIS.InputChanged, function(input)
+				if not stickInput or not stickStart then return end
+				local same = input == stickInput
+				local mouseDrag = stickInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement
+				if not (same or mouseDrag) then return end
+				local radius = math.max(FK.StickRadius or 55, 10)
+				local dz = math.clamp(FK.StickDeadzone or 0.15, 0, 0.9)
+				local d = Vector2.new(input.Position.X, input.Position.Y) - stickStart
+				local len = d.Magnitude
+				if len < 1e-3 then
+					MT.stickX, MT.stickY = 0, 0
+					stickThumb.Position = UDim2.fromScale(0.5, 0.5)
+					return
+				end
+				local dir = d / len
+				local shown = math.min(len, radius)
+				stickThumb.Position = UDim2.new(0.5, dir.X * shown, 0.5, dir.Y * shown)
+				local m = math.min(len / radius, 1)
+				if m < dz then
+					MT.stickX, MT.stickY = 0, 0
+				else
+					local k = (m - dz) / (1 - dz)
+					MT.stickX, MT.stickY = dir.X * k, -dir.Y * k -- screen Y grows downward; forward = up
+				end
+			end)
+			connect(UIS.InputEnded, function(input)
+				if stickInput and input == stickInput then stickReset() end
+			end)
+			connect(UIS.WindowFocusReleased, stickReset)
+			g.Parent = parent
+			MT.gui = g
+		end
+
+		connect(UIS.InputEnded, function(input)
+			local which = holds[input]
+			if not which then return end
+			holds[input] = nil
+			local still = false
+			for _, w in pairs(holds) do if w == which then still = true break end end
+			MT[which] = still
+		end)
+		connect(UIS.WindowFocusReleased, releaseAll)
+		connect(RunService.Heartbeat, function()
+			if S.dead then return end
+			syncButtons()
+			if not MT.gui or not stickZone then return end
+			local showStick = (S.flying == true) and stickWanted()
+			MT.stickOn = showStick
+			if stickZone.Visible ~= showStick then
+				stickZone.Visible = showStick
+				if not showStick and stickReset then stickReset() end
+			end
+		end)
+
+		MT.Build = buildTouchUI
+		MT.Release = releaseAll
+		MT.Destroy = function()
+			unbindAllButtons()
+			MT.stickX, MT.stickY, MT.stickOn = 0, 0, false
+			if MT.gui then pcall(function() MT.gui:Destroy() end) MT.gui = nil end
+		end
+		if stickWanted() then
+			local ok, err = pcall(buildTouchUI)
+			if not ok then warn("[SailorFlight] touch stick: " .. tostring(err)) end
+		end
+		if buttonsWanted() and UIS.TouchEnabled then getCau() end
+	end)()
+	
+
+	-- v6.34: no walking/running sound while flying. The game's RbxCharacterSounds keeps "Running" and "Climbing" (both rbxasset://sounds/action_footsteps_plastic.mp3)
+	-- as Sound instances under HumanoidRootPart (read live: classic Sounds, SoundService.CharacterSoundsUseNewApi = Default; the AudioPlayer branch is only for the new API).
+	-- Volume is set to 0 for as long as the flight, takeoff or landing lasts and put back afterwards; Playing is left alone because RbxCharacterSounds flips it itself.
+	do
+		local silenced = {} -- [Sound or AudioPlayer] = original Volume
+		local function isFootstep(i)
+			local isSound = i:IsA("Sound")
+			if not (isSound or i:IsA("AudioPlayer")) then return false end
+			local n = i.Name
+			if n == "Running" or n == "Climbing" then return true end
+			local okA, asset = pcall(function() return isSound and i.SoundId or i.Asset end)
+			return okA and type(asset) == "string" and asset:lower():find("footstep", 1, true) ~= nil
+		end
+		local function silence(i)
+			if silenced[i] == nil then
+				local ok, v = pcall(function() return i.Volume end)
+				if not ok or type(v) ~= "number" then return end
+				silenced[i] = v
+			end
+			pcall(function() i.Volume = 0 end)
+		end
+		local function restore()
+			for i, v in pairs(silenced) do
+				silenced[i] = nil
+				if i.Parent then pcall(function() i.Volume = v end) end
+			end
+		end
+		flight.RestoreFootsteps = restore
+		connect(RunService.Heartbeat, function()
+			if S.dead then return end
+			if not (S.flying == true or S.mode ~= nil) then
+				if next(silenced) then restore() end
+				return
+			end
+			local ch = lp.Character
+			local root = ch and ch:FindFirstChild("HumanoidRootPart")
+			if not root then return end
+			for _, i in ipairs(root:GetChildren()) do
+				if isFootstep(i) then silence(i) end
+			end
+		end)
+	end
+
+	connect(RunService.Stepped, function(_, dt)
+		if S.dead then return end
+		local ok, err = pcall(layerStep, dt)
+		if not ok and not S.layerErrored then S.layerErrored = true warn("[SailorFlight] inspect layer: " .. tostring(err)) end
+	end)
+	connect(RunService.Heartbeat, function(dt)
+		if S.dead then return end
+		local ok, err = pcall(physicsStep, dt)
+		if not ok and not S.errored then S.errored = true warn("[SailorFlight] physics: " .. tostring(err)) end
+	end)
+	RunService:BindToRenderStep("SailorFlightVisual", Enum.RenderPriority.Last.Value, function(dt)
+		if S.dead then return end
+		local ok, err = pcall(renderStep, dt)
+		if not ok and not S.errored then S.errored = true warn("[SailorFlight] render: " .. tostring(err)) end
+	end)
+
+	-- v6.5: passive multiplayer visual sync (REMOTE_FX) across all Lightning Fork states (1=held, 2=inspect, 3=transformed, 4=flying, 5=throw)
+	local clearAllRemoteFx
+	;(function()
+	local REMOTE_ANIMS = {
+		["112089880074848"] = true,
+		["85564489381760"] = true,
+		["78632293552542"] = true,
+		-- v6.26: the boost animation ("flying animation pack" Run). Without this the remote normalizer
+		-- treats it as a foreign Action4 loop and stops it, so other script users never saw the boost pose.
+		["92072463944520"] = true,
+	}
+	local remoteFlyers = {} -- Player -> state table
+	local function findForkTemplate()
+		local folder = RS:FindFirstChild("Models") and RS.Models:FindFirstChild("Weapons") and RS.Models.Weapons:FindFirstChild("LightningFork", true)
+		if not folder then return nil end
+		return folder:IsA("Tool") and folder or folder:FindFirstChildWhichIsA("Tool", true)
+	end
+	local function recolorRemoteInst(inst, col, partsToo)
+		if not (inst and inst.Parent) then return end
+		for _, d in ipairs(inst:GetDescendants()) do
+			if partsToo and d:IsA("BasePart") then d.Color = col
+			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then d.Color = ColorSequence.new(col) end
+		end
+		if inst:IsA("ParticleEmitter") or inst:IsA("Trail") then inst.Color = ColorSequence.new(col) end
+	end
+	local function attachRemoteForkProp(ch, col, mode, isOriginal) -- mode = "normal" (RightGrip) or "transformed" (ZeusGrip)
+		local hand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
+		local tpl = findForkTemplate()
+		local gripName = mode == "normal" and "RightGrip" or "ZeusGrip"
+		local src = tpl and tpl:FindFirstChild(gripName)
+		if not (hand and hand:IsA("BasePart") and src and tpl) then return nil end
+		local ok, prop = pcall(function() return src:Clone() end)
+		if not (ok and prop) then return nil end
+		prop.Name = "WP_RemoteForkProp"
+		local mainName = mode == "normal" and "Main" or "ZeusMain"
+		local mainPart = prop:FindFirstChild(mainName, true)
+		if not (mainPart and mainPart:IsA("BasePart")) then prop:Destroy() return nil end
+		local m = mainPart:FindFirstChildWhichIsA("Motor6D") or prop:FindFirstChildWhichIsA("Motor6D", true)
+		local handle = Instance.new("Part")
+		handle.Name = "Handle"
+		handle.Size = Vector3.new(0.2, 0.2, 0.2)
+		handle.Transparency = 1
+		handle.Anchored, handle.CanCollide, handle.CanQuery, handle.CanTouch, handle.Massless = false, false, false, false, true
+		for _, d in ipairs(prop:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then
+				d:Destroy()
+			elseif d:IsA("Motor6D") and d ~= m then
+				d:Destroy()
+			elseif d:IsA("BasePart") then
+				d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch, d.Massless = false, false, false, false, true
+				d.Transparency = 0
+				if mode == "transformed" then d.Color = col end
+			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then
+				if not (mode == "normal" and isOriginal) then d.Color = ColorSequence.new(col) end
+				if d.Name == "Arc" or d.Name == "Spark" or d.Name == "Spark1" or d.Name == "Spark2" then d.Enabled = true end
+			end
+		end
+		local rgAtt = hand:FindFirstChild("RightGripAttachment")
+		local gripOffset = rgAtt and rgAtt.CFrame or (CFrame.new(0, hand.Name == "Right Arm" and -1 or -0.15, 0) * CFrame.Angles(-PI / 2, 0, 0))
+		local gripC0 = gripOffset * tpl.Grip:Inverse()
+		local handleCF = hand.CFrame * gripC0
+		handle.CFrame = handleCF
+		handle.Parent = prop
+		local targetCF = handleCF * (m and m.C0 or CFrame.new())
+		local relToMain = mainPart.CFrame:Inverse()
+		for _, d in ipairs(prop:GetDescendants()) do
+			if d:IsA("BasePart") and d ~= mainPart and d ~= handle then
+				d.CFrame = targetCF * (relToMain * d.CFrame)
+			end
+		end
+		mainPart.CFrame = targetCF
+		if m then
+			m.Part0 = handle
+			m.Part1 = mainPart
+		else
+			local wMain = Instance.new("WeldConstraint")
+			wMain.Part0, wMain.Part1 = handle, mainPart
+			wMain.Parent = mainPart
+		end
+		local wGrip = Instance.new("Weld")
+		wGrip.Name = "RightGrip"
+		wGrip.Part0, wGrip.Part1 = hand, handle
+		wGrip.C0 = gripC0
+		wGrip.Parent = handle
+		prop.Parent = ch
+		return prop
+	end
+	local function attachRemoteBodyFx(ch, col, mode, prop) -- mode = "charge" (inspect) or "transformed" (Cloak + Eyes)
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		if not fx then return {} end
+		local created = {}
+		local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChild("HumanoidRootPart")
+		local head = ch:FindFirstChild("Head")
+		local rHand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
+		if mode == "charge" then
+			local src = fx:FindFirstChild("Charge")
+			if src then
+				local mainPart = prop and prop:FindFirstChild("Main", true)
+				for _, target in ipairs({ mainPart, rHand }) do
+					if target and target:IsA("BasePart") then
+						local c = src:Clone()
+						c.Name = "WP_RemoteBodyFx"
+						for _, d in ipairs(c:GetDescendants()) do
+							if d:IsA("ParticleEmitter") then d.Color = ColorSequence.new(col) d.Enabled = false end
+						end
+						c.Parent = target
+						created[#created + 1] = c
+					end
+				end
+			end
+		elseif mode == "transformed" then
+			local cloak = fx:FindFirstChild("Cloak")
+			if cloak and torso then
+				local a = Instance.new("Attachment")
+				a.Name = "WP_RemoteBodyFx"
+				local em = cloak:Clone()
+				em.Color = ColorSequence.new(col)
+				em.Enabled = true
+				em.Parent = a
+				a.Parent = torso
+				created[#created + 1] = a
+			end
+			local eyes = fx:FindFirstChild("Eyes")
+			if eyes and head then
+				local e = eyes:Clone()
+				e.Name = "WP_RemoteBodyFx"
+				e.Position = Vector3.new(0, 0.12, -head.Size.Z * 0.5)
+				for _, d in ipairs(e:GetDescendants()) do
+					if d:IsA("ParticleEmitter") then d.Color = ColorSequence.new(col) d.Enabled = true end
+				end
+				e.Parent = head
+				created[#created + 1] = e
+			end
+		end
+		return created
+	end
+	local function fireRemoteBurst(ch, col)
+		local root = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+		FORK.zap(root.Position + Vector3.new(0, 1.5, 0), root.Position + Vector3.new(0, 28, 0), col, 0.45, 0.45, 2)
+		FORK.colRing(CFrame.new(root.Position - Vector3.new(0, 2.2, 0)) * CFrame.Angles(0, 0, PI / 2), 26, col)
+		FORK.radial(root.Position + Vector3.new(0, 1.5, 0), col, 32)
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		if fx then
+			for _, n in ipairs({ "StrikeMain", "StrikeBolt" }) do
+				local src = fx:FindFirstChild(n)
+				if src then
+					local c = src:Clone()
+					c.Name = "WP_RemoteBurst"
+					for _, d in ipairs(c:GetDescendants()) do
+						if d:IsA("ParticleEmitter") then
+							d.Color = ColorSequence.new(col)
+							d.Enabled = false
+							task.defer(function() pcall(d.Emit, d, 18) end)
+						end
+					end
+					c.Parent = root
+					Debris:AddItem(c, 2.5)
+				end
+			end
+		end
+	end
+	local function clearRemoteAnims(r)
+		if r.inspectFx then
+			FORK.stopInspectFx(r.inspectFx, false)
+			r.inspectFx = nil
+		end
+		r.inspectTrack = nil
+		r.inspectT0 = nil
+		for _, k in ipairs({ "inspect", "hover", "glide", "boostTrack", "emote" }) do
+			local tr = r[k]
+			if tr then
+				r[k] = nil
+				pcall(function() tr:Stop(0.15) end)
+				task.delay(0.25, function() pcall(function() tr:Destroy() end) end)
+			end
+		end
+	end
+	local function clearRemoteBodyFx(r)
+		for _, inst in ipairs(r.bodyFx or {}) do
+			if typeof(inst) == "Instance" then pcall(function() inst:Destroy() end) end
+		end
+		r.bodyFx = nil
+	end
+	local function clearRemoteTrails(r)
+		FORK.destroyAuraFor(r)
+		for _, e in ipairs(r.trails or {}) do
+			for _, inst in ipairs(e) do
+				if typeof(inst) == "Instance" then pcall(function() inst:Destroy() end) end
+			end
+		end
+		r.trails = nil
+	end
+	local function destroyRemoteFx(p)
+		local r = remoteFlyers[p]
+		if not r then return end
+		remoteFlyers[p] = nil
+		if r.prop then pcall(function() r.prop:Destroy() end) end
+		clearRemoteBodyFx(r)
+		clearRemoteTrails(r)
+		clearRemoteAnims(r)
+	end
+	local remoteForkCol = setmetatable({}, { __mode = "k" }) -- v6.42: last Lightning Fork colour per player, for flights after they unequip it
+	local function detectRemoteForkState(p)
+		local ch = p.Character
+		if not ch then return 0 end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		local root = ch:FindFirstChild("HumanoidRootPart")
+		if not (hum and root and hum.Health > 0) then return 0 end
+		local tool, otherTool
+		for _, t in ipairs(ch:GetChildren()) do
+			if t:IsA("Tool") then
+				if t.Name == "LightningFork" then tool = t else otherTool = t end
+			end
+		end
+		if otherTool then remoteForkCol[p] = nil end -- another weapon in hand: the fork colour is no longer theirs
+		if tool then remoteForkCol[p] = { col = FORK.color(tool), t = os.clock() } end
+		local latch = remoteForkCol[p]
+		local latchedCol = (latch and os.clock() - latch.t < 45) and latch.col or nil
+		local realTransformed = tool and (tool:GetAttribute("Transformed") == true or tool:FindFirstChild("ZeusGrip") ~= nil)
+		local ps = hum.PlatformStand or hum:GetState() == Enum.HumanoidStateType.PlatformStanding
+		local animMatch, beaconCode, hasFlightAnim, throwAnim, inspectAnim = false, nil, false, false, false
+		local aimYaw, aimPitch = nil, nil
+		local animator = hum:FindFirstChildOfClass("Animator")
+		if animator then
+			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+				local id = tr.Animation and tr.Animation.AnimationId
+				local num = id and id:match("(%d+)%s*$")
+				if num then
+					if (num == BEACON_ID_R15 or num == BEACON_ID_R6) and tr.Speed > 0.004 and tr.Speed < 0.47 and tr.WeightCurrent < 0.05 then
+						beaconCode = math.clamp(math.floor(tr.Speed * 100 + 0.5), 1, 42)
+					elseif (num == AIM_YAW_R15 or num == AIM_YAW_R6) and tr.Speed >= 0.08 and tr.Speed <= 0.75 and tr.WeightCurrent < 0.05 then
+						aimYaw = ((tr.Speed - 0.10) / 0.62) * (2 * PI) - PI
+					elseif (num == AIM_PITCH_R15 or num == AIM_PITCH_R6) and tr.Speed >= 0.08 and tr.Speed <= 0.75 and tr.WeightCurrent < 0.05 then
+						aimPitch = math.clamp(((tr.Speed - 0.10) / 0.62) * PI - PI / 2, -PI / 2, PI / 2)
+					else
+						local bIdx = BEACON_LEGACY_DECODE[num]
+						if bIdx and (math.abs(tr.Speed) < 0.25 or tr.WeightCurrent < 0.15) then
+							beaconCode = 21 + bIdx
+						elseif REMOTE_ANIMS[num] then
+							animMatch = true
+							if tr.Priority == Enum.AnimationPriority.Action4 and tr.WeightCurrent > 0.2 then hasFlightAnim = true end
+						elseif num == "135974492686126" and tr.TimePosition < 0.35 then
+							throwAnim = true
+						elseif num == "123045974633773" then
+							inspectAnim = true
+						end
+					end
+				end
+			end
+		end
+		local aimDir = nil
+		if aimYaw and aimPitch then
+			local cp = math.cos(aimPitch)
+			aimDir = Vector3.new(cp * math.sin(aimYaw), math.sin(aimPitch), cp * math.cos(aimYaw)).Unit
+		end
+		if beaconCode then
+			local st = math.floor((beaconCode - 1) / 7) + 1
+			local cIdx = (beaconCode - 1) % 7 + 1
+			local col = (tool and FORK.color(tool)) or latchedCol or glowTone(BEACON_COLORS[cIdx])
+			return st, ch, hum, root, col, cIdx, tool ~= nil, hasFlightAnim, throwAnim, aimDir
+		end
+		if tool and (tool:GetAttribute("Inspecting") == true or inspectAnim) then
+			return 2, ch, hum, root, FORK.color(tool), 1, true, hasFlightAnim, throwAnim, aimDir
+		end
+		if realTransformed and (ps or animMatch) then
+			return 4, ch, hum, root, FORK.color(tool), 1, true, hasFlightAnim, throwAnim, aimDir
+		end
+		if animMatch and (ps or hum.FloorMaterial == Enum.Material.Air) then
+			return 4, ch, hum, root, latchedCol or Color3.fromRGB(43, 135, 255), 1, false, hasFlightAnim, throwAnim, aimDir
+		end
+		return 0
+	end
+	local function spawnRemoteStrikeImpact(pos, col)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local ig = { ensureFolder() }
+		for _, fn in ipairs({ "Projectiles", "ClientNPCs", "ClientPets", "ClientCandySnow", "ToyHammerEffects" }) do
+			local f = Workspace:FindFirstChild(fn)
+			if f then ig[#ig + 1] = f end
+		end
+		rp.FilterDescendantsInstances = ig
+		rp.RespectCanCollide = true
+		local snap = Workspace:Raycast(pos + Vector3.new(0, 1, 0), Vector3.new(0, -20, 0), rp)
+		local strikePos = snap and (snap.Position + Vector3.new(0, 3, 0)) or pos
+		local fold = ensureFolder()
+		FORK.zap(strikePos + Vector3.new(0, 26, 0), strikePos - Vector3.new(0, 3, 0), col, 0.45, 0.45, 2)
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		if fx then
+			local p = Instance.new("Part")
+			p.Name = "WP_RemoteStrikeVfx"
+			p.Size = Vector3.new(0.2, 0.2, 0.2)
+			p.Transparency = 1
+			p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+			p.CFrame = CFrame.new(strikePos)
+			for _, n in ipairs({ "StrikeMain", "StrikeBolt" }) do
+				local src = fx:FindFirstChild(n)
+				if src then src:Clone().Parent = p end
+			end
+			for _, d in ipairs(p:GetDescendants()) do
+				if d:IsA("ParticleEmitter") then
+					if d:GetAttribute("NoTint") ~= true then d.Color = ColorSequence.new(col) end
+					d.Enabled = false
+					local cnt = tonumber(d:GetAttribute("EmitCount")) or 12
+					task.defer(function() pcall(d.Emit, d, cnt) end)
+				end
+			end
+			p.Parent = fold
+			Debris:AddItem(p, 1.8)
+		end
+		if snap then pcall(FORK.rockSfx, strikePos) end -- v6.28: the game's earth rumble on remote impacts
+		pcall(FORK.impactThunder, strikePos, col) -- v6.29: thunder lands with the remote projectile
+		local okR, thMod = pcall(require, RS.Modules:FindFirstChild("ToyHammerEffects"))
+		if okR and thMod and thMod.GroundRocks and snap then
+			pcall(thMod.GroundRocks, strikePos, fold)
+		end
+	end
+	local function spawnRemoteThrowProj(ch, root, col, aimDir)
+		local hand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm") or root
+		local head = ch:FindFirstChild("Head")
+		local look = (typeof(aimDir) == "Vector3" and aimDir.Magnitude > 0.1) and aimDir.Unit or root.CFrame.LookVector
+		if not aimDir and head and head:IsA("BasePart") then
+			local hl = head.CFrame.LookVector
+			if hl:Dot(look) > 0.3 then look = Vector3.new(look.X, hl.Y * 0.7, look.Z).Unit end
+		end
+		local dir = look.Unit
+		local origin = hand.Position
+		local anchor = root.Position + Vector3.new(0, THROW_ANCHOR_Y, 0)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local ig = { ch, ensureFolder() }
+		for _, fn in ipairs({ "Projectiles", "ClientPets", "ClientCandySnow", "ToyHammerEffects" }) do
+			local f = Workspace:FindFirstChild(fn)
+			if f then ig[#ig + 1] = f end
+		end
+		rp.FilterDescendantsInstances = ig
+		rp.RespectCanCollide = true
+		local hit = Workspace:Raycast(anchor, dir * 150, rp)
+		if hit and hit.Distance < 3 and hand ~= root and (origin - anchor).Magnitude > 0.4 then
+			local handHit = Workspace:Raycast(origin, dir * 150, rp)
+			if handHit and handHit.Distance > hit.Distance + 1 then hit = handHit end
+		end
+		local impactPos = hit and hit.Position or (anchor + dir * 150)
+		local visualVec = impactPos - origin
+		local totalDist = math.max(visualVec.Magnitude, 0.2)
+		local visualDir = visualVec.Magnitude > 0.05 and visualVec.Unit or dir
+		local tpl = findForkTemplate()
+		local zg = tpl and tpl:FindFirstChild("ZeusGrip")
+		local zmSrc = zg and zg:FindFirstChild("ZeusMain")
+		local proj = zmSrc and zmSrc:Clone() or Instance.new("Part")
+		proj.Name = "WP_RemoteThrowFork"
+		for _, d in ipairs(proj:GetDescendants()) do
+			if d:IsA("Motor6D") or d:IsA("WeldConstraint") or d:IsA("LuaSourceContainer") then d:Destroy()
+			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then d.Color = ColorSequence.new(col) d.Enabled = true end
+		end
+		proj.Anchored, proj.CanCollide, proj.CanQuery, proj.CanTouch, proj.CastShadow, proj.Massless = true, false, false, false, false, true
+		proj.Material = Enum.Material.Neon
+		proj.Color = col
+		proj.Transparency = 0
+		if not zmSrc then proj.Size = Vector3.new(0.4, 0.4, 4) end
+		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
+		local srcTrail = fx and fx:FindFirstChild("BlinkTrail")
+		local a0 = Instance.new("Attachment", proj) a0.Position = Vector3.new(0, 0.3, 0)
+		local a1 = Instance.new("Attachment", proj) a1.Position = Vector3.new(0, -0.3, 0)
+		local tr = (srcTrail and srcTrail:IsA("Trail")) and srcTrail:Clone() or Instance.new("Trail")
+		tr.Attachment0, tr.Attachment1 = a0, a1
+		tr.Color = ColorSequence.new(col)
+		if not (srcTrail and srcTrail:IsA("Trail")) then tr.LightEmission = 1 end -- v6.30
+		tr.Enabled = true
+		tr.Parent = proj
+		proj.CFrame = CFrame.lookAt(origin, origin + visualDir)
+		proj.Parent = ensureFolder()
+		local speed = 140
+		local flown = 0
+		local conn
+		conn = RunService.Heartbeat:Connect(function(stepDt)
+			if S.dead or not proj.Parent then if conn then conn:Disconnect() end return end
+			local step = math.min(speed * stepDt, totalDist - flown)
+			if step <= 0 then
+				conn:Disconnect()
+				proj:Destroy()
+				spawnRemoteStrikeImpact(impactPos, col)
+				return
+			end
+			flown += step
+			local pos = origin + visualDir * flown
+			proj.CFrame = CFrame.lookAt(pos, pos + visualDir)
+			if flown >= totalDist - 0.01 then
+				conn:Disconnect()
+				proj:Destroy()
+				spawnRemoteStrikeImpact(impactPos, col)
+				return
+			end
+		end)
+	end
+	local THROW_ANIM_NUM = "135974492686126"
+	local function normalizeRemoteFlightAnims(r) -- v6.19
+		if FK.RemoteAnimNormalize == false then return end
+		local hum = r.hum
+		if not (hum and hum.Parent and hum.RigType == Enum.HumanoidRigType.R15) then return end
+		local animator = hum:FindFirstChildOfClass("Animator")
+		if not animator then return end
+		local foreign = false
+		for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+			if tr ~= r.hover and tr ~= r.glide and tr ~= r.emote then
+				local id = tr.Animation and tr.Animation.AnimationId
+				local num = id and id:match("(%d+)%s*$")
+				if num and not REMOTE_ANIMS[num] and num ~= THROW_ANIM_NUM and tr.Looped and tr.Priority == Enum.AnimationPriority.Action4 then
+					foreign = true
+					pcall(function() tr:Stop(0.1) end)
+				end
+			end
+		end
+		if foreign then r.ownFlight = true end
+		if r.ownFlight then
+			local I = FK.IntendedAnims or {}
+			local function loadR(id)
+				local a = Instance.new("Animation")
+				a.AnimationId = id
+				local okA, t = pcall(function() return animator:LoadAnimation(a) end)
+				a:Destroy()
+				if okA and t then t.Priority = Enum.AnimationPriority.Action4 t.Looped = true return t end
+			end
+			if I.Hover and not r.hover then r.hover = loadR(I.Hover) end
+			if I.Glide and not r.glide then r.glide = loadR(I.Glide) end
+			if I.Boost and not r.boostTrack then r.boostTrack = loadR(I.Boost) end
+			if r.hover and not r.hover.IsPlaying then pcall(function() r.hover:Play(0.2, 1, 1) end) end
+			if r.glide and not r.glide.IsPlaying then pcall(function() r.glide:Play(0.2, 0.001, 1) end) end
+			if r.boostTrack and not r.boostTrack.IsPlaying then pcall(function() r.boostTrack:Play(0.2, 0.001, 1) end) end
+		end
+	end
+	local remoteScanT = 0
+	updateRemoteFx = function(dt)
+		remoteScanT += dt
+		local scan = remoteScanT >= 0.04
+		if scan then remoteScanT = 0 end
+		if scan then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= lp then
+					local st, ch, hum, root, col, cIdx, hasRealTool, hasFlightAnim, throwAnim, aimDir = detectRemoteForkState(p)
+					local cur = remoteFlyers[p]
+					if st > 0 then
+						if not cur or cur.ch ~= ch then
+							destroyRemoteFx(p)
+							cur = { ch = ch, hum = hum, root = root, col = col, cIdx = cIdx, state = 0, zapT = 0, lastThrowT = 0, inThrowWindow = false, hideUntil = 0, hasReal = hasRealTool, hasFlightAnim = hasFlightAnim }
+							remoteFlyers[p] = cur
+						end
+						cur.hasReal = hasRealTool
+						cur.hasFlightAnim = hasFlightAnim
+						local now = os.clock()
+						-- Handle remote throw strictly once per state=5 launch pulse when exact root-anchored aimDir is present
+						if st == 5 then
+							if aimDir and not cur.inThrowWindow and now - (cur.lastThrowT or 0) > 0.50 then
+								cur.inThrowWindow = true
+								cur.lastThrowT = now
+
+								if not hasRealTool then
+									cur.hideUntil = now + 0.9
+									if cur.prop then pcall(function() cur.prop:Destroy() end) cur.prop = nil cur.propMode = nil end
+									spawnRemoteThrowProj(ch, root, col, aimDir)
+								end
+							end
+						else
+							cur.inThrowWindow = false
+						end
+						-- v6.13: remote Lightning Fork travel (state 6 pulse). The jump itself replicates with the character; this draws the blink effect between where the flyer was and where it landed.
+						cur.posHist = cur.posHist or {}
+						local ph = cur.posHist
+						ph[#ph + 1] = { t = now, p = root.Position }
+						while #ph > 0 and now - ph[1].t > 1 do table.remove(ph, 1) end
+						if st == 6 then
+							if not cur.inTravelWindow and now - (cur.lastTravelT or 0) > 0.6 then
+								cur.inTravelWindow = true
+								cur.lastTravelT = now
+								if not hasRealTool then FORK.travelSfx(root) end -- v6.41: the game's blink sound, heard at once
+								if not hasRealTool then
+									local fromPos
+									for _, s in ipairs(ph) do
+										if now - s.t >= 0.25 then fromPos = s.p else break end
+									end
+									cur.travelFrom = fromPos or ph[1].p
+									cur.travelArmUntil = now + 0.9
+								end
+							end
+						else
+							cur.inTravelWindow = false
+						end
+						if cur.travelArmUntil and cur.travelFrom then
+							if (root.Position - cur.travelFrom).Magnitude > 6 then
+								local fromPos, rootRef = cur.travelFrom, root
+								cur.travelArmUntil = nil
+								task.delay(0.12, function() -- let the replicated position settle on the landing point
+									if S.dead or not rootRef.Parent then return end
+									FORK.travelFx(rootRef, fromPos, rootRef.Position, cur.col or col, true)
+								end)
+							elseif now > cur.travelArmUntil then
+								cur.travelArmUntil = nil -- the position never moved: still show a strike at the flyer so the travel is not silent
+								FORK.zap(root.Position - Vector3.new(0, 2, 0), root.Position + Vector3.new(0, 22, 0), col, 0.35, 0.4, 2)
+							end
+						end
+						local effState = (st == 5 or st == 6) and (cur.prevStableState or 3) or st
+						if st ~= 5 and st ~= 6 then cur.prevStableState = st end
+						-- Ensure fork prop is always attached & visible whenever not hidden by a throw
+						local wantProp = (effState <= 2) and "normal" or "transformed"
+						local isOrig = (cIdx == 1)
+						if hasRealTool or now < (cur.hideUntil or 0) then
+							if cur.prop then pcall(function() cur.prop:Destroy() end) cur.prop = nil cur.propMode = nil end
+						elseif cur.propMode ~= wantProp or not (cur.prop and cur.prop.Parent) or cur.cIdx ~= cIdx then
+							if cur.prop then pcall(function() cur.prop:Destroy() end) end
+							cur.prop = attachRemoteForkProp(ch, col, wantProp, isOrig)
+							cur.propMode = wantProp
+							cur.cIdx = cIdx
+						end
+						local prevState = cur.state
+						if prevState ~= effState then
+							local prevFx, prevT0 = cur.inspectFx, cur.inspectT0
+							if prevState == 2 and prevFx then
+								if not prevFx.climaxDone and (effState == 3 or (now - (prevT0 or now)) >= 3.2) then
+									FORK.fireInspectClimax(prevFx, ch, root, col, {
+										bolt = not hasRealTool,
+										emitters = not hasRealTool,
+										burstFn = fireRemoteBurst,
+									})
+								end
+								FORK.stopInspectFx(prevFx)
+								cur.inspectFx = nil
+								cur.inspectTrack = nil
+								cur.inspectT0 = nil
+							end
+							cur.state = effState
+							clearRemoteBodyFx(cur)
+							if effState == 2 then
+								if not hasRealTool then
+									cur.bodyFx = attachRemoteBodyFx(ch, col, "charge", cur.prop)
+								end
+								cur.inspectT0 = now
+								cur.inspectFx = FORK.newInspectFx()
+							elseif effState >= 3 and not hasRealTool then
+								cur.bodyFx = attachRemoteBodyFx(ch, col, "transformed")
+							end
+							local animator = hum:FindFirstChildOfClass("Animator")
+							if effState == 2 and animator then
+								local foundTr
+								for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+									if tr.Animation and tr.Animation.AnimationId:find("123045974633773", 1, true) then foundTr = tr break end
+								end
+								if foundTr then
+									cur.inspectTrack = foundTr
+								elseif not hasRealTool and hum.RigType == Enum.HumanoidRigType.R15 then
+									local ia = Instance.new("Animation")
+									ia.AnimationId = "rbxassetid://123045974633773"
+									local okI, itr = pcall(function() return animator:LoadAnimation(ia) end)
+									ia:Destroy()
+									if okI and itr then
+										itr.Priority = Enum.AnimationPriority.Action
+										itr.Looped = false
+										pcall(function() itr:Play(0.1, 1, 1.25) end)
+										cur.inspect = itr
+										cur.inspectTrack = itr
+									end
+								end
+							elseif cur.inspect then
+								pcall(function() cur.inspect:Stop(0.1) end)
+								cur.inspect = nil
+							end
+							if effState == 4 then
+								if not cur.trails then cur.trails = FORK.buildFxOn(ch, col, "WP_Remote") end
+								FORK.zap(root.Position - Vector3.new(0, 3, 0), root.Position + Vector3.new(0, 22, 0), col, 0.35, 0.4, 2)
+								FORK.sfx(root, "thunder", 0.9, 1.1, 1.8)
+								FORK.sfx(root, "zap", 1, 0.8, 0.9)
+								if animator and hum.RigType == Enum.HumanoidRigType.R15 and not hasFlightAnim then
+									local function loadR(id, prio, loop)
+										local a = Instance.new("Animation")
+										a.AnimationId = id
+										local okA, tr = pcall(function() return animator:LoadAnimation(a) end)
+										a:Destroy()
+										if okA and tr then tr.Priority = prio tr.Looped = loop return tr end
+									end
+									cur.hover = cur.hover or loadR("rbxassetid://85564489381760", Enum.AnimationPriority.Action4, true)
+									cur.glide = cur.glide or loadR("rbxassetid://78632293552542", Enum.AnimationPriority.Action4, true)
+									if cur.hover and not cur.hover.IsPlaying then pcall(function() cur.hover:Play(0.2, 1, 1) end) end
+									if cur.glide and not cur.glide.IsPlaying then pcall(function() cur.glide:Play(0.2, 0.001, 1) end) end
+									if prevState ~= 4 then
+										cur.emote = loadR(emoteInfo.animId or "rbxassetid://112089880074848", Enum.AnimationPriority.Action4, false)
+										if cur.emote then
+											local E = FK.TakeoffEmote or { Start = 0.22, Stop = 1.12, Speed = 1.15, FadeIn = 0.12, FadeOut = 0.30 }
+											local dur = ((E.Stop or 1.12) - (E.Start or 0.22)) / math.max(E.Speed or 1.15, 0.1)
+											pcall(function()
+												cur.emote:Play(E.FadeIn or 0.12, 1, E.Speed or 1.15)
+												cur.emote.TimePosition = E.Start or 0.22
+											end)
+											local emRef = cur.emote
+											task.delay(math.max(dur - (E.FadeOut or 0.30), 0.1), function()
+												if emRef.IsPlaying then pcall(function() emRef:Stop(E.FadeOut or 0.30) end) end
+											end)
+										end
+									end
+								end
+							else
+								clearRemoteTrails(cur)
+								cur.ownFlight = nil if cur.hover then pcall(function() cur.hover:Stop(0.2) end) cur.hover = nil end
+								if cur.glide then pcall(function() cur.glide:Stop(0.2) end) cur.glide = nil end
+								if cur.emote then pcall(function() cur.emote:Stop(0.1) end) cur.emote = nil end
+							end
+						elseif cur.col ~= col then
+							cur.col = col
+							for _, e in ipairs(cur.trails or {}) do e[1].Color = ColorSequence.new(col) end
+							recolorRemoteInst(cur.prop, col, cur.propMode == "transformed")
+							for _, inst in ipairs(cur.bodyFx or {}) do recolorRemoteInst(inst, col, false) end
+						end
+					elseif cur then
+						destroyRemoteFx(p)
+					end
+				end
+			end
+			for p in pairs(remoteFlyers) do
+				if not p.Parent then destroyRemoteFx(p) end
+			end
+		end
+		for _, r in pairs(remoteFlyers) do
+			local root = r.root
+			if root and root.Parent and r.state == 4 then
+				local pos = root.Position
+				local dtSafe = math.max(dt or 1/60, 1e-3)
+				local dp = r.lastPos and (pos - r.lastPos) or Vector3.zero
+				r.lastPos = pos
+				local posVel = dp / dtSafe
+				local rawVel = root.AssemblyLinearVelocity
+				local vel = rawVel.Magnitude >= posVel.Magnitude and rawVel or posVel
+				local sp = vel.Magnitude
+				local speedFrac = math.clamp(sp / math.max(FK.Cruise * FK.BoostMultiplier, 1), 0, 1)
+				local trailsOn = sp > 6
+				r.normT = (r.normT or 0) + dt
+				if r.normT >= 0.15 then
+					r.normT = 0
+					pcall(normalizeRemoteFlightAnims, r)
+				end
+				if r.hover and r.glide and (not r.hasFlightAnim or r.ownFlight) then
+					local g = smooth((sp - FK.GlideStartSpeed) / math.max(FK.GlideFullSpeed - FK.GlideStartSpeed, 1))
+					-- v6.26: boost pose for remote own-flight script users. The replicating client already
+					-- blends this when it runs the updated script; this local blend covers its older builds
+					-- / other flight scripts, speed-matched exactly like the local flyer.
+					local b = (r.boostTrack and math.clamp(r.boost or 0, 0, 1)) or 0
+					pcall(function()
+						r.hover:AdjustWeight(math.max((1 - g) * (1 - b), 0.001), 0.1)
+						r.glide:AdjustWeight(math.max(g * (1 - b), 0.001), 0.1)
+					end)
+					if r.boostTrack then
+						local base = math.max(FK.Cruise, 1)
+						local target = math.clamp((sp - base) / (base * math.max((FK.BoostMultiplier or 1.9) - 1, 0.01)), 0, 1) * b
+						r.boostF = (r.boostF or 0) + (target - (r.boostF or 0)) * (1 - math.exp(-4 * math.max(dt or 1/60, 1e-3)))
+						pcall(function()
+							r.boostTrack:AdjustWeight(math.max(b, 0.001), 0.1)
+							r.boostTrack:AdjustSpeed(lerpn(FK.BoostAnimSpeedMin or 1, FK.BoostAnimSpeedMax or 1.9, r.boostF))
+						end)
+					end
+				end
+				for _, e in ipairs(r.trails or {}) do
+					local obj = e[1]
+					if obj.Parent then
+						if obj:IsA("Trail") then
+							obj.Enabled = trailsOn
+						elseif e.kind == "emitter" then
+							obj.Enabled = true
+							obj.Rate = lerpn(e.hoverRate, e.flightRate, speedFrac) * (FK.FxIntensity or 1)
+						end
+					end
+				end
+				do -- v6.16: the same electricity the flyer sees, driven by the measured velocity
+					local hv = Vector3.new(vel.X, 0, vel.Z)
+					r.heading = hv.Magnitude > 1 and hv.Unit or (r.heading or root.CFrame.LookVector)
+					r.vel = vel
+					r.boost = math.clamp((sp - FK.Cruise * 1.05) / math.max(FK.Cruise * (FK.BoostMultiplier - 1.05), 1), 0, 1)
+					local hoverR = not (sp > 10)
+					FORK.zapStepFor(r, root, dt, r.col, speedFrac, hoverR)
+					FORK.auraFor(r, r.ch, root, dt, r.col, speedFrac, hoverR)
+				end
+			elseif root and root.Parent and r.state == 2 and r.inspectFx then
+				local tr = r.inspectTrack
+				local anim = tr and tr.IsPlaying and tr
+				if not anim then
+					local hum = r.hum
+					local animator = hum and hum:FindFirstChildOfClass("Animator")
+					if animator then
+						for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+							if t.Animation and t.Animation.AnimationId:find("123045974633773", 1, true) then
+								anim = t
+								r.inspectTrack = t
+								break
+							end
+						end
+					end
+				end
+				local tp = anim and anim.TimePosition or 0
+				local elapsed = (os.clock() - (r.inspectT0 or os.clock())) * 1.25
+				if tp <= 0.02 and elapsed > 0.25 then tp = elapsed end
+				FORK.stepInspectFx(r.inspectFx, r.ch, root, r.col, tp, {
+					bolt = not r.hasReal,
+					emitters = not r.hasReal,
+					burstFn = fireRemoteBurst,
+				}, r.prop, r.bodyFx)
+			end
+		end
+	end
+	connect(Players.PlayerRemoving, destroyRemoteFx)
+	clearAllRemoteFx = function()
+		for p in pairs(remoteFlyers) do destroyRemoteFx(p) end
+	end
+	end)()
+
+	connect(lp.CharacterRemoving, cleanupNow)
+	connect(lp.CharacterAdded, hookCharacter)
+	if lp.Character then hookCharacter(lp.Character) end
+	S.wasEligible = eligible(sailorTool())
+
+	flight.IsFlying = function() return S.flying end
+	flight.Takeoff = takeoff
+	flight.Land = function() land("api") end
+	flight.Reset = cleanupNow
+	flight.JumpPress = onJumpPress -- what a jump press does for the triple jump counter (also usable from the executor)
+	flight.AnimInfo = function() return S.anim and { ids = S.anim.ids, source = S.anim.src } or nil end
+	flight.LayerInfo = function() return L and { m = L.m, prio = L.prio and L.prio.Name, flying = S.flying } or nil end -- read-only: the transform layer while an inspect plays
+	function flight.Destroy()
+		if MT.Destroy then pcall(MT.Destroy) end
+		if flight.RestoreFootsteps then pcall(flight.RestoreFootsteps) end
+		if S.dead then return end
+		S.dead = true
+		L = nil
+		pcall(function() RunService:UnbindFromRenderStep("SailorFlightVisual") end)
+		stopLocalBeacon()
+		if clearAllRemoteFx then clearAllRemoteFx() end
+		pcall(FORK.restoreRocks)
+		cleanupNow()
+		for _, c in ipairs(S.charConns) do pcall(function() c:Disconnect() end) end
+		table.clear(S.charConns)
+		if FORK.sfxCacheFolder then pcall(function() FORK.sfxCacheFolder:Destroy() end) FORK.sfxCacheFolder = nil FORK.sfxCache = nil end
+		if S.folder then pcall(function() S.folder:Destroy() end) S.folder = nil end
+	end
+end
+
+-- ===== Lightning Fork travel for previews (v5.6; v6.37: travels the full configured distance again) =====
+-- The game's own T handler (ThrowWeapon, lightningTravel) only fires ReplicatedStorage.Remotes.LightningTravelEvent with the aim direction and the SERVER moves you.
+-- The server has no fork for a preview tool, so nothing moved (measured: T on a transformed preview fork moved 0.00 studs). Here the move is done locally for a held, Transformed PREVIEW fork;
+-- a real owned fork keeps the game's own travel. Key, Distance and Cooldown are read from ThrowWeaponConfig.LightningFork.lightningTravel.
+-- v6.37: the game's client sends a unit DIRECTION only (LightningTravelEvent(LookVector_2.Unit)), so the server cannot know how far
+-- the camera ray hit was. v6.33..v6.36 capped the preview travel to that hit distance and subtracted WallPad, so the ordinary
+-- third-person camera (which always looks a little down at the ground) made every travel only a few studs. The preview now uses the
+-- flat aim direction and the full cfg.Distance, keeping the current height; only a real wall in the path cuts it short.
+-- v6.36: the blink itself is FORK.travelFx, the same routine other script users get, and it copies the game's 0.25s LocalTransparencyModifier hide.
+do
+	local FORK = flight.Fork
+	local cfg = { Key = Enum.KeyCode.T, Distance = 25, Cooldown = 2, WallPad = 2.5 }
+	local lt = throwByTool.LightningFork and throwByTool.LightningFork.lightningTravel
+	if type(lt) == "table" then
+		cfg.Key = lt.Key or cfg.Key
+		cfg.Distance = lt.Distance or cfg.Distance
+		cfg.Cooldown = lt.Cooldown or cfg.Cooldown
+	end
+	local last = -math.huge
+
+	local function forkInHand()
+		local t = heldPreview()
+		if t and t.Name == "LightningFork" and t:GetAttribute("Transformed") == true and t:GetAttribute("Inspecting") ~= true then return t end
+		return nil
+	end
+
+	local function travel()
+		local tool = forkInHand()
+		if not tool then return false end
+		local now = os.clock()
+		if now - last < cfg.Cooldown then return false end
+		local ch = lp.Character
+		local root = ch and ch:FindFirstChild("HumanoidRootPart")
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		local cam = Workspace.CurrentCamera
+		if not (root and hum and hum.Health > 0 and cam) then return false end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = { ch }
+		for _, n in ipairs({ "Projectiles", "ClientPets", "WP_SailorFlightFx" }) do
+			local f = Workspace:FindFirstChild(n)
+			if f then ignore[#ignore + 1] = f end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do -- v6.37: other players never block the blink, only the map does
+			if p ~= lp and p.Character then ignore[#ignore + 1] = p.Character end
+		end
+		params.FilterDescendantsInstances = ignore
+		params.RespectCanCollide = true
+		local look = cam.CFrame.LookVector
+		local aim = Workspace:Raycast(cam.CFrame.Position, look * 300, params)
+		local target = aim and aim.Position or (cam.CFrame.Position + look * 300)
+		-- v6.37: the game sends the server a direction only, never the aim distance, so the preview goes the full Distance along the
+		-- flat aim direction. Keeping the Y also stops a downward camera from pushing the character into the ground.
+		local want = target - root.Position
+		local flat = Vector3.new(want.X, 0, want.Z)
+		if flat.Magnitude < 0.5 then flat = Vector3.new(look.X, 0, look.Z) end
+		if flat.Magnitude < 0.5 then flat = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z) end
+		if flat.Magnitude < 0.05 then return false end
+		flat = flat.Unit
+		local dist = cfg.Distance
+		local wall = Workspace:Raycast(root.Position, flat * (dist + cfg.WallPad), params)
+		if wall then dist = math.max(0, (wall.Position - root.Position).Magnitude - cfg.WallPad) end
+		if dist < 1 then return false end
+		last = now
+		local from = root.Position
+		local to = Vector3.new(from.X + flat.X * dist, from.Y, from.Z + flat.Z * dist)
+		root.CFrame = CFrame.new(to) * root.CFrame.Rotation
+		if flight.MarkTravel then pcall(flight.MarkTravel) end -- v6.13: tell other script users (beacon state 6)
+		FORK.travelFx(root, from, to, FORK.color(tool), false) -- v6.36: same blink (and 0.25s hide) other script users draw
+		return true
+	end
+
+	connect(UIS.InputBegan, function(input) -- gameProcessed is ignored on purpose: the game's own bound T action sinks the key
+		if input.KeyCode ~= cfg.Key or UIS:GetFocusedTextBox() then return end
+		pcall(travel)
+	end)
+	flight.ForkTravel = travel -- also callable from the executor
+
+	-- v6.12: touch. On phones the game's own "Travel" button (ContextActionUtility: an ImageButton "LightningTravelButton" under TouchGui's JumpButton)
+	-- calls only the game's onTravelAction, which fires LightningTravelEvent and never produces KeyCode T, so the preview travel above never ran.
+	-- Its press now also runs travel(); travel() itself does nothing unless a Transformed PREVIEW fork is held, so a real fork keeps the server travel only.
+	do
+		local hookedButtons = setmetatable({}, { __mode = "k" })
+		local function hookTravelButton(b)
+			if hookedButtons[b] or b.Name ~= "LightningTravelButton" or not b:IsA("GuiButton") then return end
+			hookedButtons[b] = true
+			connect(b.InputBegan, function(input)
+				local t = input.UserInputType
+				if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+				if input.UserInputState ~= Enum.UserInputState.Begin then return end
+				pcall(travel)
+			end)
+		end
+		local pg = lp:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			for _, d in ipairs(pg:GetDescendants()) do hookTravelButton(d) end
+			connect(pg.DescendantAdded, hookTravelButton)
+		end
+	end
+
+	-- v5.7 ownership gate. A client cannot prove ownership; it can only tell a real tool (no WP_Preview attribute) from a preview clone.
+	-- The server stays the validator: it only accepts RunawaySwing / HitRunawayEvent from a tool it granted. Nothing here fires a remote.
+	function FORK.OwnedFork()
+		local t = realTool("LightningFork")
+		if t and t.Parent and t:IsA("Tool") and not t:GetAttribute(PREVIEW_ATTR) then return t end
+		return nil
+	end
+	function flight.CatchGate() -- returns ok, reason, tool
+		if heldPreview() then return false, "preview in hand" end
+		local owned = FORK.OwnedFork()
+		if not owned then return false, "no real LightningFork" end
+		local ch = lp.Character
+		if not (ch and owned.Parent == ch) then return false, "real fork not in hand" end
+		if owned:GetAttribute("Inspecting") == true then return false, "inspecting" end
+		return true, "ok", owned
+	end
+end
+
+-- ===== Final Candy Cane shoot sound + dual-gun animation + magnet fix =====
+-- Passive multiplayer sync (same principle as the fork's): all cane FX below key off replicated signals (projectile bursts, TwirlAt/DashAt attributes, PistolDash velocity) and are recreated locally per client, so any other script user sees/hears your cane FX at your cane -- and you see/hears theirs. Nothing is fired to the server.
+-- Sound: the tier-3 cane's shot replaces the game's own V3Launch whoosh (rbxassetid://9114659666, muted whenever it spawns) with rbxassetid://102903185855295 (5.06s),
+-- trimmed per shot (plays, then fades out and stops at ~0.8s). (70457705202307 was in the mix briefly but contains a Naruto clone-poof cloud sound, so it was removed.) Triggered by the game's muzzle BurstVfx (V3BlasterMuzzle/V3Muzzle), exactly like the shot itself.
+-- Animation: each dual-pistol shot gets a side-coloured spinning candy streak at that gun's muzzle (mint = right gun, pink = left gun, spin direction flips with the side), a tracer streak from muzzle to the impact BurstVfx, a small recoil kick to the character and an FOV punch. Plus the character animation itself: the firing side's shoulder (AnimationConstraint.Transform, the same joint the game's CandyCaneV3 liftArm poses) kicks up in a muzzle-climb and the held SnowPistol model flips/rolls with it, applied additively on PreSimulation with a Base/Written cache so it resets cleanly every shot.
+-- Magnet fix: the game's angpao magnet gate (ChristmasShopController/GiftRainController magnetOn) reads the LOCAL Transformed attribute on the held CandyCane (tier>=2, radius 30 / 34.5 at tier 3). A fresh equip resets Transformed to false (server-side), so the magnet silently stays off until/unless the twirl lands locally; ensureCaneMagnet re-asserts it locally while a tier>=2 cane is held and not inspecting.
+local CANE_SHOOT_ID = "rbxassetid://102903185855295"
+local caneRandom = Random.new()
+local CANE_LAUNCH_ID = "rbxassetid://9114659666"
+local caneSndProjFolder, caneSndTerrainAtt
+local caneLastShot, caneFovBusy = nil, false
+local caneKick = nil
+local caneJointCache = setmetatable({}, { __mode = "k" })
+
+local function muteCaneLaunch()
+	for _, root in ipairs({ Workspace.Terrain, Workspace:FindFirstChild("Projectiles") }) do
+		if root then
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("Sound") and d.SoundId == CANE_LAUNCH_ID then d.Volume = 0 d:Stop() end
+			end
+		end
+	end
+end
+
+local function playCaneShot(cf)
+	local host = Instance.new("Part")
+	host.Name = "WP_CaneShotSnd"
+	host.Shape = Enum.PartType.Ball
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.CFrame = cf
+	host.Anchored, host.CanCollide, host.CanTouch, host.CanQuery, host.Massless = true, false, false, false, true
+	host.Transparency = 1
+	host.Parent = Workspace
+	local sounds = {}
+	for _, mix in ipairs({ { CANE_SHOOT_ID, 0.85 } }) do
+		local s = Instance.new("Sound")
+		s.SoundId = mix[1]
+		s.Volume = mix[2]
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.MaxDistance = 90
+		s.Parent = host
+		s:Play()
+		sounds[#sounds + 1] = s
+	end
+	task.spawn(function() -- trim: fade out and stop at ~0.8s so rapid fire does not stack the full assets
+		task.wait(0.55)
+		for _, s in ipairs(sounds) do
+			if s.Parent then pcall(function() TweenService:Create(s, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Volume = 0 }):Play() end) end
+		end
+		task.wait(0.3)
+		for _, s in ipairs(sounds) do
+			if s.Parent then s:Stop() end
+		end
+	end)
+	Debris:AddItem(host, 1.2)
+end
+
+-- more lingering glitters + little stars, IMPACT ONLY: clone the game's HitBlaster attachment and re-emit ONLY its Specs emitters (pink glitters, life 1-2s) at a multiple of their EmitCount, plus its Star emitter shrunk to 35% size (little twinkling stars that fade fast, never the big flare; blue star 1 excluded). No new particle types, lifetimes stay the game's own. Everything else stays the game's vanilla original impact explosion. The clone emits ONLY the Specs emitters (the lingering glitters) at x3; everything else in the game's impact burst stays vanilla original, star included (brief appearance, quick fade). At the muzzle no pink burst is added at all and the game's own pink emitters are stripped, so nothing pink spawns in the hand.
+local function caneIsPink(d)
+	local c = d.Color.Keypoints[1] and d.Color.Keypoints[1].Value
+	return c and c.R > 0.9 and c.G > 0.3 and c.G < 0.55 and c.B > 0.6
+end
+
+local function caneStripBurst(inst, impactOnly)
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d:IsA("ParticleEmitter") and caneIsPink(d) then
+			if not impactOnly or d.Name == "Star" or d.Name == "blue star 1" or d.Name == "Shockwave" then
+				d.Rate = 0
+				d.Enabled = false
+				d:SetAttribute("EmitCount", 0)
+				d.Transparency = NumberSequence.new(1)
+				d.Size = NumberSequence.new(0)
+			end
+		end
+	end
+end
+
+-- NOTE: no global star strip anymore (tried, reverted per user): the game's original impact explosion stays fully vanilla (its star appears briefly and fades right away). Only stacked older copies' star CLONES are swept (see cleanupOldCaneFx).
+local function canePinkBurst(cf, folderName, templateName, mult)
+	local effects = RS:FindFirstChild("Effects")
+	local folder = effects and effects:FindFirstChild(folderName)
+	local src = folder and folder:FindFirstChild(templateName)
+	if not src then return end
+	local host = Instance.new("Part")
+	host.Name = "WP_CanePinkBurst"
+	host.Shape = Enum.PartType.Ball
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.CFrame = cf
+	host.Anchored, host.CanCollide, host.CanTouch, host.CanQuery, host.Massless = true, false, false, false, true
+	host.Transparency = 1
+	host.Parent = Workspace
+	local att = src:Clone()
+	att.Parent = host
+	local life = 0
+	for _, d in ipairs(att:GetDescendants()) do
+		if d:IsA("ParticleEmitter") then
+			if caneIsPink(d) and d.Name == "Specs" then
+				d.Enabled = true
+				local count = tonumber(d:GetAttribute("EmitCount")) or 8
+				pcall(function() d:Emit(math.max(1, math.ceil(count * mult))) end)
+				life = math.max(life, d.Lifetime.Max)
+			elseif caneIsPink(d) and d.Name == "Star" then
+				-- little stars alongside the glitters: the Star emitter shrunk to 35% so they twinkle small and fade fast (its own short life), never the big flare (blue star 1 stays excluded: even shrunk it is ~3 studs)
+				local scaled = {}
+				for _, kp in ipairs(d.Size.Keypoints) do scaled[#scaled + 1] = NumberSequenceKeypoint.new(kp.Time, kp.Value * 0.35, kp.Envelope * 0.35) end
+				d.Size = NumberSequence.new(scaled)
+				d.Lifetime = NumberRange.new(1.2, 2.0) -- linger like the Specs glitters (instead of the original 0.4-0.6s)
+				d.Enabled = true
+				local count = tonumber(d:GetAttribute("EmitCount")) or 8
+				pcall(function() d:Emit(math.max(1, math.ceil(count * 1.5))) end)
+				life = math.max(life, d.Lifetime.Max)
+			else
+				d:Destroy()
+			end
+		elseif d:IsA("Sound") then
+			d:Destroy()
+		end
+	end
+	Debris:AddItem(host, life + 0.4)
+end
+
+-- rbxassetid://104543934291536 (5.19s; brief swap to 9114369623 reverted per user): the 2s linger covers asset 0-2.2s in two overlapping loud segments, fading out at the end of the linger
+local function canePinkSound(cf, lingerSecs)
+	local host = Instance.new("Part")
+	host.Name = "WP_CanePinkSnd"
+	host.Shape = Enum.PartType.Ball
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.CFrame = cf
+	host.Anchored, host.CanCollide, host.CanTouch, host.CanQuery, host.Massless = true, false, false, false, true
+	host.Transparency = 1
+	host.Parent = Workspace
+	local function seg(offset, delaySecs, holdSecs, assetId, volume, pitch)
+		local s = Instance.new("Sound")
+		s.SoundId = assetId or "rbxassetid://104543934291536"
+		s.Volume = volume or 4.0
+		s.PlaybackSpeed = pitch or caneRandom:NextNumber(0.97, 1.05)
+		s.RollOffMode = Enum.RollOffMode.Inverse
+		s.MaxDistance = 120
+		s.TimePosition = offset
+		s.Parent = host
+		task.spawn(function()
+			if delaySecs > 0 then task.wait(delaySecs) end
+			if not s.Parent then return end
+			s:Play()
+			task.wait(math.max(0, holdSecs - 0.3))
+			if s.Parent then
+				pcall(function() TweenService:Create(s, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Volume = 0 }):Play() end)
+				task.wait(0.35)
+				if s.Parent then s:Stop() end
+			end
+		end)
+	end
+	seg(0, 0, lingerSecs * 0.55)
+	seg(lingerSecs * 0.55, lingerSecs * 0.45, lingerSecs * 0.55)
+	seg(0, 0, lingerSecs, "rbxassetid://91432362725391", 1.2, 1.75) -- bullet-impact sound: WHOLE asset played from flare appearance, pitched 1.75x so its 3.47s fits the ~2s flare/linger window exactly, fading out as the flare disappears
+	Debris:AddItem(host, lingerSecs + 0.3)
+end
+
+-- inspect animation sound design: the tier-3 inspect (TwirlAt timeline: DropAt/LandAt/SinkEnd/RiseAt/TopAt/CatchAt/Seconds, guns rise and twirl) is silent in the game, so each beat gets a layered game-library sound.
+-- Beats (event-driven from the actual V3Sink/V3Rise bursts so they cannot drift from the visuals; TopAt/RiseAt/CatchAt gaps read live from MeleeWeaponConfig.CandyCane.v3.Inspect): on V3Sink (cane lands, the big ice ring appears) -- ground-impact crunch+boom plus the ice-appear shine (rbxassetid://120052762591633, 3.11s trimmed to ~1.2s); on V3Rise (guns appear/rise, light burst) -- gun-appear sound rbxassetid://81348956678463 (1.0s trimmed to ~0.9s), shine dings delayed to TopAt (+a second sparkle) right after that light, then a gun-spin at CatchAt (rbxassetid://75771404463835 alone at vol 4.0, a dedicated 0.64s spin sound spanning the twirl; framing pops removed per user -- they read as bottle taps).
+local caneInspectTimes = { DropAt = 0.55, LandAt = 0.8, SinkEnd = 1.45, RiseAt = 1.75, TopAt = 2.25, CatchAt = 2.6, Seconds = 3.15, TwirlSeconds = 0.5 }
+pcall(function()
+	local cfg = require(RS.Modules.MeleeWeaponConfig).CandyCane.v3.Inspect
+	for k in pairs(caneInspectTimes) do
+		if tonumber(cfg[k]) then caneInspectTimes[k] = tonumber(cfg[k]) end
+	end
+end)
+
+local function caneBeatSound(tool, id, volume, pitch, holdSecs, offsetSecs)
+	local ownerChar = tool and tool.Parent
+	if not tool or not ownerChar or not ownerChar:IsA("Model") then return end
+	local parent = tool:FindFirstChild("Handle") or ownerChar:FindFirstChild("HumanoidRootPart")
+	if not parent then return end
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Volume = volume
+	s.PlaybackSpeed = pitch
+	s.RollOffMode = Enum.RollOffMode.Inverse
+	s.MaxDistance = 120
+	if offsetSecs and offsetSecs > 0 then s.TimePosition = offsetSecs end
+	s.Parent = parent
+	s:Play()
+	task.spawn(function()
+		task.wait(math.max(0, holdSecs - 0.25))
+		if s.Parent then
+			pcall(function() TweenService:Create(s, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Volume = 0 }):Play() end)
+			task.wait(0.3)
+			if s.Parent then s:Stop() end
+		end
+	end)
+	Debris:AddItem(s, holdSecs + 0.5)
+end
+
+-- event-driven (not timeline-scheduled, so it cannot drift from the visuals): fired from onCaneMuzzle when the actual V3Sink/V3Rise bursts spawn during an inspect (a V3Rise outside an inspect is the T-dash burst: mute the default dash sound and play the slide asset instead)
+local caneSlideSound
+
+-- passive sync (like the fork's): detect another script user's cane by its replicated bursts/attributes and play their FX locally at their cane
+local function caneToolNear(pos)
+	local best, bestD
+	for _, p in ipairs(Players:GetPlayers()) do
+		local ch = p.Character
+		local t = ch and ch:FindFirstChild("CandyCane")
+		if t and (tonumber(t:GetAttribute("CaneTier")) or 0) >= 3 then
+			local anchor = t:FindFirstChild("Handle") or (ch and ch:FindFirstChild("HumanoidRootPart"))
+			if anchor then
+				local d = (anchor.Position - pos).Magnitude
+				if not bestD or d < bestD then best, bestD = t, d end
+			end
+		end
+	end
+	return best
+end
+
+local function caneInspectBurstSound(kind, pos)
+	local tool = (pos and caneToolNear(pos)) or (lp.Character and lp.Character:FindFirstChild("CandyCane"))
+	if not tool or (tonumber(tool:GetAttribute("CaneTier")) or 0) < 3 then return end
+	local tw = tonumber(tool:GetAttribute("TwirlAt"))
+	local inspectAge = tw and (Workspace:GetServerTimeNow() - tw) or 999
+	if kind == "rise" and inspectAge > caneInspectTimes.Seconds then
+		if caneSlideSound then caneSlideSound() end
+		return
+	end
+	if inspectAge > caneInspectTimes.Seconds then return end
+	if kind == "sink" then
+		caneBeatSound(tool, "rbxassetid://73476685787770", 0.8, 0.9, 0.8)
+		caneBeatSound(tool, "rbxassetid://5540424854", 0.3, 1.3, 0.9)
+		caneBeatSound(tool, "rbxassetid://120052762591633", 0.7, 1.0, 1.2) -- ice-appear sound, synced to the sink burst / ice ring appearing at landing
+	elseif kind == "rise" then
+		caneBeatSound(tool, "rbxassetid://81348956678463", 1.2, 1.0, 0.9) -- gun-appear sound, synced to the V3Rise burst as the guns rise into view (1.0s asset trimmed to ~0.9s)
+		local topDelay = math.max(0.1, caneInspectTimes.TopAt - caneInspectTimes.RiseAt)
+		task.delay(topDelay, function() caneBeatSound(tool, "rbxassetid://138323438407619", 0.85, 1.5, 0.5) end)
+		task.delay(topDelay + 0.12, function() caneBeatSound(tool, "rbxassetid://138323438407619", 0.7, 1.9, 0.4) end)
+		local catchDelay = math.max(topDelay, caneInspectTimes.CatchAt - caneInspectTimes.RiseAt)
+		task.delay(catchDelay, function() caneBeatSound(tool, "rbxassetid://75771404463835", 4.0, 1.0, 0.65) end) -- gun-spin sound alone, loud (0.64s asset, spans the whole twirl; the framing pops were removed -- they read as bottle taps)
+	end
+end
+
+-- ice slide sound: the T-dash slide (cane Dash.Key=T), triggered by the PistolDash LinearVelocity appearing on the HumanoidRootPart, the V3Hit spray bursts along the dash path, and the dash's own V3Rise burst (see caneInspectBurstSound). The game's default dash sound plays alongside it (mixed, not muted, per user). rbxassetid://109189140522273 (3.57s, quiet asset so played loud at vol 2.2) played from 1.5s for ~0.9s over the 0.5s dash + recover, deduped to once per dash.
+local caneLastSlideAt = -10
+caneSlideSound = function(toolArg)
+	local now = os.clock()
+	if now - caneLastSlideAt < 1 then return end
+	local tool = toolArg or (lp.Character and lp.Character:FindFirstChild("CandyCane"))
+	if not tool or (tonumber(tool:GetAttribute("CaneTier")) or 0) < 3 then return end
+	caneLastSlideAt = now
+	for _, d in ipairs(Workspace:GetDescendants()) do -- boost the game's default dash sound (mixed under the slide asset, per user)
+		if d:IsA("Sound") and d.SoundId == "rbxassetid://9114157695" and d.IsPlaying then d.Volume = 1.6 end
+	end
+	caneBeatSound(tool, "rbxassetid://109189140522273", 2.2, 1.0, 0.9, 1.5) -- asset's real slide sound starts ~1.5s in (user-confirmed), so skip the early seconds
+end
+
+task.spawn(function()
+	local wasDashing = setmetatable({}, { __mode = "k" })
+	while not destroyed do
+		for _, p in ipairs(Players:GetPlayers()) do
+			local ch = p.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+			local dash = hrp and hrp:FindFirstChild("PistolDash")
+			if dash and not wasDashing[p] then caneSlideSound(ch and ch:FindFirstChild("CandyCane")) end
+			wasDashing[p] = dash ~= nil
+		end
+		task.wait(0.05)
+	end
+end)
+
+-- floating cane sound + cinematic: when the inspect starts, the cane copy lifts and floats at the hold position in front of the player; rbxassetid://93294174569068 (6.41s) trimmed to ~1.1s over the float/drop, and your own inspect gets the fork's InspectCamera cinematic (front low angle, slow push-in and drift, UI hidden, camera handed back at the end) for the inspect duration
+task.spawn(function()
+	local lastTwirlAt = setmetatable({}, { __mode = "k" })
+	while not destroyed do
+		for _, p in ipairs(Players:GetPlayers()) do
+			local tool = p.Character and p.Character:FindFirstChild("CandyCane")
+			if tool and tool:IsA("Tool") and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 then
+				local tw = tonumber(tool:GetAttribute("TwirlAt"))
+				if tw and tw ~= lastTwirlAt[p] then
+					local fresh = Workspace:GetServerTimeNow() - tw < 1
+					lastTwirlAt[p] = tw
+					if fresh then
+						caneBeatSound(tool, "rbxassetid://93294174569068", 0.8, 1.0, 1.1)
+						if p == lp and env.InspectCamera and not (flight.IsFlying and flight.IsFlying()) then
+							pcall(function() env.InspectCamera.Run(caneInspectTimes.Seconds + 0.5) end)
+						end
+					end
+				end
+			end
+		end
+		task.wait(0.05)
+	end
+end)
+
+local function caneShotAnim(cf)
+	if destroyed then return end
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local side = 1
+	local shooterChar, shooterDist = nil, math.huge
+	for _, p in ipairs(Players:GetPlayers()) do -- shooter = character whose hand the muzzle is closest to (passive sync: works for other script users' shots too)
+		local ch = p.Character
+		if ch then
+			local hR = ch:FindFirstChild("RightHand")
+			local hL = ch:FindFirstChild("LeftHand")
+			if hR and hL then
+				local dR = (cf.Position - hR.Position).Magnitude
+				local dL = (cf.Position - hL.Position).Magnitude
+				local dmin = math.min(dR, dL)
+				if dmin < shooterDist then shooterDist = dmin shooterChar = ch side = dL < dR and -1 or 1 end
+			end
+		end
+	end
+	local color = side > 0 and Color3.fromRGB(150, 255, 190) or Color3.fromRGB(255, 120, 140)
+	caneLastShot = { pos = cf.Position, at = os.clock(), color = color }
+	if shooterChar and shooterDist <= 5 then caneKick = { side = side, at = os.clock(), char = shooterChar } end
+	local p = Instance.new("Part")
+	p.Name = "WP_CaneShotAnim"
+	p.Shape = Enum.PartType.Block
+	p.Size = Vector3.new(1.7, 0.22, 0.22)
+	p.CFrame = cf
+	p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery, p.Massless = true, false, false, false, true
+	p.Material = Enum.Material.Neon
+	p.Color = color
+	p.Transparency = 0.25
+	p.CastShadow = false
+	p.Parent = Workspace
+	pcall(function()
+		TweenService:Create(p, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CFrame = cf * CFrame.Angles(0, 0, side * 6.283), Transparency = 1 }):Play()
+	end)
+	Debris:AddItem(p, 0.35)
+	if hrp and shooterChar == char then hrp.AssemblyLinearVelocity = hrp.AssemblyLinearVelocity - hrp.CFrame.LookVector * 2.2 end
+	local cam = Workspace.CurrentCamera
+	if cam and shooterChar == char and not caneFovBusy then
+		caneFovBusy = true
+		local base = cam.FieldOfView
+		task.spawn(function()
+			pcall(function() TweenService:Create(cam, TweenInfo.new(0.07), { FieldOfView = base + 5 }):Play() end)
+			task.wait(0.09)
+			pcall(function() TweenService:Create(cam, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { FieldOfView = base }):Play() end)
+			task.wait(0.2)
+			caneFovBusy = false
+		end)
+	end
+end
+
+-- firing-arm animation: while a kick is active, add a muzzle-climb offset to that side's shoulder joint Transform and flip/roll that side's SnowPistol model.
+-- Applied on PreSimulation (fires after Stepped, before physics, regardless of connection order): the game re-poses the left arm absolutely every Stepped (liftArm Lerp to Angles(90deg)) and PivotTos the guns there, so any kick applied on Stepped/RenderStep gets erased before physics on the left side -- that is why the left gun never moved while the right did. PreSimulation lands after the game's writes and before the solver. The Base/Written cache (same pattern as the game's u82) stops any accumulation if a joint is not rewritten. Verified in probes: PreSimulation +X offset raises the left hand ~0.64 studs, Stepped/RenderStep offsets do not move it at all.
+do
+	local KICK_LEN = 0.38
+	local function applyKick()
+		local kick = caneKick
+		if not kick then return end
+		local age = os.clock() - kick.at
+		if age > KICK_LEN then caneKick = nil return end
+		local env = math.sin(math.pi * math.clamp(age / KICK_LEN, 0, 1))
+		local char = kick.char
+		if not char or char.Parent ~= Workspace then return end
+		local side = kick.side
+		local armName = side > 0 and "RightUpperArm" or "LeftUpperArm"
+		local jointName = side > 0 and "RightShoulder" or "LeftShoulder"
+		local arm = char:FindFirstChild(armName)
+		local joint = arm and arm:FindFirstChild(jointName)
+		if joint and (joint:IsA("AnimationConstraint") or joint:IsA("Motor6D")) then
+			local cur = joint.Transform
+			local base = cur
+			local rec = caneJointCache[joint]
+			if rec and (cur.Position - rec.written.Position).Magnitude < 0.0001 and (cur.LookVector - rec.written.LookVector).Magnitude < 0.0001 then base = rec.base end
+			local written = base * CFrame.Angles(0.95 * env, 0, 0)
+			joint.Transform = written
+			caneJointCache[joint] = { base = base, written = written }
+		end
+		local folder = Workspace:FindFirstChild("CandyCaneV3Local")
+		local gun = char == lp.Character and folder and folder:FindFirstChild(side > 0 and "SnowPistolRight" or "SnowPistolLeft")
+		if gun then pcall(function() gun:PivotTo(gun:GetPivot() * CFrame.new(0, 0, 0.45 * env) * CFrame.Angles(0.7 * env, 0, side * 1.4 * env)) end) end
+	end
+	connect(RunService.PreSimulation, function()
+		if not destroyed then applyKick() end
+	end)
+end
+
+local function caneTracer(toPos)
+	local last = caneLastShot
+	if not last or os.clock() - last.at > 1.2 then return end
+	caneLastShot = nil
+	local len = (toPos - last.pos).Magnitude
+	if len < 1 then return end
+	local p = Instance.new("Part")
+	p.Name = "WP_CaneTracer"
+	p.Shape = Enum.PartType.Block
+	p.Size = Vector3.new(0.14, 0.14, len)
+	p.CFrame = CFrame.lookAt((last.pos + toPos) / 2, toPos)
+	p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery, p.Massless = true, false, false, false, true
+	p.Material = Enum.Material.Neon
+	p.Color = last.color
+	p.Transparency = 0.3
+	p.CastShadow = false
+	p.Parent = Workspace
+	pcall(function()
+		TweenService:Create(p, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1 }):Play()
+	end)
+	Debris:AddItem(p, 0.3)
+	canePinkBurst(CFrame.new(toPos), "CandyGun", "HitBlaster", 3)
+end
+
+-- sweep leftover hosts from older stacked copies of this script (executing the file twice stacks copies; only the newest is reachable via WeaponPreview.Destroy, older ones keep spawning their FX until the client restarts)
+local function cleanupOldCaneFx()
+	for _, c in ipairs(Workspace:GetChildren()) do
+		if c.Name == "WP_CaneDust" or c.Name == "WP_CaneShotFx" then c:Destroy()
+		elseif c.Name == "WP_CanePinkSnd" and #c:GetChildren() == 0 then c:Destroy()
+		elseif c.Name == "WP_CanePinkBurst" then
+			for _, d in ipairs(c:GetDescendants()) do
+				local bad = d.Name == "Shockwave" or d.Name == "blue star 1"
+				if not bad and d.Name == "Star" and d:IsA("ParticleEmitter") then
+					local mx = 0
+					for _, kp in ipairs(d.Size.Keypoints) do mx = math.max(mx, kp.Value + kp.Envelope) end
+					bad = mx > 1.0 -- full-size stars are stacked-copy flares; our current little stars are shrunk to 35% (max ~0.62) and survive
+				end
+				if bad then c:Destroy() break end
+			end
+		end
+	end
+end
+
+connect(RunService.Heartbeat, cleanupOldCaneFx)
+
+local function ensureCaneMagnet()
+	local char = lp.Character
+	local tool = char and char:FindFirstChild("CandyCane")
+	if not tool or not tool:IsA("Tool") then return end
+	if (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 2 and tool:GetAttribute("Inspecting") ~= true and tool:GetAttribute("Transformed") ~= true then
+		tool:SetAttribute("Transformed", true)
+	end
+end
+
+local function onCaneMuzzle(inst)
+	if destroyed or not inst or not inst:IsA("BasePart") or inst.Name ~= "BurstVfx" then return end
+	local kind = nil
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d.Name == "V3Sink" then caneInspectBurstSound("sink", inst.CFrame.Position) return
+		elseif d.Name == "V3Rise" then caneInspectBurstSound("rise", inst.CFrame.Position) return
+		elseif d.Name == "V3Hit" then caneSlideSound(caneToolNear(inst.CFrame.Position)) return
+		elseif d.Name == "V3BlasterMuzzle" or d.Name == "V3Muzzle" then kind = "muzzle" break
+		elseif d.Name == "HitBlaster" then kind = "impact" end
+	end
+	cleanupOldCaneFx()
+	if kind == "muzzle" then
+		caneStripBurst(inst, false)
+		muteCaneLaunch()
+		playCaneShot(inst.CFrame)
+		caneShotAnim(inst.CFrame)
+	elseif kind == "impact" then
+		canePinkSound(inst.CFrame, 2.0)
+		caneTracer(inst.CFrame.Position)
+	end
+end
+
+local function watchShootSound()
+	local f = Workspace:FindFirstChild("Projectiles")
+	if f and f ~= caneSndProjFolder then
+		caneSndProjFolder = f
+		connect(f.ChildAdded, onCaneMuzzle)
+	end
+	local att = Workspace.Terrain:FindFirstChild("Attachment")
+	if att and att ~= caneSndTerrainAtt then
+		caneSndTerrainAtt = att
+		connect(att.ChildAdded, function(c) -- the game's launch sound lands here; silence it before/just as it plays
+			if c:IsA("Sound") and c.SoundId == CANE_LAUNCH_ID then c.Volume = 0 c:Stop() end
+		end)
+	end
+end
+
+watchShootSound()
+
+-- ===== start (no GUI) =====
+local function onCharacter(char)
+	watchAnimator(char)
+end
+
+local function destroy()
+	if destroyed then return end
+	destroyed = true
+	if flight.Destroy then pcall(flight.Destroy) end
+	if env.InspectCamera then env.InspectCamera.Stop() end
+	removePreviews(true)
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	table.clear(conns)
+	if env.WeaponPreview == api then env.WeaponPreview = nil end
+end
+
+api = {
+	Destroy = destroy,
+	List = function() return { FORK_NAME } end,
+	Give = function() return givePreview() ~= nil end,
+	Equip = function(label)
+		if label ~= nil and label ~= FORK_NAME then return false, "only the Lightning Fork is available" end
+		local hum = humanoid()
+		if not hum then return false, "no character" end
+		local tool = realTool(FORK_NAME) or givePreview()
+		if not tool then return false, "Lightning Fork not available" end
+		hum:EquipTool(tool)
+		return true, "equipped " .. FORK_NAME
+	end,
+	Form = function(label, transformed)
+		local held = heldPreview()
+		if not held or held:GetAttribute(KEY_ATTR) ~= (label or FORK_NAME) then return false, "not holding the preview fork" end
+		return applyForm(held, transformed)
+	end,
+	Remove = function() removePreviews() end,
+	Flight = flight,
+}
+env.WeaponPreview = api
+
+if lp.Character then onCharacter(lp.Character) end
+connect(lp.CharacterAdded, onCharacter)
+
+-- the fork goes into the Backpack right away, and is put back whenever it is missing (respawn, or the game clearing the Backpack)
+task.spawn(function()
+	while not destroyed do
+		local hum = humanoid()
+		if hum and hum.Health > 0 and backpack() then pcall(givePreview) pcall(watchShootSound) pcall(ensureCaneMagnet) pcall(cleanupOldCaneFx) end
+		task.wait(1)
+	end
+end)
