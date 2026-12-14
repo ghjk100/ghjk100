@@ -5289,12 +5289,12 @@ do
 	end
 end
 
--- ===== Final Candy Cane shoot sound + dual-gun animation + magnet fix =====
+-- ===== Final Candy Cane shoot sound + dual-gun animation =====
 -- Passive multiplayer sync (same principle as the fork's): all cane FX below key off replicated signals (projectile bursts, TwirlAt/DashAt attributes, PistolDash velocity) and are recreated locally per client, so any other script user sees/hears your cane FX at your cane -- and you see/hears theirs. Nothing is fired to the server.
 -- Sound: the tier-3 cane's shot replaces the game's own V3Launch whoosh (rbxassetid://9114659666, muted whenever it spawns) with rbxassetid://102903185855295 (5.06s),
 -- trimmed per shot (plays, then fades out and stops at ~0.8s). (70457705202307 was in the mix briefly but contains a Naruto clone-poof cloud sound, so it was removed.) Triggered by the game's muzzle BurstVfx (V3BlasterMuzzle/V3Muzzle), exactly like the shot itself.
 -- Animation: each dual-pistol shot gets a side-coloured spinning candy streak at that gun's muzzle (mint = right gun, pink = left gun, spin direction flips with the side), a tracer streak from muzzle to the impact BurstVfx, a small recoil kick to the character and an FOV punch. Plus the character animation itself: the firing side's shoulder (AnimationConstraint.Transform, the same joint the game's CandyCaneV3 liftArm poses) kicks up in a muzzle-climb and the held SnowPistol model flips/rolls with it, applied additively on PreSimulation with a Base/Written cache so it resets cleanly every shot.
--- Magnet fix: the game's angpao magnet gate (ChristmasShopController/GiftRainController magnetOn) reads the LOCAL Transformed attribute on the held CandyCane (tier>=2, radius 30 / 34.5 at tier 3). A fresh equip resets Transformed to false (server-side), so the magnet silently stays off until/unless the twirl lands locally; ensureCaneMagnet re-asserts it locally while a tier>=2 cane is held and not inspecting.
+-- Magnet: deliberately untouched. The game's gate (Transformed==true on the held tier>=2 cane) is left to the game's own inspect/twirl transform; an earlier local force-true shortcut was removed per user (magnet must not work merely by holding the cane).
 local CANE_SHOOT_ID = "rbxassetid://102903185855295"
 local caneRandom = Random.new()
 local CANE_LAUNCH_ID = "rbxassetid://9114659666"
@@ -5327,8 +5327,9 @@ local function playCaneShot(cf)
 		local s = Instance.new("Sound")
 		s.SoundId = mix[1]
 		s.Volume = mix[2]
-		s.RollOffMode = Enum.RollOffMode.InverseTapered
-		s.MaxDistance = 90
+		s.RollOffMode = Enum.RollOffMode.Inverse
+		s.RollOffMinDistance = 5
+		s.MaxDistance = 300
 		s.Parent = host
 		s:Play()
 		sounds[#sounds + 1] = s
@@ -5346,7 +5347,7 @@ local function playCaneShot(cf)
 	Debris:AddItem(host, 1.2)
 end
 
--- more lingering glitters + little stars, IMPACT ONLY: clone the game's HitBlaster attachment and re-emit ONLY its Specs emitters (pink glitters, life 1-2s) at a multiple of their EmitCount, plus its Star emitter shrunk to 35% size (little twinkling stars that fade fast, never the big flare; blue star 1 excluded). No new particle types, lifetimes stay the game's own. Everything else stays the game's vanilla original impact explosion. The clone emits ONLY the Specs emitters (the lingering glitters) at x3; everything else in the game's impact burst stays vanilla original, star included (brief appearance, quick fade). At the muzzle no pink burst is added at all and the game's own pink emitters are stripped, so nothing pink spawns in the hand.
+-- more lingering glitters + little stars, IMPACT ONLY: clone the game's HitBlaster attachment and re-emit ONLY its Specs emitters (pink glitters, life 1-2s) at a multiple of their EmitCount, plus its Star emitter shrunk to 35% size (little twinkling stars that fade fast, never the big flare; blue star 1 excluded). No new particle types, lifetimes stay the game's own. The clone emits ONLY the Specs emitters (the lingering glitters) at x3 plus the shrunk little stars; the game's own Star/Shockwave at impact are stripped (the big flare visual is replaced by its sound, synced to its appearance/disappearance -- see canePinkSound). At the muzzle no pink burst is added at all and the game's own pink emitters are stripped, so nothing pink spawns in the hand.
 local function caneIsPink(d)
 	local c = d.Color.Keypoints[1] and d.Color.Keypoints[1].Value
 	return c and c.R > 0.9 and c.G > 0.3 and c.G < 0.55 and c.B > 0.6
@@ -5410,7 +5411,8 @@ local function canePinkBurst(cf, folderName, templateName, mult)
 	Debris:AddItem(host, life + 0.4)
 end
 
--- rbxassetid://104543934291536 (5.19s; brief swap to 9114369623 reverted per user): the 2s linger covers asset 0-2.2s in two overlapping loud segments, fading out at the end of the linger
+local caneToolNear -- forward-declared below (passive sync helper)
+-- rbxassetid://104543934291536 (5.19s; brief swap to 9114369623 reverted per user): the 2s linger covers asset 0-2.2s in two overlapping loud segments, fading out at the end of the linger. Sounds are parented AT THE IMPACT POINT with Inverse rolloff (MaxDistance 300) so volume is based on each listener's distance to the impact -- near hits loud, far hits faint -- for the shooter and every synced script user alike.
 local function canePinkSound(cf, lingerSecs)
 	local host = Instance.new("Part")
 	host.Name = "WP_CanePinkSnd"
@@ -5420,15 +5422,18 @@ local function canePinkSound(cf, lingerSecs)
 	host.Anchored, host.CanCollide, host.CanTouch, host.CanQuery, host.Massless = true, false, false, false, true
 	host.Transparency = 1
 	host.Parent = Workspace
+	local soundParent = host
 	local function seg(offset, delaySecs, holdSecs, assetId, volume, pitch)
 		local s = Instance.new("Sound")
 		s.SoundId = assetId or "rbxassetid://104543934291536"
 		s.Volume = volume or 4.0
 		s.PlaybackSpeed = pitch or caneRandom:NextNumber(0.97, 1.05)
 		s.RollOffMode = Enum.RollOffMode.Inverse
-		s.MaxDistance = 120
+		s.RollOffMinDistance = 5
+		s.MaxDistance = 300
 		s.TimePosition = offset
-		s.Parent = host
+		s.Parent = soundParent
+		Debris:AddItem(s, delaySecs + holdSecs + 0.5)
 		task.spawn(function()
 			if delaySecs > 0 then task.wait(delaySecs) end
 			if not s.Parent then return end
@@ -5443,12 +5448,12 @@ local function canePinkSound(cf, lingerSecs)
 	end
 	seg(0, 0, lingerSecs * 0.55)
 	seg(lingerSecs * 0.55, lingerSecs * 0.45, lingerSecs * 0.55)
-	seg(0, 0, lingerSecs, "rbxassetid://91432362725391", 1.2, 1.75) -- bullet-impact sound: WHOLE asset played from flare appearance, pitched 1.75x so its 3.47s fits the ~2s flare/linger window exactly, fading out as the flare disappears
+	seg(0, 0, lingerSecs, "rbxassetid://95572878545202", 3.0, 0.68) -- flare/impact sound (replaces 9116408908 per user): whole 1.36s asset played at vol 3.0, pitched 0.68x so it completes across the ~2s flare window, fading as the flare disappears
 	Debris:AddItem(host, lingerSecs + 0.3)
 end
 
 -- inspect animation sound design: the tier-3 inspect (TwirlAt timeline: DropAt/LandAt/SinkEnd/RiseAt/TopAt/CatchAt/Seconds, guns rise and twirl) is silent in the game, so each beat gets a layered game-library sound.
--- Beats (event-driven from the actual V3Sink/V3Rise bursts so they cannot drift from the visuals; TopAt/RiseAt/CatchAt gaps read live from MeleeWeaponConfig.CandyCane.v3.Inspect): on V3Sink (cane lands, the big ice ring appears) -- ground-impact crunch+boom plus the ice-appear shine (rbxassetid://120052762591633, 3.11s trimmed to ~1.2s); on V3Rise (guns appear/rise, light burst) -- gun-appear sound rbxassetid://81348956678463 (1.0s trimmed to ~0.9s), shine dings delayed to TopAt (+a second sparkle) right after that light, then a gun-spin at CatchAt (rbxassetid://75771404463835 alone at vol 4.0, a dedicated 0.64s spin sound spanning the twirl; framing pops removed per user -- they read as bottle taps).
+-- Beats (event-driven from the actual V3Sink/V3Rise bursts so they cannot drift from the visuals; TopAt/RiseAt/CatchAt gaps read live from MeleeWeaponConfig.CandyCane.v3.Inspect): on V3Sink (cane lands, the big ice ring appears) -- ground-impact crunch+boom plus the ice-appear shine (rbxassetid://120052762591633, 3.11s trimmed to ~1.2s); on V3Rise (guns appear/rise, light burst) -- gun-appear sound rbxassetid://81348956678463 (1.0s trimmed to ~0.9s), shine dings delayed to TopAt (+a second sparkle) right after that light, then a gun-spin at CatchAt (rbxassetid://75771404463835 alone at vol 7.0, a dedicated 0.64s spin sound spanning the twirl; framing pops removed per user -- they read as bottle taps).
 local caneInspectTimes = { DropAt = 0.55, LandAt = 0.8, SinkEnd = 1.45, RiseAt = 1.75, TopAt = 2.25, CatchAt = 2.6, Seconds = 3.15, TwirlSeconds = 0.5 }
 pcall(function()
 	local cfg = require(RS.Modules.MeleeWeaponConfig).CandyCane.v3.Inspect
@@ -5467,7 +5472,8 @@ local function caneBeatSound(tool, id, volume, pitch, holdSecs, offsetSecs)
 	s.Volume = volume
 	s.PlaybackSpeed = pitch
 	s.RollOffMode = Enum.RollOffMode.Inverse
-	s.MaxDistance = 120
+	s.RollOffMinDistance = 5
+	s.MaxDistance = 60 -- inspect/dash/spin beats are cane-local sounds: silent beyond 60 studs for everyone (explosions carry to 300)
 	if offsetSecs and offsetSecs > 0 then s.TimePosition = offsetSecs end
 	s.Parent = parent
 	s:Play()
@@ -5486,7 +5492,7 @@ end
 local caneSlideSound
 
 -- passive sync (like the fork's): detect another script user's cane by its replicated bursts/attributes and play their FX locally at their cane
-local function caneToolNear(pos)
+caneToolNear = function(pos)
 	local best, bestD
 	for _, p in ipairs(Players:GetPlayers()) do
 		local ch = p.Character
@@ -5522,7 +5528,7 @@ local function caneInspectBurstSound(kind, pos)
 		task.delay(topDelay, function() caneBeatSound(tool, "rbxassetid://138323438407619", 0.85, 1.5, 0.5) end)
 		task.delay(topDelay + 0.12, function() caneBeatSound(tool, "rbxassetid://138323438407619", 0.7, 1.9, 0.4) end)
 		local catchDelay = math.max(topDelay, caneInspectTimes.CatchAt - caneInspectTimes.RiseAt)
-		task.delay(catchDelay, function() caneBeatSound(tool, "rbxassetid://75771404463835", 4.0, 1.0, 0.65) end) -- gun-spin sound alone, loud (0.64s asset, spans the whole twirl; the framing pops were removed -- they read as bottle taps)
+		task.delay(catchDelay, function() caneBeatSound(tool, "rbxassetid://75771404463835", 7.0, 1.0, 0.65) end) -- gun-spin sound alone, loud (0.64s asset, spans the whole twirl; the framing pops were removed -- they read as bottle taps)
 	end
 end
 
@@ -5710,15 +5716,6 @@ end
 
 connect(RunService.Heartbeat, cleanupOldCaneFx)
 
-local function ensureCaneMagnet()
-	local char = lp.Character
-	local tool = char and char:FindFirstChild("CandyCane")
-	if not tool or not tool:IsA("Tool") then return end
-	if (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 2 and tool:GetAttribute("Inspecting") ~= true and tool:GetAttribute("Transformed") ~= true then
-		tool:SetAttribute("Transformed", true)
-	end
-end
-
 local function onCaneMuzzle(inst)
 	if destroyed or not inst or not inst:IsA("BasePart") or inst.Name ~= "BurstVfx" then return end
 	local kind = nil
@@ -5736,6 +5733,7 @@ local function onCaneMuzzle(inst)
 		playCaneShot(inst.CFrame)
 		caneShotAnim(inst.CFrame)
 	elseif kind == "impact" then
+		caneStripBurst(inst, true)
 		canePinkSound(inst.CFrame, 2.0)
 		caneTracer(inst.CFrame.Position)
 	end
@@ -5804,7 +5802,7 @@ connect(lp.CharacterAdded, onCharacter)
 task.spawn(function()
 	while not destroyed do
 		local hum = humanoid()
-		if hum and hum.Health > 0 and backpack() then pcall(givePreview) pcall(watchShootSound) pcall(ensureCaneMagnet) pcall(cleanupOldCaneFx) end
+		if hum and hum.Health > 0 and backpack() then pcall(givePreview) pcall(watchShootSound) pcall(cleanupOldCaneFx) end
 		task.wait(1)
 	end
 end)
