@@ -5421,8 +5421,12 @@ local function caneStripBurst(inst, impactOnly, side)
 		if impactOnly and side and side < 0 and d:IsA("ParticleEmitter") then
 			if wasPink then caneSwapColor(d, true) elseif caneColorIsGreen(d) then caneSwapColor(d, false) end
 		end
+		if impactOnly and wasPink and d.Name == "Shockwave" then
+			d.Lifetime = NumberRange.new(d.Lifetime.Min * 4, d.Lifetime.Max * 4) -- small impact circle lingers as a ripple (per user: bullet-in-water on walls)
+			d.Brightness = 12 -- readable next to the candy flash (template was 5, too dim to see)
+		end
 		if wasPink then
-			if not impactOnly or d.Name == "Star" or d.Name == "blue star 1" or d.Name == "Shockwave" or d.Name == "7" or d.Name == "Spark" then
+			if not impactOnly or d.Name == "Star" or d.Name == "blue star 1" or d.Name == "7" or d.Name == "Spark" then
 				d.Rate = 0
 				d.Enabled = false
 				d:SetAttribute("EmitCount", 0)
@@ -5663,10 +5667,12 @@ do
 		host.Parent = workspace
 		for _, emitter in ipairs(host:GetDescendants()) do
 			if emitter:IsA("ParticleEmitter") then
-				local sizeScale = (emitter.Name == "Shockwave1" or emitter.Name == "Shockwave2" or emitter.Name == "CircleThing1" or emitter.Name == "CircleThing2" or emitter.Name == "ExpandingCircleNyght1") and 0.7 or 0.32
+				local sizeScale = (emitter.Name == "CircleThing1" or emitter.Name == "CircleThing2" or emitter.Name == "ExpandingCircleNyght1") and 0.7 or 0.32
+				local hideFx = emitter.Name == "CircleThing1" or emitter.Name == "CircleThing2" or emitter.Name == "Circle1" or emitter.Name == "Circle2" or emitter.Name == "ExpandingCircleNyght1" or emitter.Name == "FlipbookEnergyShockwave1" or emitter.Name == "OutwardNoiseShockwave1" or emitter.Name == "OutwardNoiseShockwave2" or emitter.Name == "WebShockwave1" or emitter.Name == "backgroundremoved1" or emitter.Name == "Rings" or emitter.Name == "CirclesFlipBook6" or emitter.Name == "airWaves" or emitter.Name == "Circ" -- ugly impact circles removed (per user); smokes restored (per user: beautiful smokes on impact)
 				local scaledSize = {}
 				for _, kp in ipairs(emitter.Size.Keypoints) do scaledSize[#scaledSize + 1] = NumberSequenceKeypoint.new(kp.Time, kp.Value * sizeScale, kp.Envelope * sizeScale) end
 				emitter.Size = NumberSequence.new(scaledSize)
+				if sizeScale ~= 0.32 then emitter.Lifetime = NumberRange.new(emitter.Lifetime.Min * 7, emitter.Lifetime.Max * 7) end -- rings last longer with the stars (per user)
 				if side and side < 0 then caneCandySwapColor(emitter) end
 				local emitCount = emitter:GetAttribute("EmitCount")
 				local emitDelay = emitter:GetAttribute("EmitDelay")
@@ -5690,12 +5696,14 @@ do
 						end)
 					end
 				end
-				if delay > 0 then
-					task.delay(delay, fire)
-				else
-					fire()
+				if not hideFx then
+					if delay > 0 then
+						task.delay(delay, fire)
+					else
+						fire()
+					end
 				end
-				if sizeScale ~= 0.32 then -- spinning Wave rings: second, larger emit on top of the burst (per user)
+				if sizeScale ~= 0.32 and not hideFx then -- spinning Wave rings: second, larger emit on top of the burst (per user)
 					if delay > 0 then
 						task.delay(delay, fire)
 					else
@@ -5704,11 +5712,11 @@ do
 				end
 			end
 		end
-		DebrisSvc:AddItem(host, 2.6)
+		DebrisSvc:AddItem(host, 6.2)
 	end
 end
 
--- chromatic stars (per user): candy star textures with the rainbow sequence, lingering 1.0-2.0s
+-- chromatic stars (per user): candy star textures with the rainbow sequence, lingering 2.0-3.4s
 -- like the Specs glitters; added on bullet impacts (HitBlaster) and explosions/pistol impacts
 -- (impactExtra). Left gun gets the same R<->G stop swap as the candy flare.
 local function caneChromaStars(cf, side)
@@ -5768,15 +5776,15 @@ local function caneChromaStars(cf, side)
 	end
 	-- stars sit OUTSIDE the impact shockwave circle (ring radius ~7), not at its center (per user)
 	for i = 0, 1 do
-		star("rbxassetid://8535194548", 2.2, 1.2, 2.0, 0.2, 0.2, -472, 472, 10, 0.9, 1, 1, ringAtt(i * 180, 8.5))
+		star("rbxassetid://8535194548", 2.2, 2.2, 3.4, 0.2, 0.2, -472, 472, 10, 0.9, 1, 1, ringAtt(i * 180, 8.5))
 	end
 	for i = 0, 11 do
-		star("rbxassetid://8535194548", 1.4, 1.2, 2.0, 6, 14, -120, 120, 10, 2, 1, 1.2, ringAtt(i * 30, 8.5))
+		star("rbxassetid://8535194548", 1.4, 2.2, 3.4, 6, 14, -120, 120, 10, 2, 1, 1.2, ringAtt(i * 30, 8.5))
 	end
 	for i = 0, 7 do
-		star("rbxassetid://17391818367", 1.1, 1.0, 1.8, 4, 10, -200, 200, 20, 0, 1, 1.2, ringAtt(i * 45 + 22, 8.5))
+		star("rbxassetid://17391818367", 1.1, 2.0, 3.0, 4, 10, -200, 200, 20, 0, 1, 1.2, ringAtt(i * 45 + 22, 8.5))
 	end
-	Debris:AddItem(host, 2.6)
+	Debris:AddItem(host, 4.2)
 end
 
 local caneToolNear -- forward-declared below (passive sync helper)
@@ -6335,6 +6343,12 @@ local function onCaneMuzzle(inst)
 				if d:IsA("ParticleEmitter") then
 					if d.Parent and d.Parent.Name == "Blast" then caneSwapBlastColor(d) elseif caneIsPink(d) then caneSwapColor(d, true) elseif caneColorIsGreen(d) then caneSwapColor(d, false) end
 				end
+			end
+		end
+		for _, d in ipairs(inst:GetDescendants()) do -- HitPistol shockwave circle: same bigger/longer ripple as HitBlaster (both guns)
+			if d:IsA("ParticleEmitter") and d.Name == "Shockwave" and d.Parent and d.Parent.Name == "HitPistol" then
+				d.Lifetime = NumberRange.new(d.Lifetime.Min * 4, d.Lifetime.Max * 4)
+				d.Brightness = 12
 			end
 		end
 		caneChromaStars(inst.CFrame, impactSide)
