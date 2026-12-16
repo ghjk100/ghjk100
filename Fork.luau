@@ -5919,8 +5919,20 @@ caneSlideSound = function(toolArg)
 	local tool = toolArg or (lp.Character and lp.Character:FindFirstChild("CandyCane"))
 	if not tool or (tonumber(tool:GetAttribute("CaneTier")) or 0) < 3 then return end
 	caneLastSlideAt = now
-	for _, d in ipairs(Workspace:GetDescendants()) do -- boost the game's default dash sound (mixed under the slide asset, per user)
-		if d:IsA("Sound") and d.SoundId == "rbxassetid://9114157695" and d.IsPlaying then d.Volume = 1.6 end
+	local lpHrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+	local ownerHrp = tool.Parent and tool.Parent:FindFirstChild("HumanoidRootPart")
+	if lpHrp and ownerHrp and (ownerHrp.Position - lpHrp.Position).Magnitude <= 60 then -- only boost nearby dashes: far players' dash sounds must stay quiet (bugfix per user)
+		for _, d in ipairs(Workspace:GetDescendants()) do -- boost the game's default dash sound (mixed under the slide asset, per user)
+			if d:IsA("Sound") and d.SoundId == "rbxassetid://9114157695" and d.IsPlaying then
+				local spos = nil
+				local anc = d.Parent
+				while anc and anc ~= Workspace do
+					if anc:IsA("BasePart") then spos = anc.Position break end
+					anc = anc.Parent
+				end
+				if not spos or (spos - lpHrp.Position).Magnitude <= 60 then d.Volume = 1.6 d.MaxDistance = 60 end
+			end
+		end
 	end
 	caneBeatSound(tool, "rbxassetid://109189140522273", 2.2, 1.0, 0.9, 1.5) -- asset's real slide sound starts ~1.5s in (user-confirmed), so skip the early seconds
 end
