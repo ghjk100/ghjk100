@@ -5371,9 +5371,57 @@ local function caneIsPink(d)
 	return c and c.R > 0.9 and c.G > 0.3 and c.G < 0.55 and c.B > 0.6
 end
 
-local function caneStripBurst(inst, impactOnly)
+local function caneColorIsGreen(d)
+	local c = d.Color.Keypoints[1] and d.Color.Keypoints[1].Value
+	return c and c.G > c.R + 0.1 and c.G > c.B + 0.1
+end
+
+-- left-gun color swap (per user): pink particles -> game green, green sparks -> game pink; right gun unchanged
+local function caneSwapColor(d, toGreen)
+	local kps = {}
+	for _, kp in ipairs(d.Color.Keypoints) do
+		local c = kp.Value
+		if toGreen and c.R > 0.9 and c.G > 0.3 and c.G < 0.55 and c.B > 0.6 then
+			c = Color3.new(0.27, 0.78, 0.43)
+		elseif not toGreen and c.G > c.R + 0.1 and c.G > c.B + 0.1 then
+			c = Color3.new(1, 0.41, 0.71)
+		end
+		kps[#kps + 1] = ColorSequenceKeypoint.new(kp.Time, c)
+	end
+	d.Color = ColorSequence.new(kps)
+end
+
+local function caneSwapBlastColor(d) -- Blast blues -> mint greens (swap G/B on blue-dominant stops); white unchanged
+	local kps = {}
+	for _, kp in ipairs(d.Color.Keypoints) do
+		local c = kp.Value
+		if c.B > c.G and c.G > c.R then
+			c = Color3.new(c.R, c.B, c.G)
+		end
+		kps[#kps + 1] = ColorSequenceKeypoint.new(kp.Time, c)
+	end
+	d.Color = ColorSequence.new(kps)
+end
+
+local function caneCandySwapColor(d) -- candy flare left-gun swap: R<->G per stop (pink/orange stops -> greens, mint stop -> pink, white/gray unchanged)
+	local kps = {}
+	for _, kp in ipairs(d.Color.Keypoints) do
+		local c = kp.Value
+		if c.R ~= c.G then
+			c = Color3.new(c.G, c.R, c.B)
+		end
+		kps[#kps + 1] = ColorSequenceKeypoint.new(kp.Time, c)
+	end
+	d.Color = ColorSequence.new(kps)
+end
+
+local function caneStripBurst(inst, impactOnly, side)
 	for _, d in ipairs(inst:GetDescendants()) do
-		if d:IsA("ParticleEmitter") and caneIsPink(d) then
+		local wasPink = d:IsA("ParticleEmitter") and caneIsPink(d)
+		if impactOnly and side and side < 0 and d:IsA("ParticleEmitter") then
+			if wasPink then caneSwapColor(d, true) elseif caneColorIsGreen(d) then caneSwapColor(d, false) end
+		end
+		if wasPink then
 			if not impactOnly or d.Name == "Star" or d.Name == "blue star 1" or d.Name == "Shockwave" or d.Name == "7" or d.Name == "Spark" then
 				d.Rate = 0
 				d.Enabled = false
@@ -5386,7 +5434,7 @@ local function caneStripBurst(inst, impactOnly)
 end
 
 -- NOTE: no global star strip anymore (tried, reverted per user): the game's original impact explosion stays fully vanilla (its star appears briefly and fades right away). Only stacked older copies' star CLONES are swept (see cleanupOldCaneFx).
-local function canePinkBurst(cf, folderName, templateName, mult)
+local function canePinkBurst(cf, folderName, templateName, mult, side)
 	local effects = RS:FindFirstChild("Effects")
 	local folder = effects and effects:FindFirstChild(folderName)
 	local src = folder and folder:FindFirstChild(templateName)
@@ -5405,6 +5453,7 @@ local function canePinkBurst(cf, folderName, templateName, mult)
 	for _, d in ipairs(att:GetDescendants()) do
 		if d:IsA("ParticleEmitter") then
 			if caneIsPink(d) and d.Name == "Specs" then
+				if side and side < 0 then caneSwapColor(d, true) end
 				d.Enabled = true
 				local count = tonumber(d:GetAttribute("EmitCount")) or 8
 				pcall(function() d:Emit(math.max(1, math.ceil(count * mult))) end)
@@ -5415,6 +5464,7 @@ local function canePinkBurst(cf, folderName, templateName, mult)
 				for _, kp in ipairs(d.Size.Keypoints) do scaled[#scaled + 1] = NumberSequenceKeypoint.new(kp.Time, kp.Value * 0.35, kp.Envelope * 0.35) end
 				d.Size = NumberSequence.new(scaled)
 				d.Lifetime = NumberRange.new(1.2, 2.0) -- linger like the Specs glitters (instead of the original 0.4-0.6s)
+				if side and side < 0 then caneSwapColor(d, true) end
 				d.Enabled = true
 				local count = tonumber(d:GetAttribute("EmitCount")) or 8
 				pcall(function() d:Emit(math.max(1, math.ceil(count * 1.5))) end)
@@ -5590,7 +5640,7 @@ do
 		error("caneCandyFlare: unsupported class " .. tostring(node.class))
 	end
 
-	caneCandyFlare = function(cf)
+	caneCandyFlare = function(cf, side)
 		if template == nil then
 			local ok, built = pcall(function()
 				if not DATA then
@@ -5617,6 +5667,7 @@ do
 				local scaledSize = {}
 				for _, kp in ipairs(emitter.Size.Keypoints) do scaledSize[#scaledSize + 1] = NumberSequenceKeypoint.new(kp.Time, kp.Value * sizeScale, kp.Envelope * sizeScale) end
 				emitter.Size = NumberSequence.new(scaledSize)
+				if side and side < 0 then caneCandySwapColor(emitter) end
 				local emitCount = emitter:GetAttribute("EmitCount")
 				local emitDelay = emitter:GetAttribute("EmitDelay")
 				local emitDuration = emitter:GetAttribute("EmitDuration")
@@ -5852,8 +5903,8 @@ local function caneShotAnim(cf)
 			end
 		end
 	end
-	local color = side > 0 and Color3.fromRGB(150, 255, 190) or Color3.fromRGB(255, 120, 140)
-	caneLastShot = { pos = cf.Position, at = os.clock(), color = color }
+	local color = side > 0 and Color3.fromRGB(255, 120, 140) or Color3.fromRGB(69, 199, 110)
+	caneLastShot = { pos = cf.Position, at = os.clock(), color = color, side = side }
 	if shooterChar and shooterDist <= 5 then caneKick = { side = side, at = os.clock(), char = shooterChar } end
 	if shooterChar then caneShotAt[shooterChar] = os.clock() end
 	local p = Instance.new("Part")
@@ -5922,7 +5973,7 @@ do
 end
 
 local cleanupOldCaneFx -- forward-declared: defined below, also called from the idle PreSimulation handler above it
--- idle gun flourish (per user-approved preview v3, tuned): only after 10s of inactivity (moving or shooting resets the timer and stops it immediately; also paused mid-inspect), while a tier-3 cane is equipped, transformed and guns out: plays ONE 7s flourish cycle (each gun gets tossed spinning into the air -- 1440deg over a faster 1.0s at constant angular speed (no ease-out slowdown), 2.3-stud toss -- then lands with a settle bounce, alternating guns; no pre-throw flip spin), then rests 10s before repeating if still inactive; torso sways gently with it via the Waist joint. Phase sounds fire on cycle-time crossings: throw whoosh + spin asset (pitch 0.9, trimmed to end before the catch) at toss launch over the airborne spin. The pre-throw flip spin and its sound were removed per user (throwing spin only); flip pop and catch sounds were also removed per user. Applied on PreSimulation after the game's gun placement, so it resets cleanly each frame; also applies to other players' guns on this client (passive sync: their copies do the same for their own view). Waist offsets use a Base/Written cache and are restored when the idle stops; stops blend out over 0.35s (offsets scaled to zero) instead of snapping back.
+-- idle gun flourish (per user-approved preview v3, tuned): only after 10s of inactivity (moving or shooting resets the timer and stops it immediately; also paused mid-inspect), while a tier-3 cane is equipped, transformed and guns out: plays ONE 7s flourish cycle (each gun gets tossed spinning into the air -- 1440deg over a faster 1.0s at constant angular speed (no ease-out slowdown), 2.3-stud toss -- then lands with a settle bounce, alternating guns; no pre-throw flip spin), then rests 10s before repeating if still inactive; whole body moves with it (per user): arms raise/inspect the gun (shoulder+elbow offsets, gun yaw-turned in hand), waist twists/leans through inspect->throw->catch, neck tracks the gun, hips/knees crouch at the catch; gentle sway remains between phases. Phase sounds fire on cycle-time crossings: throw whoosh + spin asset (pitch 0.9, trimmed to end before the catch) at toss launch over the airborne spin. The pre-throw flip spin and its sound were removed per user (throwing spin only); flip pop and catch sounds were also removed per user. Applied on PreSimulation after the game's gun placement, so it resets cleanly each frame; also applies to other players' guns on this client (passive sync: their copies do the same for their own view). Waist offsets use a Base/Written cache and are restored when the idle stops; stops blend out over 0.35s (offsets scaled to zero) instead of snapping back.
 do
 	local idleCache = setmetatable({}, { __mode = "k" })
 	local idlePrev = setmetatable({}, { __mode = "k" }) -- gun model -> last cycle time, for phase-crossing sounds
@@ -5938,6 +5989,9 @@ do
 	local function idleRestore(joint)
 		local rec = joint and idleCache[joint]
 		if rec then idleCache[joint] = nil pcall(function() joint.Transform = rec.b end) end
+	end
+	local function idleJoint(j)
+		return j and (j:IsA("AnimationConstraint") or j:IsA("Motor6D"))
 	end
 	local idleLastActive = setmetatable({}, { __mode = "k" })
 	local idleFadeStart = setmetatable({}, { __mode = "k" }) -- character -> os.clock() when the idle stopped; offsets blend out over 0.35s instead of snapping back
@@ -5964,6 +6018,24 @@ do
 			local active = hrp and tool and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 and tool:GetAttribute("Transformed") == true and tool:GetAttribute("GunsOut") == true and not inspecting
 			local torso = ch and ch:FindFirstChild("UpperTorso")
 			local waist = torso and torso:FindFirstChild("Waist")
+			local headPart = ch and ch:FindFirstChild("Head")
+			local neck = headPart and headPart:FindFirstChild("Neck")
+			local armR = ch and ch:FindFirstChild("RightUpperArm")
+			local armL = ch and ch:FindFirstChild("LeftUpperArm")
+			local foreR = ch and ch:FindFirstChild("RightLowerArm")
+			local foreL = ch and ch:FindFirstChild("LeftLowerArm")
+			local legR = ch and ch:FindFirstChild("RightUpperLeg")
+			local legL = ch and ch:FindFirstChild("LeftUpperLeg")
+			local shinR = ch and ch:FindFirstChild("RightLowerLeg")
+			local shinL = ch and ch:FindFirstChild("LeftLowerLeg")
+			local shR = armR and armR:FindFirstChild("RightShoulder")
+			local shL = armL and armL:FindFirstChild("LeftShoulder")
+			local elR = foreR and foreR:FindFirstChild("RightElbow")
+			local elL = foreL and foreL:FindFirstChild("LeftElbow")
+			local hipR = legR and legR:FindFirstChild("RightHip")
+			local hipL = legL and legL:FindFirstChild("LeftHip")
+			local kneeR = shinR and shinR:FindFirstChild("RightKnee")
+			local kneeL = shinL and shinL:FindFirstChild("LeftKnee")
 			local cycNow, resting = nil, false
 			if active then
 				local hum = ch:FindFirstChildOfClass("Humanoid")
@@ -5990,6 +6062,15 @@ do
 			if not active and not fading then
 				if not resting then idleCycleStart[ch] = nil end
 				if waist then idleRestore(waist) end
+				if neck then idleRestore(neck) end
+				if shR then idleRestore(shR) end
+				if shL then idleRestore(shL) end
+				if elR then idleRestore(elR) end
+				if elL then idleRestore(elL) end
+				if hipR then idleRestore(hipR) end
+				if hipL then idleRestore(hipL) end
+				if kneeR then idleRestore(kneeR) end
+				if kneeL then idleRestore(kneeL) end
 			else
 				if folder then
 					for _, g in ipairs(folder:GetChildren()) do
@@ -6012,10 +6093,11 @@ do
 										-- (throwing spin sound removed per user: its ending read as a catch pop in the first 2s window)
 									end
 								end
-								local y, roll, pitch = math.sin(t * 2) * 0.05, 0, 0
+								local y, roll, pitch, yaw = math.sin(t * 2) * 0.05, 0, 0, 0
 								if ct < 1 then
 									roll = 0 -- no flip spin before the throw (removed per user)
 									pitch = math.sin(ct * math.pi) * 0.7
+									yaw = math.sin(ct * math.pi) * 0.8 -- inspect: turn the gun sideways in the raised hand
 									y = y + math.sin(ct * math.pi) * 0.25
 								elseif ct < 2.0 then
 									local u = (ct - 1) / 1.0
@@ -6026,14 +6108,71 @@ do
 									local u = (ct - 2.0) / 0.6
 									y = y + math.abs(math.sin(u * 9)) * (1 - u) * 0.12
 								end
-								pcall(function() g:PivotTo(pivot * CFrame.new(0, y * envMul, 0) * CFrame.Angles(pitch * envMul, math.sin(t * 1.2) * 0.12 * envMul, roll * envMul)) end)
+								pcall(function() g:PivotTo(pivot * CFrame.new(0, y * envMul, 0) * CFrame.Angles(pitch * envMul, (math.sin(t * 1.2) * 0.12 + yaw) * envMul, roll * envMul)) end)
 							end
 						end
 					end
 				end
-				if waist and (waist:IsA("AnimationConstraint") or waist:IsA("Motor6D")) then
-					idleOffset(waist, CFrame.Angles(math.sin(t * 1.4) * 0.06 * envMul, math.sin(t * 0.9) * 0.16 * envMul, math.sin(t * 1.1) * 0.05 * envMul))
+				-- whole-body flourish pose (per user): inspect = lean in, raise gun, head down at it; throw = twist,
+				-- lean back, throwing arm extends up tracking the spin; catch = crouch absorb (waist dip + knees)
+				local cyclePos = ctBase % 7
+				local bodySide = cyclePos < 3.5 and 1 or -1
+				local bodyCt = cyclePos < 3.5 and cyclePos or cyclePos - 3.5
+				local inspectEnv, throwEnv, catchEnv, throwRaise = 0, 0, 0, 0
+				local shThrowPitch, elThrowPitch, shOtherPitch, elOtherPitch = 0, 0, 0, 0
+				if bodyCt < 1 then
+					local r = math.sin(math.min(bodyCt / 0.5, 1) * math.pi * 0.5)
+					inspectEnv = math.sin(bodyCt * math.pi)
+					shThrowPitch = 0.6 * r
+					elThrowPitch = 0.7 * r
+					shOtherPitch = 0.25 * r
+					elOtherPitch = 0.35 * r
+				elseif bodyCt < 2.0 then
+					local u = bodyCt - 1
+					throwEnv = math.sin(u * math.pi)
+					throwRaise = math.sin(u * math.pi * 0.5)
+					shThrowPitch = 0.6 + 0.5 * throwRaise
+					elThrowPitch = 0.7 - 0.55 * throwRaise
+					shOtherPitch = 0.25 - 0.45 * throwRaise
+					elOtherPitch = 0.35 + 0.1 * throwRaise
+				elseif bodyCt < 2.6 then
+					local u = (bodyCt - 2.0) / 0.6
+					catchEnv = math.sin(u * math.pi)
+					throwRaise = 1 - u
+					shThrowPitch = 1.1 * (1 - u)
+					elThrowPitch = 0.15 * (1 - u) + 0.45 * catchEnv
+					shOtherPitch = -0.2 * (1 - u) + 0.15 * catchEnv
+					elOtherPitch = 0.45 * (1 - u) + 0.25 * catchEnv
 				end
+				local shThrow = bodySide > 0 and shR or shL
+				local elThrow = bodySide > 0 and elR or elL
+				local shOther = bodySide > 0 and shL or shR
+				local elOther = bodySide > 0 and elL or elR
+				if idleJoint(waist) then
+					idleOffset(waist, CFrame.new(0, -0.08 * catchEnv * envMul, 0) * CFrame.Angles(
+						(math.sin(t * 1.4) * 0.06 + 0.25 * inspectEnv - 0.15 * throwEnv + 0.20 * catchEnv) * envMul,
+						(math.sin(t * 0.9) * 0.16 + bodySide * (0.20 * inspectEnv + 0.30 * throwEnv)) * envMul,
+						(math.sin(t * 1.1) * 0.05 + bodySide * 0.08 * throwEnv) * envMul))
+				end
+				if idleJoint(neck) then
+					idleOffset(neck, CFrame.Angles((0.35 * inspectEnv - 0.40 * throwEnv + 0.30 * catchEnv) * envMul, bodySide * (0.20 * inspectEnv + 0.30 * throwRaise) * envMul, 0))
+				end
+				if idleJoint(shThrow) then
+					idleOffset(shThrow, CFrame.Angles(shThrowPitch * envMul, 0, 0))
+				end
+				if idleJoint(elThrow) then
+					idleOffset(elThrow, CFrame.Angles(elThrowPitch * envMul, 0, 0))
+				end
+				if idleJoint(shOther) then
+					idleOffset(shOther, CFrame.Angles(shOtherPitch * envMul, 0, 0))
+				end
+				if idleJoint(elOther) then
+					idleOffset(elOther, CFrame.Angles(elOtherPitch * envMul, 0, 0))
+				end
+				if idleJoint(hipR) then idleOffset(hipR, CFrame.Angles(0.12 * catchEnv * envMul, 0, 0)) end
+				if idleJoint(hipL) then idleOffset(hipL, CFrame.Angles(0.12 * catchEnv * envMul, 0, 0)) end
+				if idleJoint(kneeR) then idleOffset(kneeR, CFrame.Angles(-0.18 * catchEnv * envMul, 0, 0)) end
+				if idleJoint(kneeL) then idleOffset(kneeL, CFrame.Angles(-0.18 * catchEnv * envMul, 0, 0)) end
 			end
 		end
 	end)
@@ -6060,7 +6199,7 @@ local function caneTracer(toPos)
 		TweenService:Create(p, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1 }):Play()
 	end)
 	Debris:AddItem(p, 0.3)
-	canePinkBurst(CFrame.new(toPos), "CandyGun", "HitBlaster", 3)
+	canePinkBurst(CFrame.new(toPos), "CandyGun", "HitBlaster", 3, last.side)
 end
 
 -- sweep leftover hosts from older stacked copies of this script (executing the file twice stacks copies; only the newest is reachable via WeaponPreview.Destroy, older ones keep spawning their FX until the client restarts)
@@ -6101,7 +6240,8 @@ local function onCaneMuzzle(inst)
 		elseif d.Name == "V3Rise" then caneInspectBurstSound("rise", inst.CFrame.Position) return
 		elseif d.Name == "V3Hit" then caneSlideSound(caneToolNear(inst.CFrame.Position)) return
 		elseif d.Name == "V3BlasterMuzzle" or d.Name == "V3Muzzle" then kind = "muzzle" break
-		elseif d.Name == "HitBlaster" then kind = "impact" end
+		elseif d.Name == "HitBlaster" then kind = "impact"
+		elseif (d.Name == "HitPistol" or d.Name == "Blast") and kind ~= "impact" then kind = "impactExtra" end
 	end
 	cleanupOldCaneFx()
 	if kind == "muzzle" then
@@ -6110,10 +6250,21 @@ local function onCaneMuzzle(inst)
 		playCaneShot(inst.CFrame)
 		caneShotAnim(inst.CFrame)
 	elseif kind == "impact" then
-		caneStripBurst(inst, true)
+		local impactSide = caneLastShot and os.clock() - caneLastShot.at <= 1.2 and caneLastShot.side or 1
+		caneStripBurst(inst, true, impactSide)
 		canePinkSound(inst.CFrame, 2.0)
-		caneCandyFlare(inst.CFrame)
+		caneCandyFlare(inst.CFrame, impactSide)
 		caneTracer(inst.CFrame.Position)
+	elseif kind == "impactExtra" then
+		-- HitPistol impacts + Blast explosions (per user): left gun only, recolor only (no strip/sound/flare/tracer changes); right gun stays vanilla
+		local impactSide = caneLastShot and os.clock() - caneLastShot.at <= 1.2 and caneLastShot.side or 1
+		if impactSide < 0 then
+			for _, d in ipairs(inst:GetDescendants()) do
+				if d:IsA("ParticleEmitter") then
+					if d.Parent and d.Parent.Name == "Blast" then caneSwapBlastColor(d) elseif caneIsPink(d) then caneSwapColor(d, true) elseif caneColorIsGreen(d) then caneSwapColor(d, false) end
+				end
+			end
+		end
 	end
 end
 
