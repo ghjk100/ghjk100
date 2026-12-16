@@ -5871,7 +5871,7 @@ end
 local caneSlideSound
 
 -- passive sync (like the fork's): detect another script user's cane by its replicated bursts/attributes and play their FX locally at their cane
-caneToolNear = function(pos)
+caneToolNear = function(pos, maxDist)
 	local best, bestD
 	for _, p in ipairs(Players:GetPlayers()) do
 		local ch = p.Character
@@ -5880,7 +5880,7 @@ caneToolNear = function(pos)
 			local anchor = t:FindFirstChild("Handle") or (ch and ch:FindFirstChild("HumanoidRootPart"))
 			if anchor then
 				local d = (anchor.Position - pos).Magnitude
-				if not bestD or d < bestD then best, bestD = t, d end
+				if (not maxDist or d <= maxDist) and (not bestD or d < bestD) then best, bestD = t, d end
 			end
 		end
 	end
@@ -5888,12 +5888,14 @@ caneToolNear = function(pos)
 end
 
 local function caneInspectBurstSound(kind, pos)
-	local tool = (pos and caneToolNear(pos)) or (lp.Character and lp.Character:FindFirstChild("CandyCane"))
+	-- a burst only counts for a cane within 25 studs of it; falling back to MY cane made every far dash play the slide sound on my own cane (loud from anywhere)
+	local tool
+	if pos then tool = caneToolNear(pos, 25) else tool = lp.Character and lp.Character:FindFirstChild("CandyCane") end
 	if not tool or (tonumber(tool:GetAttribute("CaneTier")) or 0) < 3 then return end
 	local tw = tonumber(tool:GetAttribute("TwirlAt"))
 	local inspectAge = tw and (Workspace:GetServerTimeNow() - tw) or 999
 	if kind == "rise" and inspectAge > caneInspectTimes.Seconds then
-		if caneSlideSound then caneSlideSound() end
+		if caneSlideSound then caneSlideSound(tool) end
 		return
 	end
 	if inspectAge > caneInspectTimes.Seconds then return end
@@ -5914,14 +5916,15 @@ end
 -- ice slide sound: the T-dash slide (cane Dash.Key=T), triggered by the PistolDash LinearVelocity appearing on the HumanoidRootPart, the V3Hit spray bursts along the dash path, and the dash's own V3Rise burst (see caneInspectBurstSound). The game's default dash sound plays alongside it (mixed, not muted, per user). rbxassetid://109189140522273 (3.57s, quiet asset so played loud at vol 2.2) played from 1.5s for ~0.9s over the 0.5s dash + recover, deduped to once per dash.
 local caneLastSlideAt = -10
 caneSlideSound = function(toolArg)
-	local now = os.clock()
-	if now - caneLastSlideAt < 1 then return end
-	local tool = toolArg or (lp.Character and lp.Character:FindFirstChild("CandyCane"))
+	local tool = toolArg -- explicit tool only: a nil tool used to fall back to MY cane, so a dasher without a tier-3 cane made my cane play the loud slide
 	if not tool or (tonumber(tool:GetAttribute("CaneTier")) or 0) < 3 then return end
-	caneLastSlideAt = now
 	local lpHrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
 	local ownerHrp = tool.Parent and tool.Parent:FindFirstChild("HumanoidRootPart")
-	if lpHrp and ownerHrp and (ownerHrp.Position - lpHrp.Position).Magnitude <= 60 then -- only boost nearby dashes: far players' dash sounds must stay quiet (bugfix per user)
+	if lpHrp and ownerHrp and (ownerHrp.Position - lpHrp.Position).Magnitude > 60 then return end -- far dash: no sound at all, and it must not use up the 1s dedupe window of a nearby dash
+	local now = os.clock()
+	if now - caneLastSlideAt < 1 then return end
+	caneLastSlideAt = now
+	if lpHrp and ownerHrp then -- only boost nearby dashes: far players' dash sounds must stay quiet (bugfix per user)
 		for _, d in ipairs(Workspace:GetDescendants()) do -- boost the game's default dash sound (mixed under the slide asset, per user)
 			if d:IsA("Sound") and d.SoundId == "rbxassetid://9114157695" and d.IsPlaying then
 				local spos = nil
@@ -6329,7 +6332,7 @@ local function onCaneMuzzle(inst)
 	for _, d in ipairs(inst:GetDescendants()) do
 		if d.Name == "V3Sink" then caneInspectBurstSound("sink", inst.CFrame.Position) return
 		elseif d.Name == "V3Rise" then caneInspectBurstSound("rise", inst.CFrame.Position) return
-		elseif d.Name == "V3Hit" then caneSlideSound(caneToolNear(inst.CFrame.Position)) return
+		elseif d.Name == "V3Hit" then caneSlideSound(caneToolNear(inst.CFrame.Position, 25)) return
 		elseif d.Name == "V3BlasterMuzzle" or d.Name == "V3Muzzle" then kind = "muzzle" break
 		elseif d.Name == "HitBlaster" then kind = "impact"
 		elseif (d.Name == "HitPistol" or d.Name == "Blast") and kind ~= "impact" then kind = "impactExtra" end
