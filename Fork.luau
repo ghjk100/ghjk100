@@ -5708,6 +5708,77 @@ do
 	end
 end
 
+-- chromatic stars (per user): candy star textures with the rainbow sequence, lingering 1.0-2.0s
+-- like the Specs glitters; added on bullet impacts (HitBlaster) and explosions/pistol impacts
+-- (impactExtra). Left gun gets the same R<->G stop swap as the candy flare.
+local function caneChromaStars(cf, side)
+	local host = Instance.new("Part")
+	host.Name = "WP_CaneChromaStars"
+	host.Shape = Enum.PartType.Ball
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.CFrame = cf
+	host.Anchored, host.CanCollide, host.CanTouch, host.CanQuery, host.Massless = true, false, false, false, true
+	host.Transparency = 1
+	host.Parent = Workspace
+	local function ringAtt(angleDeg, radius) -- oriented so emitter Top (+Y) points radially outward: stars spread away from the circle like the other impact particles
+		local a = Instance.new("Attachment")
+		local rad = math.rad(angleDeg)
+		local radial = Vector3.new(math.cos(rad), 0, math.sin(rad))
+		local tangent = Vector3.new(-math.sin(rad), 0, math.cos(rad))
+		a.CFrame = CFrame.new(radial * radius) * CFrame.fromMatrix(Vector3.new(0, 1, 0), tangent, radial)
+		a.Parent = host
+		return a
+	end
+	local rainbow = {
+		ColorSequenceKeypoint.new(0, Color3.new(0.99, 0.65, 0.31)),
+		ColorSequenceKeypoint.new(0.178, Color3.new(0.99, 0.33, 0.90)),
+		ColorSequenceKeypoint.new(0.678, Color3.new(0.99, 0.60, 0.36)),
+		ColorSequenceKeypoint.new(0.888, Color3.new(0.56, 0.99, 0.91)),
+		ColorSequenceKeypoint.new(1, Color3.new(0.99, 0.36, 0.62)),
+	}
+	local function star(tex, sizePeak, lifeMin, lifeMax, speedMin, speedMax, rotMin, rotMax, brightness, zoff, count, drag, parent)
+		local e = Instance.new("ParticleEmitter")
+		e.Texture = tex
+		e.Lifetime = NumberRange.new(lifeMin, lifeMax)
+		e.Speed = NumberRange.new(speedMin, speedMax)
+		e.SpreadAngle = Vector2.new(75, 75)
+		e.EmissionDirection = Enum.NormalId.Top
+		e.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.1, sizePeak),
+			NumberSequenceKeypoint.new(0.7, sizePeak),
+			NumberSequenceKeypoint.new(1, sizePeak * 0.35),
+		})
+		e.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.15, 0),
+			NumberSequenceKeypoint.new(0.75, 0.35),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		e.Color = ColorSequence.new(rainbow)
+		e.RotSpeed = NumberRange.new(rotMin, rotMax)
+		e.Brightness = brightness
+		e.ZOffset = zoff
+		e.Drag = drag
+		e.Orientation = Enum.ParticleOrientation.FacingCamera
+		if side and side < 0 then caneCandySwapColor(e) end
+		e.Enabled = false
+		e.Parent = parent
+		e:Emit(count)
+	end
+	-- stars sit OUTSIDE the impact shockwave circle (ring radius ~7), not at its center (per user)
+	for i = 0, 1 do
+		star("rbxassetid://8535194548", 2.2, 1.2, 2.0, 0.2, 0.2, -472, 472, 10, 0.9, 1, 1, ringAtt(i * 180, 8.5))
+	end
+	for i = 0, 11 do
+		star("rbxassetid://8535194548", 1.4, 1.2, 2.0, 6, 14, -120, 120, 10, 2, 1, 1.2, ringAtt(i * 30, 8.5))
+	end
+	for i = 0, 7 do
+		star("rbxassetid://17391818367", 1.1, 1.0, 1.8, 4, 10, -200, 200, 20, 0, 1, 1.2, ringAtt(i * 45 + 22, 8.5))
+	end
+	Debris:AddItem(host, 2.6)
+end
+
 local caneToolNear -- forward-declared below (passive sync helper)
 connect(Workspace.DescendantAdded, function(d)
 	if d:IsA("Sound") and d.SoundId == "rbxassetid://9119923655" then d:Destroy() end
@@ -6254,6 +6325,7 @@ local function onCaneMuzzle(inst)
 		caneStripBurst(inst, true, impactSide)
 		canePinkSound(inst.CFrame, 2.0)
 		caneCandyFlare(inst.CFrame, impactSide)
+		caneChromaStars(inst.CFrame, impactSide)
 		caneTracer(inst.CFrame.Position)
 	elseif kind == "impactExtra" then
 		-- HitPistol impacts + Blast explosions (per user): left gun only, recolor only (no strip/sound/flare/tracer changes); right gun stays vanilla
@@ -6265,6 +6337,7 @@ local function onCaneMuzzle(inst)
 				end
 			end
 		end
+		caneChromaStars(inst.CFrame, impactSide)
 	end
 end
 
