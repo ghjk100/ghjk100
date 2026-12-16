@@ -319,6 +319,15 @@ local CONFIG = {
         Xmas = {                   
             Enabled = true,        
             WeaponName = "CandyCane", 
+            WeaponMode = "auto",       -- "auto" = use weapon in hand, "choose" = equip SelectedWeapon
+            SelectedWeapon = "CandyCane",
+            Twirl = false,             -- cane V2/V3 twirl buff; OFF = never re-trigger it (was the transform spam)
+            MaxTargetsPerShot = 5,     -- gun: max goblins one shot can splash-hit; shooting spots are scored up to this
+            CornerMargin = 55,         -- stand this far past the goblin bounding-box corners when shooting
+            GunReplan = 0.75,          -- seconds between shooting-spot scans
+            LaneRotateSeconds = 5,     -- roam lanes: move to an equally good lane after this long on one lane
+            GunMoveMargin = 60,        -- score gain needed before teleporting to a new shooting spot
+            MinShootDistance = 20,     -- prefer an aim cluster at least this far away (tiebreak bonus only)
             PreferCaneV2 = true,     
             Method = "auto",       
             Region = "game",      
@@ -328,11 +337,11 @@ local CONFIG = {
             ProbeEvery = 8,        
             AutoTune = true,       
             SwingInterval = 0.5,   
-            MinInterval = 0.08,
+            MinInterval = 0.5,     -- game's swing cadence is 0.5s; faster swing remotes are just rejected
             MaxInterval = 1.0,
             VerdictSample = 6,     
             HitDelays = {0.35, 0.2, 0}, 
-            NativeInterval = 0.1,  
+            NativeInterval = 0.5,  
             ShootV3 = true,        
             ShootInterval = 0.45,  
             ShootRange = 160,      
@@ -2007,7 +2016,26 @@ function RW.ensureForm(tool, wantTransformed)
     if current() == wantTransformed then
         return true
     end
-    
+    -- Already mid-transform: pressing inspect again toggles it straight back. Wait it out.
+    if tool:GetAttribute("Inspecting") == true then
+        local started = os.clock()
+        while os.clock() - started < RW.INSPECT_TIMEOUT and tool:GetAttribute("Inspecting") == true do
+            if isStale() then
+                return false, "stale"
+            end
+            task.wait(0.1)
+        end
+        if current() == wantTransformed then
+            return true
+        end
+        return false, "the weapon is still changing form"
+    end
+    -- Cooldown: never re-press within 10s of the last press on this tool.
+    RW.lastInspectPress = RW.lastInspectPress or {}
+    if os.clock() - (RW.lastInspectPress[tool] or 0) < 10 then
+        return false, "transform was pressed <10s ago, waiting for the form to settle"
+    end
+
     if wantTransformed == false and current() then
         local character = tool.Parent
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -2030,7 +2058,8 @@ function RW.ensureForm(tool, wantTransformed)
             end
         end
     end
-    for _ = 1, 2 do
+    for _ = 1, 1 do
+        RW.lastInspectPress[tool] = os.clock()
         if not RW.pressInspect() then
             return false, "could not send the inspect key"
         end
@@ -9515,7 +9544,7 @@ do
     end
 
     stats.xmas = {status = "idle", swings = 0, hitMsgs = 0, confirmed = 0, rejected = 0, jumps = 0, fights = 0, alive = 0, twirls = 0, shots = 0,
-        boxNow = 0, maxBox = 0, interval = 0.5, path = "-", hitDelay = 0, last = "", rings = {}}
+        boxNow = 0, maxBox = 0, interval = 0.5, path = "-", hitDelay = 0, last = "", rings = {}, gunShot = 0, gunInRange = 0, toolName = "", aimed = 0}
     for i = 1, #XC.Rings + 1 do
         stats.xmas.rings[i] = {n = 0, k = 0}
     end
@@ -9602,6 +9631,345 @@ do
 
     local function shouldJump(curScore, bestScore, gain)
         return bestScore > 0 and (curScore <= 0 or bestScore >= curScore + gain)
+    end
+
+    function api.Events.Xmas.ShootRangeFor(kind)
+        if kind == "thrown" then
+            return math.min(XC.ShootRange or 160, CONFIG.Trident.ThrowRange or 50)
+        end
+        return XC.ShootRange or 160
+    end
+
+    -- Long-range planner: scan the current spot, every corner/edge past the goblin
+    -- bounding box, and a ring around the goblin centroid. Score = best one-shot
+    -- splash cluster (capped at MaxTargetsPerShot) in range, then goblins in range,
+    -- then a small far-away bonus, minus travel so a good current spot stays put.
+    function api.Events.Xmas.PlanGunSpot(goblins, curPos, character, range)
+        local n = #goblins
+        if n == 0 or not curPos then
+            return nil, 0, 0, 0
+        end
+        range = range or XC.ShootRange or 160
+        local splash = XC.SplashRadius or 7
+        local cap = math.max(1, XC.MaxTargetsPerShot or 5)
+        local cluster = {}
+        local minX, maxX, minZ, maxZ, sumX, sumY, sumZ = math.huge, -math.huge, math.huge, -math.huge, 0, 0, 0
+        for i = 1, n do
+            local g = goblins[i]
+            local c = 0
+            for j = 1, n do
+                local o = goblins[j]
+                local ex, ey, ez = o.x - g.x, o.y - g.y, o.z - g.z
+                if ex * ex + ey * ey + ez * ez <= splash * splash then
+                    c += 1
+                end
+            end
+            cluster[i] = math.min(c, cap)
+            if g.x < minX then minX = g.x end
+            if g.x > maxX then maxX = g.x end
+            if g.z < minZ then minZ = g.z end
+            if g.z > maxZ then maxZ = g.z end
+            sumX, sumY, sumZ = sumX + g.x, sumY + g.y, sumZ + g.z
+        end
+        local cx, cy, cz = sumX / n, sumY / n, sumZ / n
+        local margin = XC.CornerMargin or 55
+        local midX, midZ = (minX + maxX) / 2, (minZ + maxZ) / 2
+        local raw = {{curPos.X, curPos.Y, curPos.Z, true}}
+        for _, pt in ipairs({
+            {minX - margin, minZ - margin}, {minX - margin, maxZ + margin},
+            {maxX + margin, minZ - margin}, {maxX + margin, maxZ + margin},
+            {midX, minZ - margin}, {midX, maxZ + margin},
+            {minX - margin, midZ}, {maxX + margin, midZ},
+        }) do
+            raw[#raw + 1] = {pt[1], cy, pt[2]}
+        end
+        for _, radius in ipairs({45, 80, 115, 145}) do
+            if radius <= range then
+                for step = 0, 15 do
+                    local a = step * (2 * math.pi / 16)
+                    raw[#raw + 1] = {cx + math.cos(a) * radius, cy, cz + math.sin(a) * radius}
+                end
+            end
+        end
+
+        local groundParams = character and throwRaycastParams(character) or nil
+        local function groundY(x, z)
+            if not groundParams then
+                return cy + 3
+            end
+            local hit = Workspace:Raycast(Vector3.new(x, cy + 12, z), Vector3.new(0, -60, 0), groundParams)
+            if hit and hit.Normal.Y > 0.6 then
+                return hit.Position.Y + 3
+            end
+            return nil
+        end
+
+        local function scoreAt(px, py, pz)
+            local bestShot, inRange, weighted, aimI, aimDist = 0, 0, 0, nil, math.huge
+            for i = 1, n do
+                local g = goblins[i]
+                local ex, ey, ez = g.x - px, g.y - py, g.z - pz
+                local dist = math.sqrt(ex * ex + ey * ey + ez * ez)
+                if dist <= range then
+                    inRange += 1
+                    weighted += g.w
+                    if cluster[i] > bestShot or (cluster[i] == bestShot and dist < aimDist) then
+                        bestShot, aimI, aimDist = cluster[i], i, dist
+                    end
+                end
+            end
+            local farBonus = 0
+            if bestShot > 0 then
+                farBonus = math.clamp(aimDist / math.max(1, XC.MinShootDistance or 20), 0, 3) * 8
+            end
+            return bestShot * 1000 + math.min(inRange, 25) * 10 + weighted * 2 + farBonus, bestShot, inRange, aimI
+        end
+
+        local best, curScore, curShot, curInRange = nil, 0, 0, 0
+        for _, pt in ipairs(raw) do
+            local px, py, pz = pt[1], pt[2], pt[3]
+            local isCurrent = pt[4] == true
+            if isCurrent then
+                local s, shot, inR = scoreAt(px, py, pz)
+                curScore, curShot, curInRange = s, shot, inR
+                best = {pos = Vector3.new(px, py, pz), score = s, shot = shot, inRange = inR, isCurrent = true}
+            else
+                local gy = groundY(px, pz)
+                if gy then
+                    local s, shot, inR, aimI = scoreAt(px, gy, pz)
+                    s -= math.sqrt((px - curPos.X) ^ 2 + (pz - curPos.Z) ^ 2) * 0.15
+                    if s > best.score then
+                        local aim = aimI and Vector3.new(goblins[aimI].x, goblins[aimI].y, goblins[aimI].z) or Vector3.new(cx, gy, cz)
+                        best = {pos = Vector3.new(px, gy, pz), score = s, shot = shot, inRange = inR, aim = aim}
+                    end
+                end
+            end
+        end
+        return best, curScore, curShot, curInRange
+    end
+
+    -- Lane roamer: cluster goblins by lane (20-stud proximity), pick the lane with the
+    -- best one-shot splash count, and a ground spot 30-50 studs from that lane's
+    -- centroid. Stays on the current lane while it is at least as good, rotates to an
+    -- equally good lane every LaneRotateSeconds, and switches immediately when another
+    -- lane's shot count beats the current lane's.
+    function api.Events.Xmas.PlanLaneSpot(goblins, curPos, character, range, curLeader, laneSince, now, rotateSecs, treePos)
+        local n = #goblins
+        if n == 0 or not curPos then
+            return nil
+        end
+        range = range or XC.ShootRange or 160
+        local splash = XC.SplashRadius or 7
+        local cap = math.max(1, XC.MaxTargetsPerShot or 5)
+        local treeX, treeZ
+        if treePos then
+            treeX, treeZ = treePos.X, treePos.Z
+        else
+            local ax, az = 0, 0
+            for i = 1, n do
+                ax += goblins[i].x
+                az += goblins[i].z
+            end
+            treeX, treeZ = ax / n, az / n
+        end
+        local splashN = {}
+        for i = 1, n do
+            local g = goblins[i]
+            local c = 0
+            for j = 1, n do
+                local o = goblins[j]
+                local ex, ey, ez = o.x - g.x, o.y - g.y, o.z - g.z
+                if ex * ex + ey * ey + ez * ez <= splash * splash then
+                    c += 1
+                end
+            end
+            splashN[i] = math.min(c, cap)
+        end
+        local groups = {}
+        for i = 1, n do
+            local g = goblins[i]
+            local placed = false
+            for _, grp in ipairs(groups) do
+                local dx, dz = g.x - grp.sx / grp.count, g.z - grp.sz / grp.count
+                if dx * dx + dz * dz <= 400 then
+                    grp.members[#grp.members + 1] = i
+                    grp.sx += g.x
+                    grp.sy += g.y
+                    grp.sz += g.z
+                    grp.count += 1
+                    if splashN[i] > grp.shotN then
+                        grp.shotN = splashN[i]
+                        grp.leader = i
+                    end
+                    placed = true
+                    break
+                end
+            end
+            if not placed then
+                groups[#groups + 1] = {members = {i}, sx = g.x, sy = g.y, sz = g.z, count = 1, shotN = splashN[i], leader = i}
+            end
+        end
+        for _, grp in ipairs(groups) do
+            local dx, dz = grp.sx / grp.count - curPos.X, grp.sz / grp.count - curPos.Z
+            grp.dist = math.sqrt(dx * dx + dz * dz)
+            local tx, tz = grp.sx / grp.count - treeX, grp.sz / grp.count - treeZ
+            grp.treeDist = math.sqrt(tx * tx + tz * tz)
+            grp.atTree = grp.treeDist <= 26
+            grp.set = {}
+            for _, mi in ipairs(grp.members) do
+                grp.set[goblins[mi].model] = true
+            end
+        end
+        table.sort(groups, function(a, b)
+            if a.atTree ~= b.atTree then return a.atTree end
+            if a.shotN ~= b.shotN then return a.shotN > b.shotN end
+            if a.count ~= b.count then return a.count > b.count end
+            return a.dist < b.dist
+        end)
+        local best = groups[1]
+        local curGroup = nil
+        if curLeader then
+            for _, grp in ipairs(groups) do
+                if grp.set[curLeader] then
+                    curGroup = grp
+                    break
+                end
+            end
+        end
+        local chosen = best
+        if curGroup then
+            if best.atTree and not curGroup.atTree then
+                -- A lane reached the tree and is attacking it: switch immediately,
+                -- even if the current walking lane has a bigger splash count.
+                chosen = best
+            elseif curGroup.shotN >= 3 then
+                local expired = rotateSecs ~= nil and laneSince ~= nil and (now - laneSince) >= rotateSecs
+                if curGroup.shotN >= best.shotN and not expired then
+                    chosen = curGroup
+                elseif expired and not curGroup.atTree then
+                    local found = false
+                    for _, grp in ipairs(groups) do
+                        if grp ~= curGroup and grp.shotN >= curGroup.shotN then
+                            chosen = grp
+                            found = true
+                            break
+                        end
+                    end
+                    if not found then
+                        chosen = curGroup
+                    end
+                elseif expired and curGroup.atTree then
+                    -- Never rotate away from tree attackers on the timer; only a
+                    -- better attacking lane (handled above) takes over.
+                    chosen = curGroup
+                end
+            end
+        end
+        local cx, cy, cz = chosen.sx / chosen.count, chosen.sy / chosen.count, chosen.sz / chosen.count
+        local leaderG = goblins[chosen.leader]
+        local groundParams = character and throwRaycastParams(character) or nil
+        local function groundY(x, z)
+            if not groundParams then
+                return cy + 3
+            end
+            local hit = Workspace:Raycast(Vector3.new(x, cy + 12, z), Vector3.new(0, -60, 0), groundParams)
+            if hit and hit.Normal.Y > 0.6 then
+                return hit.Position.Y + 3
+            end
+            return nil
+        end
+        local function scoreSpot(px, py, pz)
+            local inR = 0
+            for _, mi in ipairs(chosen.members) do
+                local g = goblins[mi]
+                local dx, dy, dz = g.x - px, g.y - py, g.z - pz
+                if dx * dx + dy * dy + dz * dz <= range * range then
+                    inR += 1
+                end
+            end
+            local dx, dy, dz = leaderG.x - px, leaderG.y - py, leaderG.z - pz
+            local aimDist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if aimDist > range then
+                return -1, inR
+            end
+            return inR * 100 - math.abs(aimDist - 35) * 0.5, inR
+        end
+        local bestSpot, bestScore = nil, -math.huge
+        local function consider(px, py, pz, bonus)
+            local s, inR = scoreSpot(px, py, pz)
+            if s < 0 then
+                return
+            end
+            s += bonus or 0
+            if s > bestScore then
+                bestScore = s
+                bestSpot = {pos = Vector3.new(px, py, pz), inRange = inR}
+            end
+        end
+        -- Preferred sector: IN FRONT of the group while it walks toward the tree;
+        -- BEHIND the group (outside the ring, shooting toward the tree) once it has
+        -- reached the tree. Side spots are fallback; the opposite sector is last resort.
+        local toTreeX, toTreeZ = treeX - cx, treeZ - cz
+        local distTree = math.sqrt(toTreeX * toTreeX + toTreeZ * toTreeZ)
+        local atTree = distTree <= 26
+        local prefX, prefZ = toTreeX, toTreeZ
+        if atTree then
+            prefX, prefZ = -toTreeX, -toTreeZ
+        end
+        local prefLen = math.sqrt(prefX * prefX + prefZ * prefZ)
+        if prefLen < 0.1 then
+            prefX, prefZ = leaderG.dirx or 1, leaderG.dirz or 0
+            prefLen = math.sqrt(prefX * prefX + prefZ * prefZ)
+            if prefLen < 0.1 then
+                prefX, prefZ, prefLen = 1, 0, 1
+            end
+        end
+        prefX, prefZ = prefX / prefLen, prefZ / prefLen
+        local tanX, tanZ = -prefZ, prefX
+        local relX, relZ = curPos.X - cx, curPos.Z - cz
+        local relDist = math.sqrt(relX * relX + relZ * relZ)
+        local relDot = relDist > 0.1 and ((relX * prefX + relZ * prefZ) / relDist) or 0
+        local curBonus = (relDot > 0.5 and relDist >= 12 and relDist <= 70) and 120 or 30
+        consider(curPos.X, curPos.Y, curPos.Z, curBonus)
+        local function candAt(px, pz, bonus)
+            local gy = groundY(px, pz)
+            if gy then
+                consider(px, gy, pz, bonus)
+            end
+        end
+        candAt(cx + prefX * 30, cz + prefZ * 30, 40)
+        candAt(cx + prefX * 50, cz + prefZ * 50, 40)
+        candAt(cx + prefX * 35 + tanX * 15, cz + prefZ * 35 + tanZ * 15, 25)
+        candAt(cx + prefX * 35 - tanX * 15, cz + prefZ * 35 - tanZ * 15, 25)
+        candAt(cx + tanX * 35, cz + tanZ * 35, 10)
+        candAt(cx - tanX * 35, cz - tanZ * 35, 10)
+        -- Farthest front: anchored near the TREE on this lane's side (30-45 studs out).
+        -- While walking this is the front-most point on the lane path; once the group
+        -- stops at the ring it is exactly the behind-the-group spot, same place.
+        local anchorX, anchorZ = prefX, prefZ
+        if not atTree then
+            anchorX, anchorZ = -prefX, -prefZ
+        end
+        local anchorBonus = atTree and 40 or 200
+        candAt(treeX + anchorX * 30, treeZ + anchorZ * 30, anchorBonus)
+        candAt(treeX + anchorX * 45, treeZ + anchorZ * 45, anchorBonus - 20)
+        candAt(treeX + anchorX * 34 + tanX * 15, treeZ + anchorZ * 34 + tanZ * 15, anchorBonus - 50)
+        candAt(treeX + anchorX * 34 - tanX * 15, treeZ + anchorZ * 34 - tanZ * 15, anchorBonus - 50)
+        if not bestSpot then
+            candAt(cx - prefX * 30, cz - prefZ * 30, 0)
+            candAt(cx - tanX * 50, cz - tanZ * 50, 0)
+        end
+        if not bestSpot then
+            bestSpot = {pos = curPos, inRange = 0}
+        end
+        return {
+            pos = bestSpot.pos,
+            aim = Vector3.new(leaderG.x, leaderG.y, leaderG.z),
+            shot = chosen.shotN,
+            inRange = bestSpot.inRange,
+            leader = goblins[chosen.leader].model,
+            set = chosen.set,
+        }
     end
 
     local function ringOf(dist, rings)
@@ -9750,7 +10118,7 @@ do
                         if tree and (Vector3.new(p.X, 0, p.Z) - Vector3.new(tree.X, 0, tree.Z)).Magnitude <= XC.TreeNear then
                             w = XC.TreeWeight 
                         end
-                        list[#list + 1] = {x = p.X, y = p.Y, z = p.Z, w = w, model = model, hp = type(hp) == "number" and hp or nil}
+                        list[#list + 1] = {x = p.X, y = p.Y, z = p.Z, w = w, model = model, hp = type(hp) == "number" and hp or nil, fy = p.Y - part.Size.Y * 0.5}
                     end
                 end
             end
@@ -9780,53 +10148,107 @@ do
         return nil
     end
 
-    local function equipCane(character, humanoid)
-        
-        local cane = nil
-        do
-            local bestTier = -1
-            local function consider(t)
-                if t and t:IsA("Tool") then
-                    local ct = tonumber(t:GetAttribute("CaneTier")) or 1
-                    if ct > bestTier then
-                        bestTier = ct
-                        cane = t
-                    end
-                end
-            end
-            if character then
-                consider(character:FindFirstChild(XC.WeaponName))
-            end
-            local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-            if backpack then
-                for _, t in ipairs(backpack:GetChildren()) do
-                    if t.Name == XC.WeaponName then
-                        consider(t)
-                    end
-                end
-            end
+    function api.Events.Xmas.HeldTool(character)
+        local t = character and findHeldTool(character)
+        if t and t:GetAttribute("WP_Preview") == true then
+            return nil
         end
-        local tool, key, tier, label = cane, XC.WeaponName, 1, XC.WeaponName .. " V1"
-        if cane then 
-            local ct = tonumber(cane:GetAttribute("CaneTier")) or 1
-            if ct >= 3 then
-                tier, label = 3, XC.WeaponName .. " V3 (twirl+drones)"
-            elseif ct == 2 then
-                tier, label = 2, XC.WeaponName .. " V2 (orbit)"
-            end
-        end
+        return t
+    end
+
+    -- "gun" = shoot from range, "thrown" = throw from range, "melee" = swing in a box.
+    function api.Events.Xmas.WeaponKind(tool)
         if not tool then
-            for _, name in ipairs({"GoldenPan", "VIPPan", "DevPan", "GoldenSpatula", "Pan", "Spatula"}) do
-                local t = findToolAnywhere(name)
-                if t then tool, key, tier, label = t, name, 0, name .. " (no cane owned)"; break end
+            return "melee"
+        end
+        if tool:GetAttribute("GunsOut") == true then
+            return "gun"
+        end
+        if tool.Name == "SnowPistol" then
+            return "gun"
+        end
+        if tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 1) >= 3
+            and tool:GetAttribute("Transformed") == true then
+            return "gun"
+        end
+        local thrown = RW.config("ThrowWeaponConfig")[tool.Name]
+        if thrown and thrown.gunForm then
+            return "gun"
+        end
+        local info = RW.info(tool.Name)
+        if info.canThrow and not info.canSwing then
+            return "thrown"
+        end
+        return "melee"
+    end
+
+    function api.Events.Xmas.LabelFor(tool, tier)
+        if tool.Name == "CandyCane" then
+            if tier >= 3 then return "CandyCane V3 (twirl+drones)" end
+            if tier == 2 then return "CandyCane V2 (orbit)" end
+            return "CandyCane V1"
+        end
+        return tool.Name
+    end
+
+    -- Auto: adopt whatever is in hand, never equip anything. Choose: equip the picked weapon.
+    function api.Events.Xmas.ResolveWeapon(character, humanoid)
+        local tool, key = nil, nil
+        if XC.WeaponMode == "auto" then
+            tool = api.Events.Xmas.HeldTool(character)
+            if not tool then
+                return nil
+            end
+            key = tool.Name
+        else
+            local selected = XC.SelectedWeapon or XC.WeaponName
+            if selected == "CandyCane" then
+                local bestTier = -1
+                local function consider(t)
+                    if t and t:IsA("Tool") and t:GetAttribute("WP_Preview") ~= true then
+                        local ct = tonumber(t:GetAttribute("CaneTier")) or 1
+                        if ct > bestTier then
+                            bestTier = ct
+                            tool = t
+                        end
+                    end
+                end
+                if character then
+                    consider(character:FindFirstChild("CandyCane"))
+                end
+                local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+                if backpack then
+                    for _, t in ipairs(backpack:GetChildren()) do
+                        if t.Name == "CandyCane" then
+                            consider(t)
+                        end
+                    end
+                end
+                key = "CandyCane"
+                if not tool then
+                    for _, name in ipairs({"GoldenPan", "VIPPan", "DevPan", "GoldenSpatula", "Pan", "Spatula"}) do
+                        local t = findToolAnywhere(name)
+                        if t then tool, key = t, name; break end
+                    end
+                end
+            else
+                tool = equipToolByName(character, humanoid, selected)
+                key = selected
+            end
+            if not tool then
+                return nil
+            end
+            if tool.Parent ~= character then
+                humanoid:EquipTool(tool)
+                task.wait(0.4)
             end
         end
-        if not tool then return nil end
-        weaponKey, weaponTier, weaponLabel = key, tier, label
-        if tool.Parent ~= character then
-            humanoid:EquipTool(tool)
-            task.wait(0.4) 
+        local tier = 0
+        if tool.Name == "CandyCane" then
+            tier = tonumber(tool:GetAttribute("CaneTier")) or 1
         end
+        weaponKey, weaponTier, weaponLabel = key, tier, api.Events.Xmas.LabelFor(tool, tier)
+        stats.xmas.toolName = tool.Name
         return tool
     end
 
@@ -9899,8 +10321,9 @@ do
             if not (xmasRunning and run == xmasRun and not isStale()) then
                 return
             end
-            local accepted = false
+            local tookCount, total = 0, 0
             for model, hp in pairs(before) do
+                total += 1
                 local took = false
                 if not model:IsDescendantOf(Workspace) then
                     took = true
@@ -9911,14 +10334,16 @@ do
                     end
                 end
                 if took then
-                    accepted = true
+                    tookCount += 1
                 end
                 local ring = stats.xmas.rings[ringOfModel[model]]
                 if ring then
                     ringRecord(ring, took)
                 end
             end
-            onVerdict(run, accepted)
+            -- Majority, not any: one lucky HP drop out of 5 at high speed must not
+            -- fool the tuner into thinking a too-fast pace is being accepted.
+            onVerdict(run, total > 0 and tookCount * 2 >= total)
         end)
     end
 
@@ -9964,6 +10389,58 @@ do
             end
         end
         return list
+    end
+
+    -- Best aim point for one shot: goblin (lead-predicted) with the most neighbours
+    -- inside the splash radius. Returns aim Vector3, splash count.
+    function api.Events.Xmas.PickShotAim(goblins, pos, range, kind, toolName, onlySet)
+        local speed = 170
+        if kind == "thrown" then
+            local cfg = RW.config("ThrowWeaponConfig")[toolName]
+            speed = (cfg and tonumber(cfg.speed)) or 65
+        elseif kind == "gun" then
+            local thrownCfg = RW.config("ThrowWeaponConfig")
+            local cfg = thrownCfg[toolName] or thrownCfg["SnowPistol"]
+            speed = (cfg and tonumber(cfg.speed)) or 170
+        end
+        local preds = {}
+        for i = 1, #goblins do
+            local g = goblins[i]
+            if onlySet and not onlySet[g.model] then
+                continue
+            end
+            local dx, dy, dz = g.x - pos.X, g.y - pos.Y, g.z - pos.Z
+            local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if dist <= range then
+                local lead = 10 * (dist / speed)
+                preds[#preds + 1] = {x = g.x + (g.dirx or 0) * lead, y = g.y, z = g.z + (g.dirz or 0) * lead, fy = g.fy or (g.y - 2)}
+            end
+        end
+        local splashR = XC.SplashRadius or 7
+        local bestAim, bestN = nil, 0
+        for i = 1, #preds do
+            local c = preds[i]
+            local cnt = 0
+            for j = 1, #preds do
+                local o = preds[j]
+                local ex, ey, ez = o.x - c.x, o.y - c.y, o.z - c.z
+                if ex * ex + ey * ey + ez * ez <= splashR * splashR then
+                    cnt += 1
+                end
+            end
+            if cnt > bestN then
+                bestN = cnt
+                bestAim = c
+            end
+        end
+        if bestAim then
+            -- Cluster shots aim at the aim goblin's FEET: the ground impact splash
+            -- (radius 7) covers the group and lead error far better than a shot
+            -- threaded through body center height. Lone targets still aim center.
+            local aimY = bestN >= 2 and (bestAim.fy or bestAim.y) or bestAim.y
+            return Vector3.new(bestAim.x, aimY, bestAim.z), bestN
+        end
+        return nil, 0
     end
 
     function api.Events.Xmas.RingText()
@@ -10029,6 +10506,9 @@ do
         local followSince = 0
         local lastStepAt = os.clock()
         local planBest, planAt, planAdoptedAt = nil, 0, 0  
+        local planGunBest, planGunAt = nil, 0
+        local laneLeader, laneSince, laneSet = nil, 0, nil
+        local modeKey = nil
         local gobCache, gobCacheAt = {}, 0 
         local lastTwirlSent = 0          
         local lastFollowPos = setmetatable({}, {__mode = "k"}) 
@@ -10036,7 +10516,7 @@ do
         local function finishFight() 
             if haveLock then
                 local _, humanoid, root = getCharacterParts()
-                if humanoid then
+                if humanoid and XC.WeaponMode ~= "auto" then
                     pcall(function()
                         humanoid:UnequipTools()
                     end)
@@ -10132,15 +10612,44 @@ do
                 followTarget, followDir = nil, nil
                 followSince, lastStepAt = 0, os.clock()
                 planBest, planAt, planAdoptedAt, lastTwirlSent = nil, 0, 0, 0 
+                planGunBest, planGunAt, tool, modeKey = nil, 0, nil, nil
+                laneLeader, laneSince, laneSet = nil, 0, nil
                 gobCache, gobCacheAt = {}, 0 
                 if not active() then
                     break
                 end
             end
+            do
+                local key = XC.WeaponMode .. "|" .. tostring(XC.SelectedWeapon or XC.WeaponName)
+                if key ~= modeKey then
+                    modeKey = key
+                    tool = nil
+                    planBest, planGunBest = nil, nil
+                    nextSwing, nextShoot = 0, 0
+                end
+            end
+            if XC.WeaponMode == "auto" then
+                local held = api.Events.Xmas.HeldTool(character)
+                if held and held ~= tool then
+                    tool = held
+                    weaponKey = tool.Name
+                    weaponTier = tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 1) or 0
+                    weaponLabel = api.Events.Xmas.LabelFor(tool, weaponTier)
+                    S.toolName = tool.Name
+                    planBest, planGunBest = nil, nil
+                    nextSwing, nextShoot = 0, 0
+                elseif not held then
+                    tool = nil
+                end
+            end
             if not tool or tool.Parent ~= character then
-                tool = equipCane(character, humanoid)
+                tool = api.Events.Xmas.ResolveWeapon(character, humanoid)
                 if not tool then
-                    S.status = "no melee weapon in the Backpack"   
+                    if XC.WeaponMode == "auto" then
+                        S.status = "equip a weapon (Auto uses the weapon in your hand)"
+                    else
+                        S.status = tostring(XC.SelectedWeapon or XC.WeaponName) .. " not in the Backpack"
+                    end
                     task.wait(1)
                     continue
                 end
@@ -10150,21 +10659,28 @@ do
                 end
             end
 
-            if tool and tool.Name == XC.WeaponName then
+            local kind = api.Events.Xmas.WeaponKind(tool)
+            local ranged = XC.ShootV3 ~= false and (kind == "gun" or kind == "thrown")
+            if ranged then
+                S.path = kind
+            end
+            if tool.Name == "CandyCane" then
                 local ct = tonumber(tool:GetAttribute("CaneTier")) or weaponTier
                 if ct ~= weaponTier then
                     weaponTier = ct
-                    weaponLabel = (ct >= 3 and XC.WeaponName .. " V3 (twirl+drones)") or (ct == 2 and XC.WeaponName .. " V2 (orbit)") or (XC.WeaponName .. " V1")
+                    weaponLabel = api.Events.Xmas.LabelFor(tool, ct)
                 end
             end
-            
-            if tool and tool.Parent == character then
-                local twWindow = (weaponTier >= 3 and 3.15) or (weaponTier == 2 and 3.8) or 1.2
-                local twAgeLimit = weaponTier >= 2 and (twWindow - 0.5) or twWindow
-                local twGap = weaponTier >= 2 and 1 or 2
+
+            -- Twirl is OFF by default. The old code fired it every 1-2s whenever TwirlAt
+            -- was missing/flickered, re-triggering the transform animation non-stop even
+            -- though the cane was already twirled/transformed. When enabled it only fires
+            -- for a real cane, only on a real stale server timestamp, at most once per window.
+            if XC.Twirl and tool.Name == "CandyCane" and weaponTier >= 2 and tool.Parent == character then
+                local twWindow = weaponTier >= 3 and 3.15 or 3.8
                 local tw = tool:GetAttribute("TwirlAt")
-                if os.clock() - lastTwirlSent >= twGap
-                    and (type(tw) ~= "number" or Workspace:GetServerTimeNow() - tw > twAgeLimit) then
+                if type(tw) == "number" and Workspace:GetServerTimeNow() - tw > twWindow - 0.5
+                    and os.clock() - lastTwirlSent >= twWindow then
                     twirlRemote = twirlRemote or Remotes:FindFirstChild("CandyCaneTwirl")
                     if twirlRemote and pcall(function() twirlRemote:FireServer() end) then
                         lastTwirlSent = os.clock()
@@ -10183,36 +10699,62 @@ do
             end
             local cur = {x = root.Position.X, y = root.Position.Y, z = root.Position.Z, dx = curDirX, dz = curDirZ}
             
-            if not planBest or now - planAt >= 0.1 then
-                local cand, curScore, curCount = planSpot(goblins, cur, {mode = "game", maxAnchors = 60})
-                if cand and (not planBest or curCount <= 0 or cand.score >= curScore + 1 or now - planAdoptedAt >= 0.5) then
-                    planBest = cand
-                    planAdoptedAt = now
+            if ranged then
+                -- Roam lanes: TP to the best lane's shooting spot, shoot that lane's
+                -- group as it walks, rotate to the next lane on the lane timer or
+                -- immediately when another lane's shot count beats the current lane.
+                if now - planGunAt >= (XC.GunReplan or 0.5) then
+                    planGunAt = now
+                    local cand = api.Events.Xmas.PlanLaneSpot(goblins, root.Position, character, api.Events.Xmas.ShootRangeFor(kind), laneLeader, laneSince, now, XC.LaneRotateSeconds or 5, treeCenter(r))
+                    if cand then
+                        S.gunShot, S.gunInRange = cand.shot, cand.inRange
+                        if cand.leader ~= laneLeader then
+                            laneLeader, laneSince, laneSet = cand.leader, now, cand.set
+                        end
+                        if (cand.pos - root.Position).Magnitude > 4 then
+                            local aimP = cand.aim or cand.pos
+                            teleportTo(root, cand.pos, Vector3.new(aimP.X, cand.pos.Y, aimP.Z))
+                            local fd = Vector3.new(aimP.X - cand.pos.X, 0, aimP.Z - cand.pos.Z)
+                            if fd.Magnitude > 0.1 then
+                                followDir = fd.Unit
+                            end
+                            S.jumps += 1
+                            settleUntil = now + XC.SettleTime + stats.syncGuard.Extra()
+                        end
+                    end
                 end
-                planAt = now
-            end
-            local best = planBest
-            if best then
-                local faceDx, faceDz = best.dx, best.dz
-                followDir = Vector3.new(faceDx, 0, faceDz)
-                local stand = Vector3.new(best.px, best.py, best.pz)
-                local facePoint = Vector3.new(best.px + faceDx * 10, best.py, best.pz + faceDz * 10)
-                local delta = stand - root.Position
-                if delta.Magnitude > (XC.FollowTeleportDistance or 40) then
-                    teleportTo(root, stand, facePoint)
-                    S.jumps += 1 
-                    settleUntil = now + XC.SettleTime + stats.syncGuard.Extra() 
-                elseif delta.Magnitude > 0.05 then
-                    local stepLen = (XC.FollowSpeed or 60) * math.max(dt, 0.01)
-                    local newPos = delta.Magnitude <= stepLen and stand or root.Position + delta.Unit * stepLen
-                    root.CFrame = CFrame.lookAt(newPos, Vector3.new(facePoint.X, newPos.Y, facePoint.Z))
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    root.AssemblyAngularVelocity = Vector3.zero
+            else
+                if not planBest or now - planAt >= 0.1 then
+                    local cand, curScore, curCount = planSpot(goblins, cur, {mode = "game", maxAnchors = 60})
+                    if cand and (not planBest or curCount <= 0 or cand.score >= curScore + 1 or now - planAdoptedAt >= 0.5) then
+                        planBest = cand
+                        planAdoptedAt = now
+                    end
+                    planAt = now
+                end
+                local best = planBest
+                if best then
+                    local faceDx, faceDz = best.dx, best.dz
+                    followDir = Vector3.new(faceDx, 0, faceDz)
+                    local stand = Vector3.new(best.px, best.py, best.pz)
+                    local facePoint = Vector3.new(best.px + faceDx * 10, best.py, best.pz + faceDz * 10)
+                    local delta = stand - root.Position
+                    if delta.Magnitude > (XC.FollowTeleportDistance or 40) then
+                        teleportTo(root, stand, facePoint)
+                        S.jumps += 1 
+                        settleUntil = now + XC.SettleTime + stats.syncGuard.Extra() 
+                    elseif delta.Magnitude > 0.05 then
+                        local stepLen = (XC.FollowSpeed or 60) * math.max(dt, 0.01)
+                        local newPos = delta.Magnitude <= stepLen and stand or root.Position + delta.Unit * stepLen
+                        root.CFrame = CFrame.lookAt(newPos, Vector3.new(facePoint.X, newPos.Y, facePoint.Z))
+                        root.AssemblyLinearVelocity = Vector3.zero
+                        root.AssemblyAngularVelocity = Vector3.zero
+                    end
                 end
             end
 
             now = os.clock()
-            if now >= settleUntil and now >= nextSwing then
+            if not ranged and now >= settleUntil and now >= nextSwing then
                 local targets = pickTargets(goblins, root, S.swings)
                 S.boxNow = #targets
                 if #targets > S.maxBox then
@@ -10234,53 +10776,64 @@ do
                 end
             end
             
-            if XC.ShootV3 ~= false and weaponTier >= 3 and tool and tool.Parent == character
-                and tool:GetAttribute("GunsOut") == true and now >= nextShoot then
-                local preds = {}
-                for i = 1, #goblins do
-                    local g = goblins[i]
-                    local dx, dy, dz = g.x - root.Position.X, g.y - root.Position.Y, g.z - root.Position.Z
-                    local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-                    if dist <= (XC.ShootRange or 160) then
-                        local travel = dist / 170
-                        local lead = (g.dirx and 10 * travel) or 0
-                        preds[#preds + 1] = {x = g.x + (g.dirx or 0) * lead, y = g.y, z = g.z + (g.dirz or 0) * lead}
+            if ranged and tool.Parent == character and now >= nextShoot and now >= settleUntil then
+                local aim, bestN = api.Events.Xmas.PickShotAim(goblins, root.Position, api.Events.Xmas.ShootRangeFor(kind), kind, tool.Name, laneSet)
+                if aim then
+                    S.gunShot = bestN
+                    local flat = Vector3.new(aim.X - root.Position.X, 0, aim.Z - root.Position.Z)
+                    if flat.Magnitude > 0.5 then
+                        root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
                     end
-                end
-                local bestAim, bestN = nil, 0
-                local splashR = XC.SplashRadius or 7
-                for i = 1, #preds do
-                    local c = preds[i]
-                    local n = 0
-                    for j = 1, #preds do
-                        local o = preds[j]
-                        local ex, ey, ez = o.x - c.x, o.y - c.y, o.z - c.z
-                        if ex * ex + ey * ey + ez * ez <= splashR * splashR then
-                            n += 1
-                        end
+                    local cd = XC.ShootInterval or 0.45
+                    local twCfgAll = RW.config("ThrowWeaponConfig")
+                    local gunCfg = twCfgAll[tool.Name] or twCfgAll["SnowPistol"]
+                    if gunCfg and tonumber(gunCfg.cooldown) then
+                        cd = math.max(cd, tonumber(gunCfg.cooldown))
                     end
-                    if n > bestN then
-                        bestN = n
-                        bestAim = c
-                    end
-                end
-                if bestAim then
-                    nextShoot = now + (XC.ShootInterval or 0.45)
+                    nextShoot = now + cd
                     local hooked = installMouseHook()
+                    local readsBefore = aimState.reads
                     if hooked then
-                        aimState.point = Vector3.new(bestAim.x, bestAim.y, bestAim.z)
+                        aimState.point = aim
                     end
                     if pcall(function() tool:Activate() end) then
                         S.shots = (S.shots or 0) + 1
                     end
                     if hooked then
+                        -- Hold the spoofed aim point until the gun actually reads it
+                        -- (same pattern as Trident throws). Clearing it instantly made
+                        -- the gun fall back to the real mouse aim a frame later.
+                        local shotStart = os.clock()
+                        while xmasRunning and run == xmasRun and aimState.reads == readsBefore
+                            and os.clock() - shotStart < 0.35 do
+                            local na = api.Events.Xmas.PickShotAim(goblins, root.Position, api.Events.Xmas.ShootRangeFor(kind), kind, tool.Name, laneSet)
+                            if na then
+                                aimState.point = na
+                            end
+                            task.wait()
+                        end
                         aimState.point = nil
+                        if aimState.reads > readsBefore then
+                            S.aimed = (S.aimed or 0) + 1
+                            S._aimFails = 0
+                        else
+                            S._aimFails = (S._aimFails or 0) + 1
+                            if S._aimFails >= 3 then
+                                -- Hook flag claims installed but nothing reads it: force reinstall next shot.
+                                aimState.hooked = false
+                                S._aimFails = 0
+                            end
+                        end
                     end
                 end
             end
             if now - (S._statusAt or 0) >= 0.25 then   
                 S._statusAt = now
-                S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)   
+                if ranged then
+                    S.status = string.format("fighting (%s, %s): %d goblins, best shot hits %d, %d in range | shots %d aimed %d", weaponLabel, kind, S.alive, S.gunShot or 0, S.gunInRange or 0, S.shots or 0, S.aimed or 0)
+                else
+                    S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)   
+                end
             end
             task.wait(0.03)
         end
@@ -10290,6 +10843,45 @@ do
         end
         log(string.format("Events: protect the tree stopped. fights=%d swings=%d confirmed=%d rejected=%d jumps=%d", S.fights, S.swings,
             S.confirmed, S.rejected, S.jumps))
+    end
+
+    function api.Events.Xmas.ListWeapons()
+        local names, seen = {}, {}
+        local function scan(container)
+            if not container then
+                return
+            end
+            for _, tool in ipairs(container:GetChildren()) do
+                if tool:IsA("Tool") and tool:GetAttribute("WP_Preview") ~= true and not seen[tool.Name] then
+                    seen[tool.Name] = true
+                    names[#names + 1] = tool.Name
+                end
+            end
+        end
+        scan(LocalPlayer.Character)
+        scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+        table.sort(names)
+        return names
+    end
+
+    function api.Events.Xmas.GetWeaponMode()
+        return XC.WeaponMode == "choose" and tostring(XC.SelectedWeapon or XC.WeaponName) or "auto"
+    end
+
+    function api.Events.Xmas.SetWeaponMode(mode, name)
+        if mode == "auto" then
+            XC.WeaponMode = "auto"
+            log("Events: goblin weapon = Auto (weapon in hand)")
+            return true
+        end
+        if type(name) ~= "string" or name == "" then
+            return false
+        end
+        XC.WeaponMode = "choose"
+        XC.SelectedWeapon = name
+        XC.WeaponName = name
+        log("Events: goblin weapon = " .. name)
+        return true
     end
 
     function api.Events.Xmas.Start()
@@ -10352,6 +10944,59 @@ do
         results.radiusMode = single ~= nil and single.count == 1
         results.emptyList = (planSpot({}, nil, {})) == nil
 
+        local gunCluster = {}
+        for i = 1, 6 do
+            gunCluster[#gunCluster + 1] = {x = 300 + (i % 3) * 2, y = 4, z = 180 + (i % 2) * 2, w = 1}
+        end
+        local gunBest, gunCurScore, gunCurShot = api.Events.Xmas.PlanGunSpot(gunCluster, Vector3.new(0, 4, 0), nil, 160)
+        results.gunPlannerFindsSpot = gunBest ~= nil and gunBest.shot >= 5 and gunCurShot == 0 and gunBest.score > gunCurScore
+        local gunStay, gunStayScore, gunStayShot = api.Events.Xmas.PlanGunSpot(gunCluster, Vector3.new(300, 4, 180), nil, 160)
+        results.gunPlannerStaysWhenGood = gunStayShot >= 5 and gunStayScore >= gunBest.score - 60
+
+        local laneGob, laneLeaderA = {}, nil
+        for i = 1, 5 do
+            local mA = {}
+            if i == 1 then laneLeaderA = mA end
+            laneGob[#laneGob + 1] = {x = 100 + (i % 3) * 2, y = 4, z = 50 + (i % 2) * 2, w = 1, model = mA}
+        end
+        for i = 1, 5 do
+            laneGob[#laneGob + 1] = {x = -100 + (i % 3) * 2, y = 4, z = -50 + (i % 2) * 2, w = 1, model = {}}
+        end
+        local laneCand = api.Events.Xmas.PlanLaneSpot(laneGob, Vector3.new(0, 4, 0), nil, 160, nil, 0, 0, 5, Vector3.new(0, 4, 0))
+        results.lanePlannerFindsGroup = laneCand ~= nil and laneCand.shot >= 5 and laneCand.pos ~= nil
+        local laneCand2 = api.Events.Xmas.PlanLaneSpot(laneGob, Vector3.new(101, 4, 51), nil, 160, laneLeaderA, 0, 100, 5, Vector3.new(0, 4, 0))
+        results.lanePlannerRotates = laneCand2 ~= nil and laneCand2.leader ~= laneLeaderA
+        local laneFront = api.Events.Xmas.PlanLaneSpot(laneGob, Vector3.new(95, 4, 48), nil, 160, nil, 0, 0, 5, Vector3.new(0, 4, 0))
+        results.laneFrontWhileWalking = laneFront ~= nil and laneFront.pos.X < 102 and laneFront.pos.Z < 52
+        local ringGob = {}
+        for i = 1, 5 do
+            ringGob[#ringGob + 1] = {x = 16 + (i % 3) * 2, y = 4, z = (i % 2) * 2, w = 1, model = {}}
+        end
+        local laneBack = api.Events.Xmas.PlanLaneSpot(ringGob, Vector3.new(200, 4, 0), nil, 160, nil, 0, 0, 5, Vector3.new(0, 4, 0))
+        results.laneBackAtTree = laneBack ~= nil and laneBack.pos.X > 18
+        local laneTreeFront = api.Events.Xmas.PlanLaneSpot(laneGob, Vector3.new(200, 4, 200), nil, 160, nil, 0, 0, 5, Vector3.new(0, 4, 0))
+        results.laneTreeAnchoredFront = laneTreeFront ~= nil
+            and math.sqrt(laneTreeFront.pos.X ^ 2 + laneTreeFront.pos.Z ^ 2) <= 55
+        local threatGob, threatLeaderRing = {}, nil
+        for i = 1, 5 do
+            local mm = {}
+            if i == 1 then threatLeaderRing = mm end
+            threatGob[#threatGob + 1] = {x = 100 + (i % 3) * 2, y = 4, z = 50 + (i % 2) * 2, w = 1, model = i == 1 and laneLeaderA or mm}
+        end
+        for i = 1, 3 do
+            local mm = i == 1 and threatLeaderRing or {}
+            threatGob[#threatGob + 1] = {x = 16 + (i % 2) * 2, y = 4, z = (i % 2) * 2, w = 1, model = mm}
+        end
+        local threatCand = api.Events.Xmas.PlanLaneSpot(threatGob, Vector3.new(101, 4, 51), nil, 160, laneLeaderA, 98, 100, 5, Vector3.new(0, 4, 0))
+        results.laneThreatPriority = threatCand ~= nil and threatCand.leader == threatLeaderRing
+        local feetAim, feetN = api.Events.Xmas.PickShotAim(
+            {{x = 100, y = 10, z = 50, fy = 8, w = 1}, {x = 102, y = 10, z = 51, fy = 8, w = 1}, {x = 101, y = 10, z = 53, fy = 8, w = 1}},
+            Vector3.new(90, 10, 50), 160, "gun", "CandyCane")
+        results.feetAimForCluster = feetAim ~= nil and feetN >= 2 and feetAim.Y == 8
+        local soloAim = api.Events.Xmas.PickShotAim(
+            {{x = 100, y = 10, z = 50, fy = 8, w = 1}}, Vector3.new(90, 10, 50), 160, "gun", "CandyCane")
+        results.centerAimForSolo = soloAim ~= nil and soloAim.Y == 10
+
         local rings = {10, 20, 40}
         results.ringBands = ringOf(5, rings) == 1 and ringOf(10, rings) == 1 and ringOf(25, rings) == 3 and ringOf(500, rings) == 4
         local band = {n = 0, k = 0}
@@ -10398,7 +11043,12 @@ do
         end
         results.tunerReportsFailure = verdict == "failing"
         results.ok = results.boxInside and results.boxEdges and results.boxRotated and results.plannerFindsCluster
-            and results.plannerStaysWhenGood and results.radiusMode and results.emptyList and results.tunerFindsCooldown
+            and results.plannerStaysWhenGood and results.radiusMode and results.emptyList
+            and results.gunPlannerFindsSpot and results.gunPlannerStaysWhenGood
+            and results.lanePlannerFindsGroup and results.lanePlannerRotates
+            and results.laneFrontWhileWalking and results.laneBackAtTree and results.laneTreeAnchoredFront
+            and results.feetAimForCluster and results.centerAimForSolo and results.laneThreatPriority
+            and results.tunerFindsCooldown
             and results.tunerReportsFailure and results.ringBands and results.ringStates and results.ringCanReopen
         return results
     end
@@ -15383,6 +16033,37 @@ local function buildUi()
                     Value = methodMap[X.Method] or "Auto",
                     Callback = function(sel) if methodBack[sel] then X.Method = methodBack[sel]; resetTuner() end end,
                 })
+                sec:Dropdown({
+                    Title = "Goblin weapon",
+                    Desc = "Auto uses the weapon in your hand; choose one to equip it for goblins",
+                    Values = (function()
+                        local opts = {"Auto (weapon in hand)"}
+                        for _, n in ipairs(api.Events.Xmas.ListWeapons()) do opts[#opts + 1] = n end
+                        return opts
+                    end)(),
+                    Value = X.WeaponMode == "choose" and (X.SelectedWeapon or X.WeaponName) or "Auto (weapon in hand)",
+                    Callback = function(sel)
+                        if sel == "Auto (weapon in hand)" then
+                            api.Events.Xmas.SetWeaponMode("auto")
+                        elseif sel then
+                            api.Events.Xmas.SetWeaponMode("choose", sel)
+                        end
+                    end,
+                })
+                sec:Dropdown({
+                    Title = "Cane twirl (V2/V3)",
+                    Desc = "Off by default (fixes transform/twirl spam)",
+                    Values = {"On", "Off"},
+                    Value = X.Twirl and "On" or "Off",
+                    Callback = function(sel) X.Twirl = (sel == "On") end,
+                })
+                sec:Slider({
+                    Title = "Max goblins per shot",
+                    Desc = "Best shooting spot is scored up to this many hit at once",
+                    Value = {Min = 1, Max = 10, Default = X.MaxTargetsPerShot or 5},
+                    Step = 1,
+                    Callback = function(v) X.MaxTargetsPerShot = v end,
+                })
                 local regionMap = {learn = "Everywhere", game = "Game box", radius = "Radius*"}
                 local regionBack = {Everywhere = "learn", ["Game box"] = "game", ["Radius*"] = "radius"}
                 sec:Dropdown({
@@ -15893,6 +16574,28 @@ local function buildUi()
             X.Method = value
             api.Events.Xmas.ResetTuner()
         end)
+        makeDropdown(events, "Goblin weapon", function()
+            local opts = {"Auto (weapon in hand)"}
+            for _, n in ipairs(api.Events.Xmas.ListWeapons()) do opts[#opts + 1] = n end
+            return opts
+        end, function()
+            return X.WeaponMode == "choose" and (X.SelectedWeapon or X.WeaponName) or "Auto (weapon in hand)"
+        end, function(value)
+            if value == "Auto (weapon in hand)" then
+                api.Events.Xmas.SetWeaponMode("auto")
+            else
+                api.Events.Xmas.SetWeaponMode("choose", tostring(value))
+            end
+        end, "no weapons owned")
+        makeSegmented(events, "Cane twirl", {
+            {value = true, text = "On"},
+            {value = false, text = "Off"},
+        }, function() return X.Twirl == true end, function(value)
+            X.Twirl = value
+        end)
+        makeStepper(events, "Max goblins per shot", "best shooting spot is scored up to this many hit at once", function() return X.MaxTargetsPerShot or 5 end, function(v)
+            X.MaxTargetsPerShot = v
+        end, 1, 1, 10, "%.0f")
         makeSegmented(events, "Hit region", {
             {value = "learn", text = "Everywhere"},
             {value = "game", text = "Game box"},
