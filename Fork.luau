@@ -2309,6 +2309,27 @@ do
 		return list
 	end
 
+	-- v6.48: arc-trail step shared by the local and remote render loops (was copy-pasted in both): sample the limb's
+	-- position history every frame and spawn fading zap segments from its lagged position, so segments stream behind it
+	function FORK.arcTrailStep(e, dt, on, speed, col)
+		local part = e.part
+		if not (part and part.Parent) then return end
+		local now = os.clock()
+		local hist = e.hist
+		hist[#hist + 1] = { t = now, p = part.Position }
+		while hist[1] and hist[1].t < now - 0.3 do table.remove(hist, 1) end
+		e.zapT = (e.zapT or 0) - dt
+		if on and col and e.zapT <= 0 and #hist > 1 then
+			local lag = math.clamp(9 / math.max(speed, 1), 0.08, 0.25)
+			local oldp = hist[1].p
+			for hi = #hist, 1, -1 do if hist[hi].t <= now - lag then oldp = hist[hi].p break end end
+			if (part.Position - oldp).Magnitude > 1.5 then
+				FORK.zap(oldp, part.Position, col, 0.07 * (FK.TrailWidth or 1), FK.TrailLife or 0.16, 0)
+				e.zapT = 0.11
+			end
+		end
+	end
+
 	function FORK.makeTrails(ch) -- v6.2: R15 + R6 BlinkTrail ribbons + ambient & flight lightning emitters
 		local col = FORK.color(sailorTool())
 		S.forkCol = col -- v6.42: latch the fork's colour for the whole flight (unequipping it mid-air must not turn the FX blue)
@@ -3966,27 +3987,8 @@ do
 			local recolor = col ~= nil and col ~= S.trailCol
 			for _, e in ipairs(S.trails) do
 				local obj = e[1]
-				if obj:IsA("Trail") then
-					obj.Enabled = trailsOn
-					obj.Lifetime = math.clamp(14 / math.max(S.speedNow, 1), 0.22, FK.TrailLife or 0.5) -- constant-length ribbon (legacy entries only; fork flight uses arctrail below now)
-				elseif e.kind == "arctrail" then
-					local part = e.part -- v6.45: sample the limb every frame; spawn a fading zap segment from its lagged position to now, so the trail crackles behind the limb instead of ribboning
-					if part and part.Parent then
-						local now = os.clock()
-						local hist = e.hist
-						hist[#hist + 1] = { t = now, p = part.Position }
-						while hist[1] and hist[1].t < now - 0.3 do table.remove(hist, 1) end
-						e.zapT = (e.zapT or 0) - dt
-						if trailsOn and e.zapT <= 0 and #hist > 1 and col then
-							local lag = math.clamp(9 / math.max(S.speedNow, 1), 0.08, 0.25)
-							local oldp = hist[1].p
-							for hi = #hist, 1, -1 do if hist[hi].t <= now - lag then oldp = hist[hi].p break end end
-							if (part.Position - oldp).Magnitude > 1.5 then
-								FORK.zap(oldp, part.Position, col, 0.07 * (FK.TrailWidth or 1), FK.TrailLife or 0.16, 0)
-								e.zapT = 0.11
-							end
-						end
-					end
+				if e.kind == "arctrail" then
+					FORK.arcTrailStep(e, dt, trailsOn, S.speedNow, col)
 				elseif e.kind == "emitter" then
 					obj.Enabled = fxOn
 					if fxOn then
@@ -3996,7 +3998,7 @@ do
 				else
 					obj.Enabled = trailsOn
 				end
-				if recolor and (obj:IsA("Trail") or obj:IsA("ParticleEmitter")) then obj.Color = ColorSequence.new(col) end
+				if recolor and obj:IsA("ParticleEmitter") then obj.Color = ColorSequence.new(col) end
 			end
 			if recolor then S.trailCol = col end
 			if S.flying and S.forkFx then
@@ -5209,27 +5211,8 @@ do
 				for _, e in ipairs(r.trails or {}) do
 					local obj = e[1]
 					if obj.Parent then
-						if obj:IsA("Trail") then
-							obj.Enabled = trailsOn
-							obj.Lifetime = math.clamp(14 / math.max(sp, 1), 0.22, FK.TrailLife or 0.5) -- constant-length ribbon (legacy entries only)
-						elseif e.kind == "arctrail" then
-							local part = e.part -- v6.45: same arc-segment trail as the local flyer, from the remote limb's position history
-							if part and part.Parent then
-								local now = os.clock()
-								local hist = e.hist
-								hist[#hist + 1] = { t = now, p = part.Position }
-								while hist[1] and hist[1].t < now - 0.3 do table.remove(hist, 1) end
-								e.zapT = (e.zapT or 0) - dt
-								if trailsOn and e.zapT <= 0 and #hist > 1 and r.col then
-									local lag = math.clamp(9 / math.max(sp, 1), 0.08, 0.25)
-									local oldp = hist[1].p
-									for hi = #hist, 1, -1 do if hist[hi].t <= now - lag then oldp = hist[hi].p break end end
-									if (part.Position - oldp).Magnitude > 1.5 then
-										FORK.zap(oldp, part.Position, r.col, 0.07 * (FK.TrailWidth or 1), FK.TrailLife or 0.16, 0)
-										e.zapT = 0.11
-									end
-								end
-							end
+						if e.kind == "arctrail" then
+							FORK.arcTrailStep(e, dt, trailsOn, sp, r.col)
 						elseif e.kind == "emitter" then
 							obj.Enabled = true
 							obj.Rate = lerpn(e.hoverRate, e.flightRate, speedFrac) * (FK.FxIntensity or 1)
