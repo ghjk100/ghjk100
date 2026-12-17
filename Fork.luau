@@ -999,12 +999,14 @@ do
 	}
 	flight.Config = FK
 	FK.Glow = GLOW -- v6.31: live knobs: Match, Strength, RefColor, AuraLightScale, AuraRangeScale
-	FK.FxIntensity = 1.0 -- v6.14: multiplier on emitter rates and bolt frequency in Lightning Fork flight (1 = the v6.13 amount, uncalibrated by eye: raise for more)
-	FK.ZapBudget = 420 -- v6.14: max live bolt parts at once (each bolt is up to 33 parts); extra bolts are skipped while over it
-	FK.TrailWidth = 1.6 -- v6.14: BlinkTrail width scale
-	FK.TrailLife = 0.8 -- v6.14: BlinkTrail lifetime in seconds
+	FK.FxIntensity = 1.0 -- v6.43: multiplier on emitter rates and bolt frequency in Lightning Fork flight
+	FK.ZapBudget = 560 -- v6.46: max live bolt parts at once (body electricity denser again); extra bolts are skipped while over it
+	FK.TrailWidth = 1.0 -- v6.45: arc-trail bolt thickness multiplier (flight trails are zap arc segments trailing the limbs now, not ribbons; was the ribbon peak width scale)
+	FK.TrailLife = 0.16 -- v6.45: arc-trail segment lifetime in seconds (was the ribbon lifetime cap)
 	FK.AuraLight = true -- v6.14: pulsing PointLight on the root while the fork flies
-	FK.GroundArcs = true -- v6.14: bolts from the body down to the ground below
+	FK.GroundArcs = true -- v6.14: bolts from the body down to the ground below (v6.44: restored at ALL altitudes, always reaching the ground, original rate -- polished shape, not gated)
+	FK.GroundVolley = 3 -- v6.46: MAX bolts per ground-arc volley -- each volley rolls a random count 1..this, fanning out to spread landing points below (1 = always a single bolt)
+	FK.FlightBoltLife = 0.18 -- v6.43: lifetime of the ambient flight bolts (was 0.26-0.32, read as lingering scratches)
 	FK.Sfx = true -- v6.17: electricity sounds in Lightning Fork flight (false = silent)
 	FK.SfxVolume = 0.55 -- v6.28: master volume of the flight/transform sounds (was 2: too loud)
 	FK.SfxMax = 8 -- v6.28: most flight sounds playing at once, all flyers together (was 14)
@@ -1215,26 +1217,45 @@ do
 	end
 
 	local function ring(cf, grow)
-		local p = Instance.new("Part")
-		p.Shape = Enum.PartType.Cylinder
-		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
-		p.Material = Enum.Material.Neon
-		p.Color = S.ringCol or Color3.fromRGB(255, 214, 240)
-		p.Transparency = 0.48
-		p.Size = Vector3.new(0.16, 2, 2)
-		p.CFrame = cf
-		p.Parent = ensureFolder()
-		TweenService:Create(p, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(0.16, grow, grow), Transparency = 1,
-		}):Play()
-		Debris:AddItem(p, 0.75)
+		-- v6.44: broken electric arc-circle (was a growing Neon cylinder disc, which read as a solid hula-hoop). Same cf/grow
+		-- semantics for every caller: cf orients the circle (its Y/Z plane), grow is the final radius. FORK.fxUpdate spawns
+		-- flickering zap segments along the expanding front; segments linger as embers behind it. No per-ring tweens/connections.
+		FORK.rings = FORK.rings or {}
+		if #FORK.rings >= 14 then table.remove(FORK.rings, 1) end
+		FORK.rings[#FORK.rings + 1] = { cf = cf, grow = grow, col = S.ringCol or Color3.fromRGB(255, 214, 240), t0 = os.clock(), dur = 0.6, nextSpawn = 0 }
 	end
 
 	-- ---------- lightning (Lightning Fork flight) ----------
 	FORK.fade = {}
+	FORK.rings = {} -- v6.44: active arc-circle rings, driven by fxUpdate below
 	function FORK.fxUpdate() -- v6.14: one shared fader for every bolt part (flicker, then fade out), instead of a Tween per part
 		local list = FORK.fade
 		local now = os.clock()
+		do -- v6.44: arc-circle rings -- expanding front spawns short zap segments (~60% coverage, thin, flickering); each segment lingers as an ember behind the front, then fades via the normal bolt fader
+			local rings = FORK.rings
+			if rings then
+				for ri = #rings, 1, -1 do
+					local r = rings[ri]
+					local x = (now - r.t0) / r.dur
+					if x >= 1 then
+						rings[ri] = rings[#rings] rings[#rings] = nil
+					elseif now >= r.nextSpawn then
+						r.nextSpawn = now + 0.075
+						local rad = 1 + (r.grow - 1) * (1 - (1 - x) * (1 - x)) -- Quad Out, like the old disc tween
+						local origin, upv, backv = r.cf.Position, r.cf.UpVector, r.cf.BackVector
+						local function pt(a, rr) return origin + upv * (math.cos(a) * rr) + backv * (math.sin(a) * rr) end
+						local n = math.clamp(math.floor((2 * PI * rad / 4) * 0.6 + 0.5), 1, 5)
+						local ember = math.clamp(r.grow * 0.016, 0.26, 0.5)
+						for _ = 1, n do
+							local a0 = math.random() * PI * 2
+							local span = math.min((3 + math.random() * 2.5) / math.max(rad, 1), 1.2)
+							local rr = rad * (0.92 + math.random() * 0.16)
+							FORK.zap(pt(a0, rr), pt(a0 + span, rr * (0.94 + math.random() * 0.12)), r.col, math.clamp(0.07 + rad * 0.004, 0.08, 0.15), ember * (0.8 + math.random() * 0.5), 0)
+						end
+					end
+				end
+			end
+		end
 		local i = 1
 		while i <= #list do
 			local f = list[i]
@@ -1245,8 +1266,8 @@ do
 				list[i] = list[#list]
 				list[#list] = nil
 			else
-				local tr = f.a + (1 - f.a) * x * x
-				if x < 0.55 and math.random() < 0.18 then tr = math.min(tr + 0.35, 1) end
+				local tr = f.a + (1 - f.a) * (x ^ 1.4) -- v6.43: smoother decay (was x*x + a 35% random pop, which read as blocky flicker)
+				if x < 0.35 and math.random() < 0.08 then tr = math.min(tr + 0.2, 1) end
 				p.Transparency = tr
 				i += 1
 			end
@@ -1257,18 +1278,32 @@ do
 		local dir = b - a
 		local len = dir.Magnitude
 		if len < 0.5 or typeof(col) ~= "Color3" then return end
-		if #FORK.fade > (FK.ZapBudget or 420) then return end
+		if #FORK.fade > (FK.ZapBudget or 560) then return end
 		local u = dir.Unit
 		local up = math.abs(u.Y) > 0.95 and Vector3.xAxis or Vector3.yAxis
 		local side = u:Cross(up).Unit
 		local side2 = u:Cross(side).Unit
-		local segs = math.clamp(math.floor(len / 1.8), 4, 11)
 		local fold = ensureFolder()
 		local t0 = os.clock()
 		local white = col:Lerp(Color3.new(1, 1, 1), 0.85)
-		local glow = thick >= 0.14
-		local prev = a
+		local glow = thick >= 0.2 -- v6.45: glow layer only on heavy bolts (sky strikes); volley/ambient bolts stay 2-layer so many-at-once stays cheap
+		-- v6.43: bolt shape by midpoint displacement (each round splits every segment and offsets the middle by half the
+		-- previous amount) instead of an independent random offset per segment, which made a sawtooth of chunky boxes
+		local targetSegs = len <= 16 and math.clamp(math.floor(len / 1.1), 4, 14) or math.clamp(math.floor(len / 5), 12, 20) -- v6.45: long bolts get more segments than short ones but capped at 20, so a volley of altitude bolts stays affordable
+		local pts = { a, b }
+		local disp = math.min(len * 0.15, 10) -- v6.44: sub-linear wander cap, so a 150-stud bolt stays taut instead of bowing out by tens of studs
+		while #pts - 1 < targetSegs do
+			local np = { pts[1] }
+			for i = 1, #pts - 1 do
+				local mid = (pts[i] + pts[i + 1]) / 2 + side * (math.random() - 0.5) * disp + side2 * (math.random() - 0.5) * disp
+				np[#np + 1] = mid
+				np[#np + 1] = pts[i + 1]
+			end
+			pts = np
+			disp *= 0.5
+		end
 		local joints = {}
+		for i = 3, #pts - 2 do joints[#joints + 1] = pts[i] end
 		local function add(size, color, alpha, cf)
 			local seg = Instance.new("Part")
 			seg.Anchored, seg.CanCollide, seg.CanQuery, seg.CanTouch, seg.CastShadow = true, false, false, false, false
@@ -1280,30 +1315,24 @@ do
 			seg.Parent = fold
 			FORK.fade[#FORK.fade + 1] = { p = seg, t0 = t0, life = life, a = alpha }
 		end
-		for i = 1, segs do
-			local t = i / segs
-			local p = a + dir * t
-			if i < segs then
-				local j = len * 0.2 * math.sin(t * PI) -- the jitter dies out at both ends, so the bolt stays attached to its start and end
-				p += side * (math.random() - 0.5) * j + side2 * (math.random() - 0.5) * j
-				joints[#joints + 1] = p
-			end
+		for i = 2, #pts do
+			local p, prev = pts[i], pts[i - 1]
+			local t = math.clamp((i - 1.5) / (#pts - 1), 0, 1)
 			local l = (p - prev).Magnitude
 			if l > 0.05 then
 				local cf = CFrame.lookAt((prev + p) / 2, p)
-				local th = thick * (0.55 + 0.45 * math.sin(t * PI))
-				local sl = l + th * 0.6 -- a little overlap so joints do not show gaps
-				if glow then add(Vector3.new(th * 2.8, th * 2.8, sl), col, 0.72, cf) end
-				add(Vector3.new(th, th, sl), col, 0.05, cf)
-				add(Vector3.new(th * 0.4, th * 0.4, sl), white, 0, cf)
+				local th = thick * (0.4 + 0.6 * math.sin(t * PI)) -- tapered at both ends
+				local sl = l + th * 0.9 -- overlap so joints do not show gaps
+				if glow then add(Vector3.new(th * 2.0, th * 2.0, sl), col, 0.82, cf) end
+				add(Vector3.new(th, th, sl), col, 0.12, cf)
+				add(Vector3.new(th * 0.35, th * 0.35, sl), white, 0, cf)
 			end
-			prev = p
 		end
 		if branches and branches > 0 and #joints > 0 then
 			for _ = 1, branches do
 				local jp = joints[math.random(1, #joints)]
-				local off = (u * 0.4 + side * (math.random() - 0.5) * 1.4 + side2 * (math.random() - 0.5) * 1.4).Unit
-				FORK.zap(jp, jp + off * (len * (0.35 + math.random() * 0.25)), col, thick * 0.65, life * 0.8, 0)
+				local off = (u * (0.7 + math.random() * 0.6) + side * (math.random() - 0.5) * 2 + side2 * (math.random() - 0.5) * 2).Unit -- v6.43: forks point away along the bolt, short (was 35-60% of the bolt, crossed back over it)
+				FORK.zap(jp, jp + off * (len * (0.16 + math.random() * 0.14)), col, thick * 0.5, life * 0.7, 0)
 			end
 		end
 	end
@@ -2013,40 +2042,87 @@ do
 		FORK.sfx(root, "zap", isHover and 0.3 or (0.4 + 0.5 * speedFrac), (isHover and 2.2 or (1.7 + 0.7 * speedFrac)) * (0.9 + 0.2 * math.random()), 0.28)
 	end
 
-	function FORK.zapStepFor(T, root, dt, col, speedFrac, isHover) -- forked bolts behind the body, lightning wings off the shoulders, crackle around the body while hovering
+	function FORK.zapStepFor(T, root, dt, col, speedFrac, isHover) -- v6.47: body electricity with coherent MOVEMENT -- rotating sweeper arcs, limb-jump arcs following the animation, waving trailing bolts, and a surge rhythm (calm builds, then a burst; synced to the aura light via T.surgeEnv). Denser than v6.46 on every axis
+		T.elecA = (T.elecA or math.random() * PI * 2) + dt * (3.4 + 3.2 * (speedFrac or 0)) -- continuous rotation phase, advances every frame (before the spawn gate)
+		T.surgeT = (T.surgeT or math.random() * 1.7) + dt
+		local surgeCyc = T.surgeT % 1.7
+		local surgeOn = surgeCyc < 0.55
+		local env = surgeOn and math.sin((surgeCyc / 0.55) * PI) or 0 -- smooth burst envelope, 0 at the edges, 1 mid-surge
+		T.surgeEnv = env
 		T.zapT = (T.zapT or 0) + dt
 		local I = FK.FxIntensity or 1
-		local rate = (isHover and 6 or (T.trick and 30 or (9 + 11 * (speedFrac or 0)))) * I
+		local life = FK.FlightBoltLife or 0.18
+		local rate = (isHover and 7 or (T.trick and 24 or (9 + 9 * (speedFrac or 0) + ((T.boost or 0) > 0.2 and 4 or 0)))) * I * (surgeOn and 1.9 or 0.75) -- the surge rhythm: quiet spells, then bursts
 		if T.zapT < 1 / rate then return end
 		FORK.sfxTick(T, root, speedFrac, isHover)
 		T.zapT = 0
 		local function r() return (math.random() - 0.5) * 2 end
 		local pos = root.Position
+		local pulse = 1 + 0.45 * env
+		local function limbPos(names)
+			local ch = root.Parent
+			if not ch then return nil end
+			for _, n in ipairs(names) do local p = ch:FindFirstChild(n) if p and p:IsA("BasePart") then return p.Position end end
+			return nil
+		end
+		local function jumpArc() -- v6.47: electricity jumping from the fork hand to another limb/torso -- endpoints ride the animation, so the arc stretches and dances instead of sitting in space
+			local hp = limbPos({ "RightHand", "Right Arm" })
+			if not hp then return end
+			local targets = { { "LeftHand", "Left Arm" }, { "RightFoot", "Right Leg" }, { "LeftFoot", "Left Leg" }, { "UpperTorso", "Torso" } }
+			local tp = limbPos(targets[math.random(1, #targets)])
+			if tp and (hp - tp).Magnitude > 1.5 then FORK.zap(hp, tp, col, 0.08 * pulse, life, math.random() < 0.4 and 1 or 0) end
+		end
+		local function sweepers(rightv, backv) -- v6.47: two arcs rotating around the body at elecA and elecA+PI, endpoints breathing in/out -- a continuous sweeping motion, not random re-rolls
+			for k = 0, 1 do
+				local ang = T.elecA + k * PI
+				local dirv = rightv * math.cos(ang) + backv * math.sin(ang)
+				local a = pos + dirv * 1.0 + Vector3.new(0, 0.4 + 0.5 * math.sin(T.elecA * 2 + k * 2), 0)
+				local b = a + dirv * (2.4 + 1.3 * math.sin(T.elecA * 3 + k * 2.1)) + backv * 1.2 + Vector3.new(0, math.sin(T.elecA * 1.7 + k) * 0.8, 0)
+				FORK.zap(a, b, col, 0.075 * pulse, life * 0.9, 0)
+			end
+		end
 		if isHover then
-			for _ = 1, 2 do
+			for _ = 1, 3 do
 				local d1 = Vector3.new(r(), r(), r())
 				d1 = d1.Magnitude < 0.05 and Vector3.yAxis or d1.Unit
-				local d2 = Vector3.new(r(), r(), r())
-				d2 = d2.Magnitude < 0.05 and Vector3.xAxis or d2.Unit
-				FORK.zap(pos + d1 * (1.2 + math.random() * 1.2), pos + d2 * (3.5 + math.random() * 3.0), col, 0.13, 0.26, 1)
+				local a = pos + d1 * (0.8 + math.random() * 0.5)
+				local b = a + d1 * (2.2 + math.random() * 1.6) + Vector3.new(r(), r(), r()) * 0.7
+				FORK.zap(a, b, col, 0.085 * pulse, life, math.random() < 0.25 and 1 or 0)
 			end
+			local hv = T.heading or root.CFrame.LookVector
+			local hf = Vector3.new(hv.X, 0, hv.Z)
+			if hf.Magnitude > 0.05 then
+				hf = hf.Unit
+				local hr = hf:Cross(Vector3.yAxis)
+				if hr.Magnitude > 0.05 then sweepers(hr.Unit, -hf) end
+			end
+			if math.random() < (surgeOn and 0.75 or 0.35) then jumpArc() end
 			return
 		end
 		local v = T.vel
 		local fwd = v.Magnitude > 2 and v.Unit or (T.heading or root.CFrame.LookVector)
 		local back = -fwd
-		local a = pos + back * (0.8 + math.random() * 2) + Vector3.new(r(), r(), r()) * 1.8
-		local b = a + back * (5.5 + math.random() * 8) + Vector3.new(r(), r(), r()) * 1.8
-		FORK.zap(a, b, col, 0.16, 0.32, ((T.boost or 0) > 0.2 or T.trick) and 2 or 1)
 		local right = fwd:Cross(Vector3.yAxis)
-		if right.Magnitude > 0.05 then
-			right = right.Unit
-			for _, sg in ipairs({ 1, -1 }) do
-				local a2 = pos + right * sg * 1.1 + Vector3.new(0, 0.3 + math.random() * 0.6, 0)
-				local b2 = a2 + right * sg * (3 + math.random() * 3.5) + back * (2 + math.random() * 4) + Vector3.new(0, r() * 1.4, 0)
-				FORK.zap(a2, b2, col, 0.12, 0.26, 1)
-			end
+		local hasRight = right.Magnitude > 0.05
+		if hasRight then right = right.Unit end
+		local wave = math.sin(T.elecA * 1.3) -- v6.47: trailing bolts wave coherently side to side instead of teleporting randomly each tick
+		local a = pos + back * (0.6 + math.random() * 0.8) + Vector3.new(r(), r() * 0.6, r()) * 0.7 + (hasRight and right * (wave * 0.9) or Vector3.zero)
+		local b = a + back * (3.5 + math.random() * 4) + Vector3.new(r(), r(), r()) * 1.6
+		FORK.zap(a, b, col, 0.105 * pulse, life, ((T.boost or 0) > 0.2 or T.trick or math.random() < 0.35) and 1 or 0)
+		if hasRight then
+			sweepers(right, back)
+			local sg = math.random() < 0.5 and 1 or -1
+			local a3 = pos + right * (sg * (1.3 + math.random() * 1.1) + wave * 0.5) + back * (0.4 + math.random() * 0.8) + Vector3.new(0, r() * 0.7, 0) -- trailing bolt, right side (waving)
+			local b3 = a3 + back * (3 + math.random() * 3.5) + Vector3.new(r(), r(), r()) * 1.4
+			FORK.zap(a3, b3, col, 0.08 * pulse, life * 0.9, 0)
+			local a4 = pos + right * (-sg * (1.3 + math.random() * 1.1) + wave * 0.5) + back * (0.4 + math.random() * 0.8) + Vector3.new(0, r() * 0.7, 0) -- trailing bolt, left side (waving in phase)
+			local b4 = a4 + back * (3 + math.random() * 3.5) + Vector3.new(r(), r(), r()) * 1.4
+			FORK.zap(a4, b4, col, 0.065 * pulse, life * 0.85, 0)
+			local a2 = pos + right * sg * 1.1 + Vector3.new(0, 0.3 + math.random() * 0.6, 0) -- shoulder arc, same random side per tick
+			local b2 = a2 + right * sg * (2 + math.random() * 2) + back * (1.5 + math.random() * 2.5) + Vector3.new(0, r() * 0.8, 0)
+			FORK.zap(a2, b2, col, 0.085 * pulse, life * 0.9, 0)
 		end
+		if math.random() < (surgeOn and 0.8 or 0.4) then jumpArc() end
 	end
 
 	function FORK.zapStep(dt, col, speedFrac, isHover) -- the local player
@@ -2067,11 +2143,14 @@ do
 				A.light = l
 			end
 		end
-		local flick = 0.6 + 0.4 * math.random()
+		A.flickT = (A.flickT or 0) - dt -- v6.43: smoothed electric hum (a fresh random every frame was a 60Hz strobe)
+		if A.flickT <= 0 then A.flickT = 0.07 + math.random() * 0.08 A.flickGoal = 0.75 + math.random() * 0.45 end
+		A.flick = (A.flick or 1) + ((A.flickGoal or 1) - (A.flick or 1)) * (1 - math.exp(-22 * dt))
+		local flick = A.flick
 		if A.light and A.light.Parent then
 			A.light.Color = col
-			A.light.Range = (14 + 10 * speedFrac) * GLOW.AuraRangeScale
-			A.light.Brightness = (hovering and 2 or (3.5 + 3 * speedFrac)) * flick * 1.6 * GLOW.AuraLightScale
+			A.light.Range = (11 + 8 * speedFrac) * GLOW.AuraRangeScale
+			A.light.Brightness = (hovering and 2 or (3.5 + 3 * speedFrac)) * flick * (1 + 0.7 * (T.surgeEnv or 0)) * GLOW.AuraLightScale -- v6.47: the light surges with the body-electricity burst rhythm (zapStepFor sets T.surgeEnv just before this runs)
 		end
 		local lid = FORK.sfxAsset() or (FK.SfxIds or {}).Loop -- v6.18: looping aura under the flyer, louder with speed
 		if lid and FK.Sfx ~= false then
@@ -2100,17 +2179,36 @@ do
 		A.prevBoost = boost
 		if FK.GroundArcs ~= false then
 			A.groundT += dt
-			local iv = hovering and 0.7 or math.max(0.18, 0.4 - 0.2 * speedFrac)
+			local iv = hovering and 0.9 or math.max(0.26, 0.52 - 0.26 * speedFrac) -- v6.46: volley interval for a random 1-3 bolt count (average 2)
 			if A.groundT >= iv then
 				A.groundT = 0
 				A.rp = A.rp or RaycastParams.new()
 				A.rp.FilterType = Enum.RaycastFilterType.Exclude
 				A.rp.FilterDescendantsInstances = { ch, ensureFolder() }
-				local hit = Workspace:Raycast(root.Position, Vector3.new(0, -70, 0), A.rp)
+				local hit = Workspace:Raycast(root.Position, Vector3.new(0, -2000, 0), A.rp) -- v6.44: always reaches the ground, whatever the altitude (was capped at 70 studs)
 				if hit then
-					FORK.zap(root.Position - Vector3.new(0, 1.5, 0), hit.Position + Vector3.new(0, 0.1, 0), col, 0.2, 0.28, 2)
-					FORK.sfx(root, "zap", 0.45, 2.0 * (0.9 + 0.2 * math.random()), 0.3)
-					FORK.colRing(CFrame.new(hit.Position + Vector3.new(0, 0.15, 0)) * CFrame.Angles(0, 0, PI / 2), 5 + 4 * speedFrac, col)
+					local alt = (root.Position - hit.Position).Magnitude
+					local center = hit.Position
+					local spreadR = math.clamp(alt * 0.16, 3.5, 24) -- v6.45: landing points fan out wider the higher you are
+					local n = math.random(1, math.max(1, math.floor(FK.GroundVolley or 3))) -- v6.46: random volley size, sometimes 1, sometimes 2, sometimes 3 (was a fixed fan)
+					local baseThick = math.min(0.14 + alt * 0.0009, 0.24)
+					local phase = math.random() * PI * 2
+					for i = 1, n do
+						local ang = phase + (i - 1) * (PI * 2 / n) + (math.random() - 0.5) * 0.9
+						local dirv = Vector3.new(math.cos(ang), 0, math.sin(ang))
+						local top = root.Position + dirv * (0.6 + math.random() * 0.8) + Vector3.new(0, -(1.2 + math.random() * 0.8), 0)
+						local land = center + dirv * (spreadR * (0.35 + math.random() * 0.65)) + Vector3.new(0, 0.1, 0)
+						local th = baseThick * (i == 1 and 1 or 0.8)
+						FORK.zap(top, land, col, th, 0.24, 0)
+						if i == 1 or i == 3 then -- v6.45: impact forks on two of the bolts, splitting just above their landing points
+							local fa = top:Lerp(land, 0.84) + Vector3.new((math.random() - 0.5) * 1.2, 0, (math.random() - 0.5) * 1.2)
+							local fang = math.random() * PI * 2
+							local foff = Vector3.new(math.cos(fang), 0, math.sin(fang)) * (2 + math.random() * 3)
+							FORK.zap(fa, land + foff, col, th * 0.55, 0.17, 0)
+						end
+					end
+					FORK.sfx(root, "zap", 0.5, 2.0 * (0.9 + 0.2 * math.random()), 0.3)
+					FORK.colRing(CFrame.new(center + Vector3.new(0, 0.15, 0)) * CFrame.Angles(0, 0, PI / 2), 5 + 3 * speedFrac + spreadR * 0.3, col)
 				end
 			end
 		end
@@ -2139,38 +2237,22 @@ do
 		prefix = prefix or "WP_Flight"
 		local list = {}
 		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
-		local srcTrail = fx and fx:FindFirstChild("BlinkTrail")
-		local height = (srcTrail and srcTrail:GetAttribute("Height")) or 0.7
+		-- v6.45: flight trails are electric ARC SEGMENTS trailing the hands/feet (spawned from limb position history in
+		-- renderStep/updateRemoteFx), replacing the BlinkTrail ribbons (v6.43 tapered them, but a ribbon streak texture on
+		-- four swinging limbs still read as solid scarves). Entries keep the disposable shape destroyTrails expects (an
+		-- Attachment to destroy); the limb itself is only referenced via the e.part hash field, never destroyed.
 		local limbDefs = {
-			{ "RightHand", 0 }, { "LeftHand", 0 }, { "RightFoot", 0 }, { "LeftFoot", 0 }, { "UpperTorso", 0 },
-			{ "Right Arm", -0.65 }, { "Left Arm", -0.65 }, { "Right Leg", -0.65 }, { "Left Leg", -0.65 }, { "Torso", 0 },
+			{ "RightHand", 0 }, { "LeftHand", 0 }, { "RightFoot", 0 }, { "LeftFoot", 0 },
+			{ "Right Arm", -0.65 }, { "Left Arm", -0.65 }, { "Right Leg", -0.65 }, { "Left Leg", -0.65 },
 		}
 		for _, def in ipairs(limbDefs) do
 			local part = ch:FindFirstChild(def[1])
 			if part and part:IsA("BasePart") then
-				local yOff = def[2]
-				local a0 = Instance.new("Attachment")
-				a0.Name = prefix .. "Trail0"
-				a0.Position = Vector3.new(0, yOff + height / 2, 0)
-				a0.Parent = part
-				local a1 = Instance.new("Attachment")
-				a1.Name = prefix .. "Trail1"
-				a1.Position = Vector3.new(0, yOff - height / 2, 0)
-				a1.Parent = part
-				local tr = (srcTrail and srcTrail:IsA("Trail")) and srcTrail:Clone() or Instance.new("Trail")
-				tr.Name = prefix .. "LightningTrail"
-				tr.Attachment0, tr.Attachment1 = a0, a1
-				tr.Color = ColorSequence.new(col)
-				if not srcTrail then tr.LightEmission = 1 end -- v6.30: a trail cloned from the game keeps its own glow
-				tr.MinLength = 0.05
-				tr.Lifetime = FK.TrailLife or 0.8
-				tr.WidthScale = NumberSequence.new(FK.TrailWidth or 1.6)
-				if not srcTrail then
-					tr.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.05), NumberSequenceKeypoint.new(0.7, 0.4), NumberSequenceKeypoint.new(1, 1) })
-				end
-				tr.Enabled = false
-				tr.Parent = part
-				list[#list + 1] = { tr, a0, a1, kind = "trail" }
+				local att = Instance.new("Attachment")
+				att.Name = prefix .. "ArcTrail"
+				att.Position = Vector3.new(0, def[2], 0)
+				att.Parent = part
+				list[#list + 1] = { att, kind = "arctrail", part = part, hist = {}, zapT = math.random() * 0.1 }
 			end
 		end
 		local function addEmitter(part, src, name, hoverRate, flightRate, sizeScale)
@@ -2192,21 +2274,21 @@ do
 		local rHand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
 		local lHand = ch:FindFirstChild("LeftHand") or ch:FindFirstChild("Left Arm")
 		if fx then
-			if root then
-				addEmitter(root, fx:FindFirstChild("BlinkArc"), "BlinkArc", 5, 18, 0.75)
-				addEmitter(root, fx:FindFirstChild("BlinkSpark"), "BlinkSpark", 4, 14, 0.75)
+			if root then -- v6.43: rates roughly halved -- these are burst emitters (blink/strike) run continuously, so at full rate they were particle soup over the bolts/trails
+				addEmitter(root, fx:FindFirstChild("BlinkArc"), "BlinkArc", 2, 7, 0.55)
+				addEmitter(root, fx:FindFirstChild("BlinkSpark"), "BlinkSpark", 2, 6, 0.55)
 			end
 			if torso then
-				addEmitter(torso, fx:FindFirstChild("Crackle"), "Crackle", 4, 12, nil)
-				addEmitter(torso, fx:FindFirstChild("Cloak"), "Cloak", 3, 8, nil)
+				addEmitter(torso, fx:FindFirstChild("Crackle"), "Crackle", 2, 5, nil)
+				addEmitter(torso, fx:FindFirstChild("Cloak"), "Cloak", 1, 3, nil)
 			end
 			local strikeMain = fx:FindFirstChild("StrikeMain")
 			local l1 = strikeMain and strikeMain:FindFirstChild("Lighting1")
 			local strikeBolt = fx:FindFirstChild("StrikeBolt")
 			local l2 = strikeBolt and strikeBolt:FindFirstChild("Lightning")
-			if rHand and l1 then addEmitter(rHand, l1, "HandArcR", 3, 10, 0.45) end
-			if lHand and l1 then addEmitter(lHand, l1, "HandArcL", 3, 10, 0.45) end
-			if torso and l2 then addEmitter(torso, l2, "TorsoBolt", 2, 7, 0.55) end
+			if rHand and l1 then addEmitter(rHand, l1, "HandArcR", 1, 4, 0.35) end
+			if lHand and l1 then addEmitter(lHand, l1, "HandArcL", 1, 4, 0.35) end
+			if torso and l2 then addEmitter(torso, l2, "TorsoBolt", 1, 3, 0.4) end
 		elseif torso then
 			local a = Instance.new("Attachment")
 			a.Name = prefix .. "TrailFx_Spark"
@@ -3886,6 +3968,25 @@ do
 				local obj = e[1]
 				if obj:IsA("Trail") then
 					obj.Enabled = trailsOn
+					obj.Lifetime = math.clamp(14 / math.max(S.speedNow, 1), 0.22, FK.TrailLife or 0.5) -- constant-length ribbon (legacy entries only; fork flight uses arctrail below now)
+				elseif e.kind == "arctrail" then
+					local part = e.part -- v6.45: sample the limb every frame; spawn a fading zap segment from its lagged position to now, so the trail crackles behind the limb instead of ribboning
+					if part and part.Parent then
+						local now = os.clock()
+						local hist = e.hist
+						hist[#hist + 1] = { t = now, p = part.Position }
+						while hist[1] and hist[1].t < now - 0.3 do table.remove(hist, 1) end
+						e.zapT = (e.zapT or 0) - dt
+						if trailsOn and e.zapT <= 0 and #hist > 1 and col then
+							local lag = math.clamp(9 / math.max(S.speedNow, 1), 0.08, 0.25)
+							local oldp = hist[1].p
+							for hi = #hist, 1, -1 do if hist[hi].t <= now - lag then oldp = hist[hi].p break end end
+							if (part.Position - oldp).Magnitude > 1.5 then
+								FORK.zap(oldp, part.Position, col, 0.07 * (FK.TrailWidth or 1), FK.TrailLife or 0.16, 0)
+								e.zapT = 0.11
+							end
+						end
+					end
 				elseif e.kind == "emitter" then
 					obj.Enabled = fxOn
 					if fxOn then
@@ -3895,7 +3996,7 @@ do
 				else
 					obj.Enabled = trailsOn
 				end
-				if recolor then obj.Color = ColorSequence.new(col) end
+				if recolor and (obj:IsA("Trail") or obj:IsA("ParticleEmitter")) then obj.Color = ColorSequence.new(col) end
 			end
 			if recolor then S.trailCol = col end
 			if S.flying and S.forkFx then
@@ -5110,6 +5211,25 @@ do
 					if obj.Parent then
 						if obj:IsA("Trail") then
 							obj.Enabled = trailsOn
+							obj.Lifetime = math.clamp(14 / math.max(sp, 1), 0.22, FK.TrailLife or 0.5) -- constant-length ribbon (legacy entries only)
+						elseif e.kind == "arctrail" then
+							local part = e.part -- v6.45: same arc-segment trail as the local flyer, from the remote limb's position history
+							if part and part.Parent then
+								local now = os.clock()
+								local hist = e.hist
+								hist[#hist + 1] = { t = now, p = part.Position }
+								while hist[1] and hist[1].t < now - 0.3 do table.remove(hist, 1) end
+								e.zapT = (e.zapT or 0) - dt
+								if trailsOn and e.zapT <= 0 and #hist > 1 and r.col then
+									local lag = math.clamp(9 / math.max(sp, 1), 0.08, 0.25)
+									local oldp = hist[1].p
+									for hi = #hist, 1, -1 do if hist[hi].t <= now - lag then oldp = hist[hi].p break end end
+									if (part.Position - oldp).Magnitude > 1.5 then
+										FORK.zap(oldp, part.Position, r.col, 0.07 * (FK.TrailWidth or 1), FK.TrailLife or 0.16, 0)
+										e.zapT = 0.11
+									end
+								end
+							end
 						elseif e.kind == "emitter" then
 							obj.Enabled = true
 							obj.Rate = lerpn(e.hoverRate, e.flightRate, speedFrac) * (FK.FxIntensity or 1)
