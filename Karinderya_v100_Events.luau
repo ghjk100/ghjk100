@@ -451,7 +451,7 @@ local CONFIG = {
     },
     AntiAFK = {
         Enabled = true,
-        Interval = 30,            
+        Interval = 120,           -- timer BACKUP cadence; primary reset is the Idled event
         NudgeOnIdled = true,      
         FallbackInput = true,     -- legacy: fallback now only fires if the primary nudge fails
     },
@@ -4249,15 +4249,40 @@ function api.WakeBot.Stop()
 end
 
 function api.AntiAFK.Nudge(tag)
-    -- Exactly ONE input per nudge, appropriate to the device:
-    --  touch-only (phone): a real screen TAP via touch input, not a key/mouse click
+    -- Primary: Infinite Yield Button2Down/Up hold, VERIFIED by InputBegan (silent
+    -- no-op methods fall through to the next instead of falsely succeeding).
+    --  fallbacks: touch TAP (phone) / capture+click (PC), then key tap
     --  PC: one right-click; controller captured once at Start, and no held keys at
     --      all (the old code ALSO tapped LeftShift every nudge, and re-capturing the
     --      controller every 30s could swallow real movement input time to time).
     local uis = game:GetService("UserInputService")
     local touchOnly = uis.TouchEnabled and not uis.KeyboardEnabled
-    local ok = false
-    if touchOnly then
+    local function attempt(fn, arg)
+        local seen = 0
+        local conn = uis.InputBegan:Connect(function()
+            seen += 1
+        end)
+        local okCall = pcall(fn, arg)
+        task.wait(0.08)
+        conn:Disconnect()
+        if okCall and seen > 0 then
+            api.AntiAFK._lastInputAt = os.clock()
+            return true
+        end
+        return false
+    end
+    local ok = attempt(function()
+        local vu = game:GetService("VirtualUser")
+        local cam = Workspace.CurrentCamera
+        local cf = cam and cam.CFrame or CFrame.new()
+        api.AntiAFK._btn2Cf = cf
+        vu:Button2Down(Vector2.new(0, 0), cf)
+        api.AntiAFK._btn2Down = true
+        task.wait(tag == "idled" and 1 or 0.3)
+        vu:Button2Up(Vector2.new(0, 0), cf)
+        api.AntiAFK._btn2Down = false
+    end)
+    if not ok and touchOnly then
         local cam = Workspace.CurrentCamera
         local tapX = math.floor((cam and cam.ViewportSize.X or 800) * 0.5)
         local tapY = math.floor((cam and cam.ViewportSize.Y or 600) * 0.35)
@@ -4277,19 +4302,19 @@ function api.AntiAFK.Nudge(tag)
             end
             api.AntiAFK._touchDown = false
         end
-        ok = pcall(tryTouch)
+        ok = attempt(tryTouch)
         if not ok then
-            ok = pcall(tryTouch, true)
+            ok = attempt(tryTouch, true)
         end
         if not ok then
-            ok = pcall(function()
+            ok = attempt(function()
                 game:GetService("VirtualUser"):ClickButton1(Vector2.new(tapX, tapY))
             end)
         end
         if not ok then
             -- Last resort for executors that only inject keys: a key tap still counts
             -- as user input for the idle timer.
-            ok = pcall(function()
+            ok = attempt(function()
                 local vim = game:GetService("VirtualInputManager")
                 vim:SendKeyEvent(true, Enum.KeyCode.LeftShift, false, game)
                 api.AntiAFK._shiftDown = true
@@ -4298,8 +4323,22 @@ function api.AntiAFK.Nudge(tag)
                 api.AntiAFK._shiftDown = false
             end)
         end
-    else
-        ok = pcall(function()
+        if not ok then
+            -- Mobile executors like Delta expose global keypress/keyrelease even when
+            -- VirtualInputManager touch/mouse injection is stubbed out.
+            ok = attempt(function()
+                if type(keypress) ~= "function" or type(keyrelease) ~= "function" then
+                    error("no keypress global")
+                end
+                keypress(0x10)
+                api.AntiAFK._shiftDown = true
+                task.wait(0.03)
+                keyrelease(0x10)
+                api.AntiAFK._shiftDown = false
+            end)
+        end
+    elseif not ok then
+        ok = attempt(function()
             local vu = game:GetService("VirtualUser")
             if not api.AntiAFK._captured then
                 vu:CaptureController()
@@ -4308,11 +4347,25 @@ function api.AntiAFK.Nudge(tag)
             vu:ClickButton2(Vector2.new())
         end)
         if not ok then
-            ok = pcall(function()
+            ok = attempt(function()
                 local vim = game:GetService("VirtualInputManager")
-                vim:SendMouseButtonEvent(0, 0, Enum.UserInputType.MouseButton2, true, game)
+                vim:SendKeyEvent(true, Enum.KeyCode.LeftShift, false, game)
+                api.AntiAFK._shiftDown = true
                 task.wait(0.03)
-                vim:SendMouseButtonEvent(0, 0, Enum.UserInputType.MouseButton2, false, game)
+                vim:SendKeyEvent(false, Enum.KeyCode.LeftShift, false, game)
+                api.AntiAFK._shiftDown = false
+            end)
+        end
+        if not ok then
+            ok = attempt(function()
+                if type(keypress) ~= "function" or type(keyrelease) ~= "function" then
+                    error("no keypress global")
+                end
+                keypress(0x10)
+                api.AntiAFK._shiftDown = true
+                task.wait(0.03)
+                keyrelease(0x10)
+                api.AntiAFK._shiftDown = false
             end)
         end
     end
@@ -4334,6 +4387,15 @@ function api.AntiAFK.Start()
     a.running = true
     a._captured = false
     a._touchDown = false
+    a._btn2Down = false
+    a._shiftDown = false
+    a._lastInputAt = os.clock()
+    if a.inputConn then
+        a.inputConn:Disconnect()
+    end
+    a.inputConn = game:GetService("UserInputService").InputBegan:Connect(function()
+        a._lastInputAt = os.clock()
+    end)
     stats.antiAfk.status = "watching"
     if CONFIG.AntiAFK.NudgeOnIdled ~= false then
         a.conn = LocalPlayer.Idled:Connect(function()
@@ -4344,14 +4406,19 @@ function api.AntiAFK.Start()
     end
     a.thread = task.spawn(function()
         while a.running and not isStale() do
-            task.wait(math.max(tonumber(CONFIG.AntiAFK.Interval) or 30, 5))
+            local interval = math.max(tonumber(CONFIG.AntiAFK.Interval) or 120, 5)
+            task.wait(interval)
             if not (a.running and not isStale()) then
                 break
             end
-            api.AntiAFK.Nudge("timer")
+            -- Backup only: skip while genuinely active (recent input of any kind),
+            -- so a nudge hold can never interrupt real movement/camera.
+            if os.clock() - (a._lastInputAt or 0) >= interval * 0.75 then
+                api.AntiAFK.Nudge("timer")
+            end
         end
     end)
-    log("Anti-AFK active (interval " .. tostring(CONFIG.AntiAFK.Interval or 30) .. "s)")
+    log("Anti-AFK active (interval " .. tostring(CONFIG.AntiAFK.Interval or 120) .. "s)")
 end
 
 function api.AntiAFK.Stop()
@@ -4373,7 +4440,21 @@ function api.AntiAFK.Stop()
         pcall(function()
             game:GetService("VirtualInputManager"):SendKeyEvent(false, Enum.KeyCode.LeftShift, false, game)
         end)
+        if type(keyrelease) == "function" then
+            pcall(keyrelease, 0x10)
+        end
         a._shiftDown = false
+    end
+    if a._btn2Down then
+        pcall(function()
+            local cam = Workspace.CurrentCamera
+            game:GetService("VirtualUser"):Button2Up(Vector2.new(0, 0), a._btn2Cf or (cam and cam.CFrame or CFrame.new()))
+        end)
+        a._btn2Down = false
+    end
+    if a.inputConn then
+        a.inputConn:Disconnect()
+        a.inputConn = nil
     end
     a._captured = false
     if not a.running then
@@ -17767,6 +17848,12 @@ if CONFIG.UI.Enabled then
 end
 
 env.KarinderyaWorkers = api
+
+-- Anti-AFK is on by default from load (not behind the entry gate below, and early
+-- enough that the UI toggles build in the ON state).
+if CONFIG.AntiAFK.Enabled ~= false then
+    pcall(api.AntiAFK.Start)
+end
 
 task.spawn(function()
     local function enteredGame()
