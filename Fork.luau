@@ -1,13 +1,11 @@
 -- Lightning Fork (client-side only), derived from Weapon Preview v6.42 (Karinderya, place 116497287371701).
--- Only the Lightning Fork is kept. Every time this runs it clones the fork from ReplicatedStorage.Models.Weapons into YOUR backpack on YOUR client
--- (and again after a respawn). It is not equipped for you. There is no menu or window of any kind.
--- The fork keeps everything it had: Y inspect and transform, the colour change on unequip, throw thunder, T travel with the blink effect, the triple-jump
--- flight (G toggles) with its lightning effects, and the multiplayer sync that lets other script users see them. The server never gets this tool.
--- Run it again to reload (the previous copy is destroyed first). getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
+-- Each run clones the fork from ReplicatedStorage.Models.Weapons into your backpack (and again after a respawn). It is not equipped for you; there is no menu.
+-- The fork keeps its inspect/transform, colour cycle, throw thunder, T travel and triple-jump flight (G toggles), synced to other script users. The server never gets this tool.
+-- Re-running destroys the previous copy first. getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
 local env = getgenv()
 if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
--- kill stacked older copies of THIS file: executing the file repeatedly stacks copies (only the newest is reachable via WeaponPreview.Destroy; deeper ones keep firing their old FX/sounds forever).
--- At this point in a fresh load none of THIS copy's connections exist yet, so every executor-loaded handler from this file (source "=", linedefined in this file's range >5000) belongs to a stacked copy. Game handlers (named game paths) and other scripts (smaller line ranges) are untouched.
+-- Kill stacked older copies of this file (only the newest is reachable via WeaponPreview.Destroy; deeper ones keep firing old FX/sounds).
+-- No connection of this copy exists yet, so every executor-loaded handler from this file (source "=", linedefined >5000) belongs to a stacked copy. Game handlers and other scripts are untouched.
 pcall(function()
 	if not getconnections then return end
 	local RSvc0 = game:GetService("RunService")
@@ -15,7 +13,7 @@ pcall(function()
 		for _, c in ipairs(getconnections(sig)) do
 			local ok, info = pcall(function() return debug.getinfo(c.Function) end)
 			if ok and info and info.source == "=" and (info.linedefined or 0) > 5000 then
-				pcall(function() c:Disconnect() end)
+				c:Disconnect()
 			end
 		end
 	end
@@ -91,7 +89,7 @@ local function resolvePath(tool, path)
 	return cur
 end
 local groupDecalT = setmetatable({}, { __mode = "k" }) -- decal/texture -> its own Transparency before it was hidden
-local groupPartT = setmetatable({}, { __mode = "k" }) -- v6.31: part -> its own Transparency before it was hidden (glow shells and hitboxes are not always 0)
+local groupPartT = setmetatable({}, { __mode = "k" }) -- part -> its own Transparency before it was hidden (glow shells and hitboxes are not always 0)
 local groupWasOn = setmetatable({}, { __mode = "k" }) -- effect -> true when this code switched it off
 local function setGroupVisible(model, visible)
 	if not model then return end
@@ -104,7 +102,7 @@ local function setGroupVisible(model, visible)
 				if groupPartT[d] == nil then groupPartT[d] = d.Transparency < 1 and d.Transparency or 0 end -- already 1 = hidden by the game: show it at 0 later, as before
 				d.Transparency = 1
 			end
-		elseif d:IsA("Decal") or d:IsA("Texture") then -- v6.30: these stay drawn on a Transparency 1 part, which is the "peeking" texture
+		elseif d:IsA("Decal") or d:IsA("Texture") then -- these stay drawn on a Transparency 1 part, which is the "peeking" texture
 			if visible then
 				local o = groupDecalT[d]
 				if o ~= nil then d.Transparency = o groupDecalT[d] = nil end
@@ -120,7 +118,7 @@ local function setGroupVisible(model, visible)
 					groupWasOn[d] = true
 					d.Enabled = false
 				end
-				if d:IsA("ParticleEmitter") or d:IsA("Trail") then pcall(d.Clear, d) end -- v6.32: particles/trail segments already drawn (or Emit()ed by a game script) would still show
+				if d:IsA("ParticleEmitter") or d:IsA("Trail") then pcall(d.Clear, d) end -- particles/trail segments already drawn (or Emit()ed by a game script) would still show
 			end
 		end
 	end
@@ -178,17 +176,17 @@ local function collectColorTargets(tool, cc)
 	return t
 end
 
--- v6.31: glow match. Additive glow (LightEmission) of a bright colour (yellow, green, white, pink) is far stronger than the game's own blue, so every
+-- glow match. Additive glow (LightEmission) of a bright colour (yellow, green, white, pink) is far stronger than the game's own blue, so every
 -- non-blue colour looked blown out next to blue. glowTone scales a colour so its brightness matches the reference blue; the hue is kept. Blue itself is unchanged.
 local GLOW = {
 	Match = true, -- false = the old flat colours
 	RefColor = Color3.fromRGB(43, 135, 255), -- the game's own Lightning Fork blue = the reference look (uncalibrated by eye: tune Strength)
 	Strength = 1, -- 0 = no matching, 1 = full match to the reference brightness
-	FullSat = 0.5, -- v6.33: colours with at least this saturation get the full brightness match; less saturated ones (white, pale) get proportionally less
-	MinScale = 0.6, -- v6.33: a colour is never dimmed below this fraction of its own brightness
-	YellowFull = true, -- v6.35: yellow/amber hues are not dimmed by the brightness match
+	FullSat = 0.5, -- colours with at least this saturation get the full brightness match; less saturated ones (white, pale) get proportionally less
+	MinScale = 0.6, -- a colour is never dimmed below this fraction of its own brightness
+	YellowFull = true, -- yellow/amber hues are not dimmed by the brightness match
 	DarkBoost = 1.3, -- darkest colours (red, purple) are brightened at most this much, never past full channel
-	AuraLightScale = 0.5, -- flight body light brightness (v6.30 was 1.0)
+	AuraLightScale = 0.5, -- flight body light brightness
 	AuraRangeScale = 0.75, -- flight body light range
 }
 local function lumaOf(c) return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B end
@@ -198,10 +196,10 @@ local function glowTone(c)
 	if y < 0.02 then return c end
 	local k = math.min(yr / y, GLOW.DarkBoost)
 	local _, sat = c:ToHSV()
-	-- v6.33: white and pale colours (no saturation) keep their full glow; only saturated bright colours are pulled down to the blue's brightness
+	-- white and pale colours (no saturation) keep their full glow; only saturated bright colours are pulled down to the blue's brightness
 	k = 1 + (k - 1) * math.clamp(GLOW.Strength, 0, 1) * math.clamp(sat / GLOW.FullSat, 0, 1)
 	local hue = c:ToHSV()
-	if GLOW.YellowFull and hue >= 0.11 and hue <= 0.22 then k = 1 end -- v6.35: yellow keeps its full colour: the brightness match turned it into a dim olive that read as "no glow" on the Transformed form
+	if GLOW.YellowFull and hue >= 0.11 and hue <= 0.22 then k = 1 end -- yellow keeps its full colour: the brightness match turned it into a dim olive that read as "no glow" on the Transformed form
 	k = math.max(k, GLOW.MinScale)
 	k = math.min(k, 1 / math.max(c.R, c.G, c.B, 0.001))
 	return Color3.new(c.R * k, c.G * k, c.B * k)
@@ -213,7 +211,7 @@ local function applyColor(st, idx)
 	local color = name ~= "Original" and BrickColor.new(name).Color or nil
 	-- the game's ThrowWeapon reads this attribute for the thrown projectile, the impact strike and the held tint (the server sets it on real tools)
 	if st.tool then st.tool:SetAttribute("WeaponColor", color) end
-	local gc = color and glowTone(color) or nil -- v6.31: glowing things get the brightness-matched colour; plain (non-Neon) parts keep the real colour
+	local gc = color and glowTone(color) or nil -- glowing things get the brightness-matched colour; plain (non-Neon) parts keep the real colour
 	for _, p in ipairs(st.t.parts) do
 		p[1].Color = color and ((p[1].Material == Enum.Material.Neon) and gc or color) or p[2]
 	end
@@ -221,12 +219,9 @@ local function applyColor(st, idx)
 	for _, tr in ipairs(st.t.trails) do tr[1].Color = gc and ColorSequence.new(gc) or tr[2] end
 end
 
--- ===== server emulation (v4.0) =====
--- The real server sets attributes on the tool (Inspecting, Transformed, TwirlAt, FormAt, Form), clones effect templates from
--- ReplicatedStorage.Effects onto the character and tweens the grips. Nothing of that reaches a client-only preview, so it is redone here.
--- Confirmed on real owned tools: CandyCane (TwirlAt at Y, Transformed 1.2s later, false on unequip) and FinalTrident (Inspecting at once, grip
--- shrinks/regrows in neon, Circle on HumanoidRootPart ~5.2s, Sungay on Head and Transformed ~5.5s, Inspecting false at the end of the animation).
--- Everything for Sailor Spatula (swap timeline, wings, highlight) and the CandyGun model swap is reconstructed from the configs.
+-- ===== server emulation =====
+-- The real server sets tool attributes (Inspecting, Transformed, TwirlAt, FormAt, Form), clones effect templates from ReplicatedStorage.Effects onto the character and tweens the grips; none of that reaches a client-only preview, so it is redone here.
+-- Timings confirmed on real owned tools: CandyCane (TwirlAt at Y, Transformed 1.2s later, false on unequip) and FinalTrident (Inspecting at once, grip shrinks/regrows in neon, Circle on HumanoidRootPart ~5.2s, Sungay on Head and Transformed ~5.5s, Inspecting false at animation end). Sailor Spatula and CandyGun paths are reconstructed from the configs, not measured.
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
@@ -281,7 +276,7 @@ local function spawnFx(st, tpl, name, tag, burst)
 		end
 	end
 	local color = weaponColorOf(st.tool)
-	if color then color = glowTone(color) end -- v6.31
+	if color then color = glowTone(color) end
 	if color and st.cc and table.find(st.cc.Effects or {}, name) then
 		for _, d in ipairs(inst:GetDescendants()) do
 			if d:IsA("ParticleEmitter") then
@@ -351,7 +346,7 @@ end
 -- grip tint / shrink-regrow intro (MeleeWeaponConfig.inspectSwap.intro)
 local function restoreIntro(st)
 	if st.introTweens then
-		for _, t in ipairs(st.introTweens) do pcall(function() t:Cancel() end) end
+		for _, t in ipairs(st.introTweens) do t:Cancel() end
 		st.introTweens = nil
 	end
 	if st.introSnap then
@@ -361,7 +356,7 @@ local function restoreIntro(st)
 		st.introSnap = nil
 	end
 end
-local NO_INTRO_GLOW = { LightningFork = true } -- v6.35: the neon colour flash of the intro is the glow that must only exist on the Transformed form
+local NO_INTRO_GLOW = { LightningFork = true } -- the neon colour flash of the intro is the glow that must only exist on the Transformed form
 local function playIntro(tool, st, token, gripName, intro)
 	local model = tool:FindFirstChild(gripName)
 	if not model then return end
@@ -400,8 +395,8 @@ local function playIntro(tool, st, token, gripName, intro)
 	end)
 end
 
--- any other loose (unwelded, unjointed) part group of a tool (Rambo's Handle2/Rambo2, ...) would fall out of the world the same way: weld it to the Handle where it was authored
-local function parkLoose(tool, st, cfg)
+-- any other loose (unwelded, unjointed) part group of a tool (Rambo's Handle2/Rambo2,...) would fall out of the world the same way: weld it to the Handle where it was authored
+local function parkLoose(tool, cfg)
 	local main = tool:FindFirstChild("Handle")
 	if not (main and main:IsA("BasePart")) then return end
 	local link, parts = {}, {}
@@ -472,8 +467,8 @@ local function emuInit(tool, st, cfg)
 		tool:SetAttribute("Transformed", false)
 		tool:SetAttribute("Inspecting", false)
 	end
-	parkLoose(tool, st, cfg)
-	do -- v6.32: whenever the tool is not Transformed (the first second of the inspect included), its transformed form stays hidden, re-applied right before every frame is drawn
+	parkLoose(tool, cfg)
+	do -- whenever the tool is not Transformed (the first second of the inspect included), its transformed form stays hidden, re-applied right before every frame is drawn
 		local swap, isw = cfg and cfg.transformedSwap, cfg and cfg.inspectSwap
 		if swap and swap.show and not (isw and (isw.show == swap.show or isw.hide == swap.show)) then
 			formGuardId += 1
@@ -511,7 +506,7 @@ local function runInspect(held, st, cfg, track)
 		transformedDone = true
 		becomeTransformed(held, st, cfg)
 	end
-	-- v6.30: until the transform moment, keep the transformed form hidden every frame, so nothing (the game's own scripts included)
+	-- until the transform moment, keep the transformed form hidden every frame, so nothing (the game's own scripts included)
 	-- can show a piece of it in the middle of the inspect animation
 	do
 		local swap = cfg.transformedSwap
@@ -523,7 +518,7 @@ local function runInspect(held, st, cfg, track)
 			local bindName = "WP_HideForm_" .. tostring(token)
 			hideFn()
 			conns[#conns + 1] = RunService.Heartbeat:Connect(hideFn)
-			pcall(function() RunService:BindToRenderStep(bindName, Enum.RenderPriority.Last.Value + 1, hideFn) end) -- v6.31: last thing before the frame is drawn
+			pcall(function() RunService:BindToRenderStep(bindName, Enum.RenderPriority.Last.Value + 1, hideFn) end) -- last thing before the frame is drawn
 			conns[#conns + 1] = { Disconnect = function() pcall(function() RunService:UnbindFromRenderStep(bindName) end) end }
 		end
 	end
@@ -589,15 +584,14 @@ local function genericInspect(held, st, track)
 	end)
 end
 
--- v6.36: a Transformed Lightning Fork inspects again, exactly like every other weapon: v6.34..v6.35 made Y Travel and blocked this animation;
--- both are gone, so the game's own InspectWeapon action reaches runInspect below. The v6.35 rule that a running inspect cannot be restarted stays.
+-- A Transformed fork inspects like every other weapon. A running inspect is never restarted: a duplicate inspect animation is stopped at once (below).
 local function onInspectTrack(track)
 	local held = heldPreview()
 	local st = held and previewState[held]
 	if not st then return end
 	local anim = track.Animation
 	if not anim then return end
-	if held:GetAttribute("Inspecting") == true then -- v6.35: an inspect that is already running is never interrupted or restarted: a second inspect animation (double tap on Y, or the touch Inspect button) is stopped at once
+	if held:GetAttribute("Inspecting") == true then -- an inspect that is already running is never interrupted or restarted: a second inspect animation (double tap on Y, or the touch Inspect button) is stopped at once
 		local id0 = inspectIdOf(held.Name)
 		if id0 ~= nil and anim.AnimationId:find(tostring(id0), 1, true) ~= nil then
 			pcall(function() track:Stop(0) end)
@@ -789,9 +783,6 @@ local function findForkTemplate()
 	return nil
 end
 
--- there is no window any more: the flight code's status messages are dropped
-local function setStatus(_text) end
-
 local function removePreviews(noWait)
 	local hum = humanoid()
 	if hum and heldPreview() then
@@ -832,21 +823,16 @@ local function givePreview()
 	return clone
 end
 
--- ===== Sailor flight (v5.0) =====
--- Triple jump (jump, the game's own double jump, then one more press in the air) while a Sailor Spatula is Transformed starts free flight with the wings the game already
--- gives the transformed spatula. No wing models are built here and nothing is flapped by this script: the wings are the game's own.
--- Client-side only: nothing is fired to the server. Works for the preview tool (attribute WP_Key == "SailorSpatula") and for a real SailorSpatula, as long as
--- the tool attribute Transformed == true and Inspecting ~= true.
--- The body is driven by the avatar's own animations (no procedural joint poses any more): the avatar's Idle while hovering and its horizontal Run pose while flying,
--- cross-faded by speed. The ids are read live: Config.Anim override first, then the pack chosen in the BundleAnimations tool, then the avatar's Animate script.
--- The levitation is bouncy: a slow vertical float while hovering and an underdamped spring on vertical speed, so starts, stops and direction changes overshoot a little.
--- Keys: G unfly/take off, W/A/S/D move (camera relative), Space ascend, LeftCtrl descend, LeftShift boost.
--- Feathers: while flying the game's own wing feathers are denser, bigger and take the wings' live color (FK.Feather*); the hand/foot ribbons are a feather stream in that same color (FK.Trail*).
+-- ===== flight =====
+-- Triple jump (jump, the game's double jump, then one more press in the air) while a Transformed tool from FK.ToolKeys is held starts free flight.
+-- Client-side only; nothing is fired to the server. The pose is the avatar's own animations (Hover = idle, Glide = horizontal run), cross-faded by speed;
+-- ids are read live (Config.Anim override, then the BundleAnimations pack, then the Animate script). Levitation is a hovering float plus a spring on vertical speed.
+-- Keys: G toggle, W/A/S/D move (camera relative), Space ascend, LeftCtrl descend, LeftShift boost.
 do
 	if env.SailorWings and env.SailorWings.Destroy then pcall(env.SailorWings.Destroy) end
 	pcall(function() RunService:UnbindFromRenderStep("SailorFlightVisual") end)
 	local staleFx = Workspace:FindFirstChild("WP_SailorFlightFx")
-	if staleFx then pcall(function() staleFx:Destroy() end) end
+	if staleFx then staleFx:Destroy() end
 	local HttpService = game:GetService("HttpService")
 
 	local FK = {
@@ -872,48 +858,42 @@ do
 		FovKick = 14,
 		LandRayLength = 4.5,
 		GroundSkim = 0.25, -- studs above standing floor height to skim when flying at ground level without landing
-		TakeoffFlourish = "Flip", -- stand-in when the flip animation cannot load: the procedural backflip instead of the twirl; -- played automatically right after the triple jump (set to nil to skip)
-		TakeoffFlourishDelay = 0.15,
 		-- levitation bounce
 		HoverBobHeight = 0.9, -- studs, amplitude of the up/down float while hovering
 		HoverBobRate = 0.55, -- cycles per second
 		HoverBobFadeSpeed = 14, -- the float fades out as the requested speed rises to this (studs/s)
 		HoverSway = 0.035, -- radians of gentle side roll while hovering
-		-- v6.25: backwards uses the default hover/glide animation (same as the rest) and sways; left/right steering gets a fancy roll kick
+		-- backwards uses the default hover/glide animation (same as the rest) and sways; left/right steering gets a fancy roll kick
 		BackSway = 0.10, -- radians of side-to-side roll while flying backwards
 		BackSwayRate = 0.85, -- cycles per second of that sway
 		SteerRollKick = 0.30, -- one-off roll kick when a left/right key is first pressed
 		SteerRollRate = 9, -- how fast the steering kick decays
 		SteerAnimSpeed = 1.25, -- the glide animation plays this much faster while steering sideways
-		-- v6.26 boost animation: the "flying animation pack" (bundle 260979725792006). Its Run wrapper
+		-- boost animation: the "flying animation pack" (bundle 260979725792006). Its Run wrapper
 		-- (asset 124864187997834) holds the playable Animation 92072463944520, which is what plays while
 		-- boost is held; its playback speed follows the real boost so the motion matches the speed.
-		BoostAnimPack = 260979725792006, -- documented pack id (only for reference / re-resolving the wrapper)
-		BoostAnimWrapper = 124864187997834, -- the pack's "Run Animation" asset: GetObjects inside it gives the playable Animation
 		BoostAnimSpeedMin = 1.0, -- playback speed the moment the boost starts (x the clip's own speed)
 		BoostAnimSpeedMax = 1.9, -- playback speed at full boost: matches Cruise -> Cruise*BoostMultiplier
 		BounceFrequency = 8, -- vertical spring, rad/s: higher is snappier
 		BounceDamping = 0.55, -- 1 = no overshoot, lower = bouncier (0.55 is roughly a 12% overshoot)
 		-- avatar animations. Hover = the avatar's idle, Glide = its horizontal run pose.
 		-- Anim.<name> = "rbxassetid://..." overrides the lookup; nil reads the BundleAnimations pack, then the Animate script.
-		-- v6.11: the intended flight animations, used on any device/account when no active BundleAnimations pack is readable. Roblox catalog animations (Flying Animation Pack idle, Fly Godly Animation run, Front Flip), ids as resolved from the BundleAnimations pack in v6.10. R15 only; set a slot to nil to use that avatar's own animation instead.
+		-- the intended flight animations, used on any device/account when no active BundleAnimations pack is readable. Roblox catalog animations (Flying Animation Pack idle, Fly Godly Animation run, Front Flip), ids as resolved from the BundleAnimations pack. R15 only; set a slot to nil to use that avatar's own animation instead.
 		IntendedAnims = { Hover = "rbxassetid://85564489381760", Glide = "rbxassetid://78632293552542", Flip = "rbxassetid://89710876204223", Boost = "rbxassetid://92072463944520" },
-		PreferLiveAnims = false, -- true = the avatar's live idle/run tracks win over IntendedAnims (the v6.10 behaviour)
-		Anim = { Hover = nil, Glide = nil, Flip = nil, Boost = nil }, -- v6.1: nil = read the user's current avatar animations (active BundleAnimations mix/bundle or character Animate); set an rbxassetid string here only to force an override
+		PreferLiveAnims = false, -- true = the avatar's live idle/run tracks win over IntendedAnims
+		Anim = { Hover = nil, Glide = nil, Flip = nil, Boost = nil }, -- nil = read the user's current avatar animations (active BundleAnimations mix/bundle or character Animate); set an rbxassetid string here only to force an override
 		AnimateSlots = { Hover = { folder = "idle", prefer = "Animation1" }, Glide = { folder = "run", prefer = "RunAnim" }, Flip = { folder = "fall", prefer = "FallAnim" }, Boost = { folder = "run", prefer = "RunAnim" } },
 		AnimPriority = Enum.AnimationPriority.Action4,
 		AnimFade = 0.25,
-		-- takeoff flip: the avatar's own flip animation (the FallAnim of the chosen pack: "Front Flip" in the BundleAnimations mix) plays over the hover pose right after the
-		-- triple jump, instead of the procedural twirl. Anim.Flip = "rbxassetid://..." overrides the lookup. TakeoffFlip = false brings the old twirl back.
-		-- Without a flip animation (no pack chosen, only the stock fall pose) the twirl is used as before.
+		-- takeoff flip: the avatar's own flip animation (the FallAnim of the chosen pack) plays over the hover pose right after the triple jump.
+		-- Anim.Flip = "rbxassetid://..." overrides the lookup.
 		TakeoffFlip = true,
-		-- v6.0: the Lightning Fork takeoff is a segment of an emote (catalog id; the Animation inside is read with GetObjects). Start/Stop in seconds of the 8.4 s looped emote; the default 0.0..1.1 is the lift from the standing pose into the forward-tilted float (measured from the joint curve, NOT yet checked by eye: tune Start/Stop/Speed live). nil = off.
+		-- the Lightning Fork takeoff is a segment of an emote (catalog id; the Animation inside is read with GetObjects). Start/Stop in seconds of the 8.4 s looped emote; the default 0.0..1.1 is the lift from the standing pose into the forward-tilted float (measured from the joint curve, NOT yet checked by eye: tune Start/Stop/Speed live). nil = off.
 		TakeoffEmote = { Id = 88425531063616, Start = 0.22, Stop = 1.12, Speed = 1.15, FadeIn = 0.12, FadeOut = 0.30 },
 		TakeoffEmoteForkOnly = true, -- the emote takeoff is for the Lightning Fork only; the Sailor Spatula keeps the flip
 		TakeoffEmoteLift = 16, -- studs/s of extra climb during the emote segment, easing out (UNCALIBRATED: 0 = no extra climb)
-		TakeoffRandom = false, -- each takeoff randomly plays either the avatar flip or the procedural twirl (FK.TakeoffFlourish); false = always the flip
 		FlipSpeed = 1.15,
-		TakeoffFlipSpeeds = { 1.45, 1.0 }, -- v5.2: one entry per flip, its animation speed: fast first flip, slower second flip = a hang at the top of the leap (nil = TakeoffFlipCount flips at FlipSpeed)
+		TakeoffFlipSpeeds = { 1.45, 1.0 }, -- one entry per flip, its animation speed: fast first flip, slower second flip = a hang at the top of the leap (nil = TakeoffFlipCount flips at FlipSpeed)
 		TakeoffForward = 22, -- studs/s of forward drive along the heading at the start of the flip, easing out (uncalibrated: 0 = straight up)
 		FlipPriority = Enum.AnimationPriority.Action4, -- Core is the LOWEST priority, so under the Action4 hover/glide tracks the flip never showed; hover/glide also fade out while it plays
 		FlipFadeIn = 0.06,
@@ -924,7 +904,7 @@ do
 		-- The poses below (UpperTorso relative to HumanoidRootPart, averaged over one loop of each animation) were measured on this avatar with the two animation ids named here;
 		-- with other animations or ids the wings are left as the game made them. WingsRigid = false turns it off.
 		WingsRigid = true,
-		WingMode = "Glued", -- "Glued": the game's own wing emitters stay on the UpperTorso and nothing touches them, so the wings move exactly with the body and cannot detach; "Pinned": the v5.1 anchored copies (needs WingsRigid)
+		WingMode = "Glued", -- "Glued": the game's own wing emitters stay on the UpperTorso and nothing touches them, so the wings move exactly with the body and cannot detach; "Pinned": the anchored copies (needs WingsRigid)
 		WingPinBlend = 6, -- how fast the wings settle into the rigid pose
 		WingsFollowFlip = true, -- false: the wings stay rigid on the body for the whole flight, flip and tricks included; true: they ride the torso during the takeoff flip
 		TakeoffFlipCount = 2, -- how many times the avatar's flip animation plays back to back at takeoff (1 = a single flip)
@@ -933,7 +913,6 @@ do
 		TakeoffFovPunch = 9, -- degrees of extra field of view at takeoff that decay back (0 = off)
 		WingsFrozen = false, -- the wings keep ONE pose on the body for the whole flight: no slide between the hover and the glide pose when you start or stop moving (needs WingsRigid)
 		WingFrozenPose = "Hover", -- the pose the wings are frozen in: "Hover" (upright behind the back) or "Glide" (flat)
-		TakeoffSpiralTurns = 1, -- whole turns of the body during the corkscrew flip (Combo): keep it an integer so the avatar ends facing its heading
 		TakeoffGhosts = true, -- neon afterimages of the body left behind during the takeoff flips (Combo / Flip / Twirl)
 		TakeoffGhostInterval = 0.075, -- seconds between afterimages
 		TakeoffGhostLife = 0.45, -- seconds an afterimage takes to fade out
@@ -941,26 +920,22 @@ do
 		WingRootsOnBody = true, -- every frame each wing's root is put back on the live torso's wing attachment, so the wings cannot drift off the body; false = the old single rigid anchor
 		WingFollowAngle = { 4, 20 }, -- degrees: the rigid wing orientation stays still while the live torso is within the first value of it and follows the torso fully at the second (nil = never follow)
 		WingPoseLatch = { 0.3, 0.7 }, -- the hover/glide wing pose switches only when the body's glide amount crosses these (hysteresis), so changes of speed do not move the wings (nil = follow the glide amount continuously)
-		TakeoffStyle = "Emote", -- v6.0 default (the Fork uses the emote segment, everything else the flip). v5.2 default was Flip: the clean double front flip. "Combo": the flip animation and a full spin together from the launch (a corkscrew flip); "Sequence": the old combo, the spin first and then the flips; "Twirl" or "Flip": only that one; "Random": a different one each takeoff. TakeoffFlip = false forces "Twirl"
-		TakeoffTwirlTime = 0.9, -- seconds of the takeoff spin
-		TakeoffTwirlTurns = 1, -- whole turns of the takeoff spin: keep it an integer, or the avatar ends the spin facing away from its heading
-		TakeoffTwirlLift = 14, -- studs/s of extra climb during the spin, easing out (uncalibrated: raise for a higher leap)
+		TakeoffStyle = "Emote", -- "Emote" (the Fork uses the emote segment) or "Flip"; anything else falls back to Flip
 		TakeoffBeatPunch = 4, -- degrees of extra field of view on every takeoff beat (spin start, each flip, the finish), decaying back
 		WingPoseRate = 12, -- per second: how fast the wing pose follows the body between the hover pose and the glide pose (the avatar lies flat when it glides, so the wings must turn with it)
-		WingSwayKeep = 0, -- v5.1: 0 now: the wing roots stay on the body (WingRootsOnBody) and WingFollowAngle only lets the wings follow the torso when it leaves the rigid pose. Older note: -- 0 = the wings are pinned to the body's average pose (any sway of the torso is ignored, they can look detached); 1 = they follow the animated torso exactly (the old sway). A little of the torso's motion is kept so they stay attached
+		WingSwayKeep = 0, -- 0 now: the wing roots stay on the body (WingRootsOnBody) and WingFollowAngle only lets the wings follow the torso when it leaves the rigid pose. Older note: -- 0 = the wings are pinned to the body's average pose (any sway of the torso is ignored, they can look detached); 1 = they follow the animated torso exactly (the old sway). A little of the torso's motion is kept so they stay attached
 		WingFlipFollow = 22, -- per second: how fast the wings lock onto the torso while the takeoff flip plays (they ride the body through the flip instead of staying behind)
 		WingFallbackTau = 0.45, -- seconds of smoothing of the wing pose against the body when the calibrated pose does not match the animation ids in use
-		-- v5.3 wing alignment (WingMode = Glued): the game's wing sprites are flat panels in the torso's frontal plane, rooted about 1.4 studs behind its centre, made for an upright body. In the glide pose the torso lies face-down, so the panels turn horizontal (thin slivers from behind) and float above the back. While gliding each wing attachment is turned back to the upright orientation (relative to the root, so the wings also stop swaying with the torso animation) and moved onto the back. Client-only: only the attachments' local CFrame is changed, restored on landing.
-		WingGlideAlign = true, WingGlideIncline = 40, WingGlideDihedral = 40, -- v5.4 degrees (uncalibrated, set by screenshot): the wing panels rise toward the head so they face a camera behind and above; the outer edges lift above the back
+		-- wing alignment (WingMode = Glued): the game's wing sprites are flat panels in the torso's frontal plane, rooted about 1.4 studs behind its centre, made for an upright body. In the glide pose the torso lies face-down, so the panels turn horizontal (thin slivers from behind) and float above the back. While gliding each wing attachment is turned back to the upright orientation (relative to the root, so the wings also stop swaying with the torso animation) and moved onto the back. Client-only: only the attachments' local CFrame is changed, restored on landing.
+		WingGlideAlign = true, WingGlideIncline = 40, WingGlideDihedral = 40, -- degrees (uncalibrated, set by screenshot): the wing panels rise toward the head so they face a camera behind and above; the outer edges lift above the back
 		WingGlideBackZ = 0.35, -- studs from the torso centre along its back axis while gliding (the game's own is about 1.4) (uncalibrated)
-		WingGlideYaw = 0, -- degrees: extra turn of the upright wing panels around the vertical (uncalibrated)
 		WingAlignRate = 10, -- per second: how fast the wings blend between the game's pose and the aligned pose
-		-- v5.5 rigid wings (WingMode = Glued): the wing attachments are re-posed every frame so the wings keep the torso's AVERAGE pose against the root (FK.WingPin for the two measured animation ids, a slow average of the torso for other ids) instead of swinging with the animated torso. The leash puts them back on the live torso when the body really leaves its average pose: fully rigid below the first value, fully on the live torso at the second.
-		WingRigid = true, -- false = the v5.4 behaviour: the wings ride the animated torso
+		-- rigid wings (WingMode = Glued): the wing attachments are re-posed every frame so the wings keep the torso's AVERAGE pose against the root (FK.WingPin for the two measured animation ids, a slow average of the torso for other ids) instead of swinging with the animated torso. The leash puts them back on the live torso when the body really leaves its average pose: fully rigid below the first value, fully on the live torso at the second.
+		WingRigid = true, -- false = the wings ride the animated torso
 		WingRigidRot = { 40, 80 }, -- degrees between the live torso and the average pose (uncalibrated: the hover animation swings about 30)
 		WingRigidPos = { 0.9, 1.8 }, -- studs between the live and the average wing root (uncalibrated)
 		WingRigidRate = 14, -- per second: how fast the leash blends
-		-- v5.3 tilt (the sideways bank in glide): the old bank followed camera turns at gain 0.32 and strafing at 0.55, clamped at 1 rad with a fast response, so a mouse flick or an A/D tap snapped the body up to about 57 degrees
+		-- tilt (the sideways bank in glide): the old bank followed camera turns at gain 0.32 and strafing at 0.55, clamped at 1 rad with a fast response, so a mouse flick or an A/D tap snapped the body up to about 57 degrees
 		BankYawGain = 0.2,
 		BankLateralGain = 0.3,
 		BankMax = 0.42, -- rad (about 24 degrees): soft ceiling of the tilt
@@ -998,41 +973,41 @@ do
 		},
 	}
 	flight.Config = FK
-	FK.Glow = GLOW -- v6.31: live knobs: Match, Strength, RefColor, AuraLightScale, AuraRangeScale
-	FK.FxIntensity = 1.0 -- v6.43: multiplier on emitter rates and bolt frequency in Lightning Fork flight
-	FK.ZapBudget = 560 -- v6.46: max live bolt parts at once (body electricity denser again); extra bolts are skipped while over it
-	FK.TrailWidth = 1.0 -- v6.45: arc-trail bolt thickness multiplier (flight trails are zap arc segments trailing the limbs now, not ribbons; was the ribbon peak width scale)
-	FK.TrailLife = 0.16 -- v6.45: arc-trail segment lifetime in seconds (was the ribbon lifetime cap)
-	FK.AuraLight = true -- v6.14: pulsing PointLight on the root while the fork flies
-	FK.GroundArcs = true -- v6.14: bolts from the body down to the ground below (v6.44: restored at ALL altitudes, always reaching the ground, original rate -- polished shape, not gated)
-	FK.GroundVolley = 3 -- v6.46: MAX bolts per ground-arc volley -- each volley rolls a random count 1..this, fanning out to spread landing points below (1 = always a single bolt)
-	FK.FlightBoltLife = 0.18 -- v6.43: lifetime of the ambient flight bolts (was 0.26-0.32, read as lingering scratches)
-	FK.Sfx = true -- v6.17: electricity sounds in Lightning Fork flight (false = silent)
-	FK.SfxVolume = 0.55 -- v6.28: master volume of the flight/transform sounds (was 2: too loud)
-	FK.SfxMax = 8 -- v6.28: most flight sounds playing at once, all flyers together (was 14)
-	FK.ThrowThunder = true -- v6.29: thunder crack + sky bolt where every Lightning Fork throw lands (local and other script users)
-	FK.ThrowThunderVolume = 0.9 -- v6.28: absolute volume of the throw thunder (not scaled by SfxVolume)
-	FK.RockVolume = 1.4 -- v6.28: earth rumble on impact (the game's own default is 0.2)
-	FK.RockRollOff = 160 -- v6.28: how far the rumble carries in studs (game default 80)
-	FK.TravelVolume = 0.9 -- v6.28: Travel blink sound (v6.39: no longer played; kept so older configs still load)
-	FK.StrikeSfxId = "rbxassetid://131300621" -- v6.39: sound of the first flight-takeoff lightning strike (8.29 s asset)
-	FK.StrikeSfxId2 = "rbxassetid://136200956329896" -- v6.40: sound of the second flight-takeoff strike (2.24 s asset)
-	FK.StrikeSfxVolume = 1 -- v6.39: absolute volume of that strike sound
-	FK.StrikeSfxDur = 2 -- v6.41: seconds of the first takeoff sound before its short fade (the asset is 8.29 s)
-	FK.StrikeSfxDur2 = 2.3 -- v6.41: seconds of the second takeoff sound (the asset is 2.24 s)
-	FK.StrikeSfxStart = 0 -- v6.39: where in the asset each strike starts
-	FK.TakeoffStrikeGap = 0.6 -- v6.41: seconds between the two takeoff strikes, so each bolt and its sound read separately
-	FK.SfxIds = { Loop = "rbxassetid://74768361388683", Crackle = "rbxassetid://118075222341359", Burst = "rbxassetid://118075222341359" } -- v6.22: Roblox library electricity sounds (see the header)
-	FK.SfxLayer = "rbxassetid://74768361388683" -- v6.22: second sound mixed with Crackle/Burst (nil = single sound)
-	FK.UseBundle = false -- v6.19: true = the active BundleAnimations pack drives the flight on this client (the v6.18 behaviour); false = always the intended animations, so every user flies the same
-	FK.RemoteAnimNormalize = true -- v6.19: replace other players' foreign looped flight animations with the intended Hover/Glide on this client
-	FK.SfxFile = "Weapon_Preview/ssj2_electric.mp3" -- v6.20: your sound file in the executor workspace folder (checked every 3 s until found)
-	FK.SfxId = nil -- v6.20: "rbxassetid://<id>" of the same sound uploaded to Roblox: the only route that needs nothing on other users' PCs
-	FK.SfxUrl = nil -- v6.20: direct download link of the mp3 (e.g. a raw GitHub link): users without the file download it once into SfxFile
-	FK.SfxPitch = 1 -- v6.20: playback speed of the custom sound
-	FK.SfxClipLength = 9.5 -- v6.20: length in seconds of the custom file (used until the engine reports TimeLength; measured 9.53 s on the supplied file)
-	FK.ThunderId = "rbxassetid://9120016037" -- v6.17: the game's own Sounds.Thunder (8.78 s long, only the first ~1.8 s is played); nil = no thunder
-	FK.TransformSfx = true -- v6.24: spin, electric charge, thrust & thunder SFX during Lightning Fork inspect/transformation
+	FK.Glow = GLOW -- live knobs: Match, Strength, RefColor, AuraLightScale, AuraRangeScale
+	FK.FxIntensity = 1.0 -- multiplier on emitter rates and bolt frequency in Lightning Fork flight
+	FK.ZapBudget = 560 -- max live bolt parts at once (body electricity denser again); extra bolts are skipped while over it
+	FK.TrailWidth = 1.0 -- arc-trail bolt thickness multiplier (flight trails are zap arc segments trailing the limbs, not ribbons)
+	FK.TrailLife = 0.16 -- arc-trail segment lifetime in seconds
+	FK.AuraLight = true -- pulsing PointLight on the root while the fork flies
+	FK.GroundArcs = true -- bolts from the body down to the ground below (restored at ALL altitudes, always reaching the ground, original rate -- polished shape, not gated)
+	FK.GroundVolley = 3 -- MAX bolts per ground-arc volley -- each volley rolls a random count 1..this, fanning out to spread landing points below (1 = always a single bolt)
+	FK.FlightBoltLife = 0.18 -- lifetime of the ambient flight bolts
+	FK.Sfx = true -- electricity sounds in Lightning Fork flight (false = silent)
+	FK.SfxVolume = 0.25 -- master volume of the flight/transform sounds
+	FK.SfxMax = 8 -- most flight sounds playing at once, all flyers together
+	FK.ThrowThunder = true -- thunder crack + sky bolt where every Lightning Fork throw lands (local and other script users)
+	FK.ThrowThunderVolume = 0.9 -- absolute volume of the throw thunder (not scaled by SfxVolume)
+	FK.RockVolume = 1.4 -- earth rumble on impact (the game's own default is 0.2)
+	FK.RockRollOff = 160 -- how far the rumble carries in studs (game default 80)
+	FK.TravelVolume = 0.9 -- Travel blink sound (no longer played; kept so older configs still load)
+	FK.StrikeSfxId = "rbxassetid://131300621" -- sound of the first flight-takeoff lightning strike (8.29 s asset)
+	FK.StrikeSfxId2 = "rbxassetid://136200956329896" -- sound of the second flight-takeoff strike (2.24 s asset)
+	FK.StrikeSfxVolume = 0.35 -- absolute volume of that strike sound
+	FK.StrikeSfxDur = 2 -- seconds of the first takeoff sound before its short fade (the asset is 8.29 s)
+	FK.StrikeSfxDur2 = 2.3 -- seconds of the second takeoff sound (the asset is 2.24 s)
+	FK.StrikeSfxStart = 0 -- where in the asset each strike starts
+	FK.TakeoffStrikeGap = 0.6 -- seconds between the two takeoff strikes, so each bolt and its sound read separately
+	FK.SfxIds = { Loop = "rbxassetid://74768361388683", Crackle = "rbxassetid://118075222341359", Burst = "rbxassetid://118075222341359" } -- Roblox library electricity sounds
+	FK.SfxLayer = "rbxassetid://74768361388683" -- second sound mixed with Crackle/Burst (nil = single sound)
+	FK.UseBundle = false -- true = the active BundleAnimations pack drives the flight on this client; false = always the intended animations, so every user flies the same
+	FK.RemoteAnimNormalize = true -- replace other players' foreign looped flight animations with the intended Hover/Glide on this client
+	FK.SfxFile = "Weapon_Preview/ssj2_electric.mp3" -- your sound file in the executor workspace folder (checked every 3 s until found)
+	FK.SfxId = nil -- "rbxassetid://<id>" of the same sound uploaded to Roblox: the only route that needs nothing on other users' PCs
+	FK.SfxUrl = nil -- direct download link of the mp3 (e.g. a raw GitHub link): users without the file download it once into SfxFile
+	FK.SfxPitch = 1 -- playback speed of the custom sound
+	FK.SfxClipLength = 9.5 -- length in seconds of the custom file (used until the engine reports TimeLength; measured 9.53 s on the supplied file)
+	FK.ThunderId = "rbxassetid://9120016037" -- the game's own Sounds.Thunder (8.78 s long, only the first ~1.8 s is played); nil = no thunder
+	FK.TransformSfx = true -- spin, electric charge, thrust & thunder SFX during Lightning Fork inspect/transformation
 	FK.TransformSfxIds = {
 		Spin = "rbxassetid://135315310485417",
 		SpinAlt = "rbxassetid://624706518",
@@ -1046,7 +1021,7 @@ do
 	}
 
 	local PI = math.pi
-	-- v6.0: the emote asset holds an Animation instance; its AnimationId is the one the Animator can load. Resolved once in the background.
+	-- the emote asset holds an Animation instance; its AnimationId is the one the Animator can load. Resolved once in the background.
 	local emoteInfo = { animId = nil, state = "idle" } -- idle | loading | ready | failed
 	local function resolveEmote()
 		local E = FK.TakeoffEmote
@@ -1057,7 +1032,7 @@ do
 			local a = ok and type(objs) == "table" and objs[1] or nil
 			local id = nil
 			if a and typeof(a) == "Instance" and a:IsA("Animation") and a.AnimationId ~= "" then id = a.AnimationId end
-			if a and typeof(a) == "Instance" then pcall(function() a:Destroy() end) end
+			if a and typeof(a) == "Instance" then a:Destroy() end
 			if not id and tonumber(E.Id) == 88425531063616 then id = "rbxassetid://112089880074848" end
 			emoteInfo.animId = id
 			emoteInfo.state = id and "ready" or "failed"
@@ -1067,7 +1042,7 @@ do
 	flight.EmoteInfo = emoteInfo
 	local ANIM_NAMES = { "Hover", "Glide", "Boost", "Flip" } -- Flip plays as a one-shot overlay; Boost blends in while boost is held; Hover/Glide blend by speed
 	local updateRemoteFx -- forward declaration so renderStep calls the real function instead of nil
-	-- v6.4: neutral Roblox-owned Idle IDs at Weight 0.0001 + Speed 0.01*idx encode flight + fork color silently without raising arms
+	-- neutral Roblox-owned Idle IDs at Weight 0.0001 + Speed 0.01*idx encode flight + fork color silently without raising arms
 	local BEACON_COLORS = {
 		Color3.fromRGB(43, 135, 255),
 		BrickColor.new("New Yeller").Color,
@@ -1086,7 +1061,7 @@ do
 	local STOCK_ANIM_IDS = {
 		["507766388"] = true, ["507766666"] = true, ["180435571"] = true,
 		["507768375"] = true, ["14618196485"] = true, ["112089880074848"] = true,
-		["913376220"] = true, ["913402848"] = true, ["180426354"] = true, ["507766666"] = true,
+		["913376220"] = true, ["913402848"] = true, ["180426354"] = true,
 		["507767968"] = true, ["507765000"] = true, ["180436148"] = true, ["125750702"] = true,
 		["507765644"] = true, ["913384386"] = true, ["913389285"] = true,
 	}
@@ -1106,12 +1081,12 @@ do
 	}
 	flight.State = S
 
-	local function typing() return UIS:GetFocusedTextBox() ~= nil end -- v6.30
+	local function typing() return UIS:GetFocusedTextBox() ~= nil end
 	local function down(kc)
 		if typing() then return false end
 		return UIS:IsKeyDown(kc)
 	end
-	local MT = { up = false, down = false, boost = false, gui = nil, controls = nil, nextLookup = 0, stickX = 0, stickY = 0, stickOn = false } -- v5.8 touch state: held on-screen buttons
+	local MT = { up = false, down = false, boost = false, gui = nil, controls = nil, nextLookup = 0, stickX = 0, stickY = 0, stickOn = false } -- touch state: held on-screen buttons
 	flight.Touch = MT
 	local function getControls()
 		if MT.controls then return MT.controls end
@@ -1128,8 +1103,8 @@ do
 	end
 	-- thumbstick / gamepad stick as (right, forward) in -1..1, relative to the camera like W/A/S/D; (0, 0) when idle
 	local function analogMove()
-		if MT.stickOn and (MT.stickX ~= 0 or MT.stickY ~= 0) then return MT.stickX, MT.stickY end -- v5.9 on-screen joystick
-		if typing() then return 0, 0 end -- v6.30
+		if MT.stickOn and (MT.stickX ~= 0 or MT.stickY ~= 0) then return MT.stickX, MT.stickY end -- on-screen joystick
+		if typing() then return 0, 0 end
 		local c = getControls()
 		if c then
 			local ok, v = pcall(c.GetMoveVector, c)
@@ -1164,13 +1139,13 @@ do
 		return ch, root, hum
 	end
 
-	-- v5.6 Lightning Fork helpers (the Fork flies like the Sailor, without wings; its effects use the fork's live colour)
+	-- Lightning Fork helpers (the Fork flies like the Sailor, without wings; its effects use the fork's live colour)
 	local FORK = {}
 	flight.Fork = FORK
 	function FORK.isFork(t)
 		return t ~= nil and (t.Name == "LightningFork" or t:GetAttribute(KEY_ATTR) == "LightningFork")
 	end
-	function FORK.rawColor(t) -- v6.1: tracks WeaponColor (if cycled) and ZeusMain.Arc live (the real colour, v6.31: not brightness-matched)
+	function FORK.rawColor(t) -- tracks WeaponColor (if cycled) and ZeusMain.Arc live (the real colour, not brightness-matched)
 		local c = t and t:GetAttribute("WeaponColor")
 		if typeof(c) == "Color3" then return c end
 		local zg = t and t:FindFirstChild("ZeusGrip")
@@ -1183,7 +1158,7 @@ do
 		if zm and zm:IsA("BasePart") then return zm.Color end
 		return Color3.fromRGB(43, 135, 255)
 	end
-	function FORK.color(t) return glowTone(FORK.rawColor(t)) end -- v6.31: what every glowing effect uses
+	function FORK.color(t) return glowTone(FORK.rawColor(t)) end -- what every glowing effect uses
 
 	local function sailorTool()
 		local ch = lp.Character
@@ -1217,7 +1192,7 @@ do
 	end
 
 	local function ring(cf, grow)
-		-- v6.44: broken electric arc-circle (was a growing Neon cylinder disc, which read as a solid hula-hoop). Same cf/grow
+		-- broken electric arc-circle. Same cf/grow
 		-- semantics for every caller: cf orients the circle (its Y/Z plane), grow is the final radius. FORK.fxUpdate spawns
 		-- flickering zap segments along the expanding front; segments linger as embers behind it. No per-ring tweens/connections.
 		FORK.rings = FORK.rings or {}
@@ -1227,11 +1202,11 @@ do
 
 	-- ---------- lightning (Lightning Fork flight) ----------
 	FORK.fade = {}
-	FORK.rings = {} -- v6.44: active arc-circle rings, driven by fxUpdate below
-	function FORK.fxUpdate() -- v6.14: one shared fader for every bolt part (flicker, then fade out), instead of a Tween per part
+	FORK.rings = {} -- active arc-circle rings, driven by fxUpdate below
+	function FORK.fxUpdate() -- one shared fader for every bolt part (flicker, then fade out), instead of a Tween per part
 		local list = FORK.fade
 		local now = os.clock()
-		do -- v6.44: arc-circle rings -- expanding front spawns short zap segments (~60% coverage, thin, flickering); each segment lingers as an ember behind the front, then fades via the normal bolt fader
+		do -- arc-circle rings -- expanding front spawns short zap segments (~60% coverage, thin, flickering); each segment lingers as an ember behind the front, then fades via the normal bolt fader
 			local rings = FORK.rings
 			if rings then
 				for ri = #rings, 1, -1 do
@@ -1266,7 +1241,7 @@ do
 				list[i] = list[#list]
 				list[#list] = nil
 			else
-				local tr = f.a + (1 - f.a) * (x ^ 1.4) -- v6.43: smoother decay (was x*x + a 35% random pop, which read as blocky flicker)
+				local tr = f.a + (1 - f.a) * (x ^ 1.4) -- smoother decay
 				if x < 0.35 and math.random() < 0.08 then tr = math.min(tr + 0.2, 1) end
 				p.Transparency = tr
 				i += 1
@@ -1274,7 +1249,7 @@ do
 		end
 	end
 
-	function FORK.zap(a, b, col, thick, life, branches) -- v6.14: three-layer bolt (glow, coloured body, white core), tapered at both ends, with side forks
+	function FORK.zap(a, b, col, thick, life, branches) -- three-layer bolt (glow, coloured body, white core), tapered at both ends, with side forks
 		local dir = b - a
 		local len = dir.Magnitude
 		if len < 0.5 or typeof(col) ~= "Color3" then return end
@@ -1286,12 +1261,12 @@ do
 		local fold = ensureFolder()
 		local t0 = os.clock()
 		local white = col:Lerp(Color3.new(1, 1, 1), 0.85)
-		local glow = thick >= 0.2 -- v6.45: glow layer only on heavy bolts (sky strikes); volley/ambient bolts stay 2-layer so many-at-once stays cheap
-		-- v6.43: bolt shape by midpoint displacement (each round splits every segment and offsets the middle by half the
+		local glow = thick >= 0.2 -- glow layer only on heavy bolts (sky strikes); volley/ambient bolts stay 2-layer so many-at-once stays cheap
+		-- bolt shape by midpoint displacement (each round splits every segment and offsets the middle by half the
 		-- previous amount) instead of an independent random offset per segment, which made a sawtooth of chunky boxes
-		local targetSegs = len <= 16 and math.clamp(math.floor(len / 1.1), 4, 14) or math.clamp(math.floor(len / 5), 12, 20) -- v6.45: long bolts get more segments than short ones but capped at 20, so a volley of altitude bolts stays affordable
+		local targetSegs = len <= 16 and math.clamp(math.floor(len / 1.1), 4, 14) or math.clamp(math.floor(len / 5), 12, 20) -- long bolts get more segments than short ones but capped at 20, so a volley of altitude bolts stays affordable
 		local pts = { a, b }
-		local disp = math.min(len * 0.15, 10) -- v6.44: sub-linear wander cap, so a 150-stud bolt stays taut instead of bowing out by tens of studs
+		local disp = math.min(len * 0.15, 10) -- sub-linear wander cap, so a 150-stud bolt stays taut instead of bowing out by tens of studs
 		while #pts - 1 < targetSegs do
 			local np = { pts[1] }
 			for i = 1, #pts - 1 do
@@ -1331,7 +1306,7 @@ do
 		if branches and branches > 0 and #joints > 0 then
 			for _ = 1, branches do
 				local jp = joints[math.random(1, #joints)]
-				local off = (u * (0.7 + math.random() * 0.6) + side * (math.random() - 0.5) * 2 + side2 * (math.random() - 0.5) * 2).Unit -- v6.43: forks point away along the bolt, short (was 35-60% of the bolt, crossed back over it)
+				local off = (u * (0.7 + math.random() * 0.6) + side * (math.random() - 0.5) * 2 + side2 * (math.random() - 0.5) * 2).Unit -- forks point away along the bolt, short
 				FORK.zap(jp, jp + off * (len * (0.16 + math.random() * 0.14)), col, thick * 0.5, life * 0.7, 0)
 			end
 		end
@@ -1349,11 +1324,11 @@ do
 		end
 	end
 
-	function FORK.travelFx(root, from, to, col, noSound) -- v6.13: the blink effect between two points (sound, bolts, trail, sparks); used for local and other script users' travel
+	function FORK.travelFx(root, from, to, col, noSound) -- the blink effect between two points (sound, bolts, trail, sparks); used for local and other script users' travel
 		if typeof(from) ~= "Vector3" or typeof(to) ~= "Vector3" or typeof(col) ~= "Color3" then return end
-		FORK.blinkHide(root) -- v6.36: the same 0.25s character/fork disappearance the game's own travel plays
+		FORK.blinkHide(root) -- the same 0.25s character/fork disappearance the game's own travel plays
 		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
-		-- v6.41: the game's own blink sound is back; no strikes were ever supposed to be part of the teleport
+		-- the game's own blink sound is back; no strikes were ever supposed to be part of the teleport
 		if not noSound and root and root.Parent then FORK.travelSfx(root) end
 		for i = 1, 3 do
 			local lift = Vector3.new(0, (i - 2) * 0.9, 0)
@@ -1398,7 +1373,7 @@ do
 		Debris:AddItem(p, 1.6)
 	end
 
-	-- v6.36: the game's own travel (ThrowWeapon.playTravelStreak) hides the teleporting character for 0.25s on arrival:
+	-- the game's own travel (ThrowWeapon.playTravelStreak) hides the teleporting character for 0.25s on arrival:
 	-- every BasePart and Decal in the character gets LocalTransparencyModifier = 1, then 0. That property is client-only,
 	-- so every client running this script hides the teleporting player for itself; this is what makes the character and
 	-- the fork briefly disappear during the real Lightning Fork travel. Copied here for both the local and remote blink.
@@ -1434,7 +1409,7 @@ do
 		S.ringCol = prev
 	end
 
-	-- v6.38: one sky-to-ground lightning strike. v6.40: used only by the flight takeoff now (the teleport is silent);
+	-- one sky-to-ground lightning strike. used only by the flight takeoff now (the teleport is silent);
 	-- the bolts, ring and arcs are drawn locally on every client, and the sound is parented to the strike point,
 	-- so other script users see and hear it exactly where it landed too. id/dur pick the sound per strike.
 	function FORK.travelStrike(root, pos, col, volScale, pitch, tag, id, dur)
@@ -1459,7 +1434,7 @@ do
 		FORK.zap(sky + Vector3.new(r() * 6, 0, r() * 6), ground, col, 0.19, 0.32, 1)
 		FORK.colRing(CFrame.new(ground + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, 0, PI / 2), 18, col)
 		FORK.radial(ground + Vector3.new(0, 1.2, 0), col, 30)
-		-- v6.39: one sound per strike (FK.StrikeSfxId / FK.StrikeSfxId2); the old thunder/boom/zap layers are gone
+		-- one sound per strike (FK.StrikeSfxId / FK.StrikeSfxId2); the old thunder/boom/zap layers are gone
 		local a = Instance.new("Attachment")
 		a.Name = "WP_TravelStrike"
 		a.Parent = Workspace.Terrain
@@ -1468,7 +1443,7 @@ do
 		FORK.playAbs(a, id or FK.StrikeSfxId, (FK.StrikeSfxVolume or 1) * (volScale or 1), pitch or 1, dur or FK.StrikeSfxDur or 3, FK.StrikeSfxStart or 0, 300, tag)
 	end
 
-	-- v6.16: T is the flyer's state table: S for the local player, the remote record r for another script user.
+	-- T is the flyer's state table: S for the local player, the remote record r for another script user.
 	-- It needs T.vel (Vector3), T.heading (Vector3), T.boost (0..1), optionally T.trick, and keeps T.zapT / T.aura itself.
 	FORK.sfxLive = 0
 	FORK.dl, FORK.assetResolved, FORK.assetId, FORK.assetNote, FORK.assetCheckT = nil, false, nil, nil, 0
@@ -1503,7 +1478,7 @@ do
 			FORK.assetResolved = false
 		end)
 	end
-	function FORK.sfxAsset() -- the custom sound, or nil (then the v6.18 library sounds play); SfxId > local file > nil
+	function FORK.sfxAsset() -- the custom sound, or nil (then the library sounds play); SfxId > local file > nil
 		if FK.SfxId then return FK.SfxId end
 		if FORK.dl == "pending" then return nil end
 		if FORK.assetResolved and (FORK.assetId or os.clock() - FORK.assetCheckT < 3) then return FORK.assetId end
@@ -1533,7 +1508,7 @@ do
 		return FORK.assetId
 	end
 	ensureSfxFile()
-	function FORK.sfxOne(parent, kind, vol, pitch, dur, ovr) -- v6.18: "zap" = a crackle clip, "thunder" = the big burst; custom ids from FK.SfxIds win, the v6.17 fork sounds are the fallback
+	function FORK.sfxOne(parent, kind, vol, pitch, dur, ovr) -- "zap" = a crackle clip, "thunder" = the big burst; custom ids from FK.SfxIds win, the built-in fork sounds are the fallback
 		if FK.Sfx == false or not (parent and parent.Parent) then return end
 		if FORK.sfxLive >= (FK.SfxMax or 10) then return end
 		local ids = FK.SfxIds or {}
@@ -1578,7 +1553,7 @@ do
 		task.delay(dur + 0.1, function() FORK.sfxLive -= 1 end)
 	end
 
-	-- v6.28: one-shot sounds at an absolute volume (throw thunder, impact rumble, travel blink)
+	-- one-shot sounds at an absolute volume (throw thunder, impact rumble, travel blink)
 	function FORK.playAbs(parent, id, vol, pitch, dur, startAt, rollMax, tag)
 		if FK.Sfx == false or not (id and parent and parent.Parent) then return nil end
 		local s = FORK.newSound and FORK.newSound(id) or Instance.new("Sound")
@@ -1608,7 +1583,7 @@ do
 		local ok, snd = pcall(function() return RS.Models.Weapons.DevWeap.ToyHammer.Handle.Rock end)
 		return (ok and snd and snd:IsA("Sound") and snd.SoundId ~= "") and snd.SoundId or "rbxassetid://18511963025"
 	end
-	-- v6.41: the game's own travel blink sound, restored. It is the only sound on the teleport;
+	-- the game's own travel blink sound, restored. It is the only sound on the teleport;
 	-- the strike sounds belong to the flight takeoff alone.
 	function FORK.travelSfx(parent)
 		FORK.playAbs(parent, FORK.blinkId(), FK.TravelVolume or 0.9, 1, 1.0, 0, 180, "WP_TravelSfx")
@@ -1657,7 +1632,7 @@ do
 		if type(r) == "table" and o then r.Volume, r.RollOff = o.Volume, o.RollOff end
 	end
 	FORK.lastImpact = { t = 0, p = Vector3.zero }
-	function FORK.impactThunder(pos, col) -- v6.29: thunder strikes where the projectile lands (pos = the game's strike point, 3 studs above the ground)
+	function FORK.impactThunder(pos, col) -- thunder strikes where the projectile lands (pos = the game's strike point, 3 studs above the ground)
 		if FK.ThrowThunder == false or typeof(pos) ~= "Vector3" then return end
 		local now = os.clock()
 		local L = FORK.lastImpact
@@ -1681,7 +1656,7 @@ do
 		FORK.colRing(CFrame.new(ground + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, 0, PI / 2), 18, col)
 		FORK.radial(pos, col, 32)
 	end
-	do -- v6.29: every Lightning Fork strike the game draws on this client lands a thunder strike
+	do -- every Lightning Fork strike the game draws on this client lands a thunder strike
 		local hooked = setmetatable({}, { __mode = "k" })
 		local function strikeColor(part)
 			for _, d in ipairs(part:GetDescendants()) do
@@ -1708,10 +1683,10 @@ do
 	end
 	pcall(FORK.applyRocks)
 
-	;(function() -- v6.18 / v6.24: preload flight + Lightning Fork transform sounds and keep templates cached so clones have IsLoaded = true immediately
+	;(function() -- / preload flight + Lightning Fork transform sounds and keep templates cached so clones have IsLoaded = true immediately
 		local SoundService = game:GetService("SoundService")
 		local old = SoundService:FindFirstChild("WP_ForkSfxCache")
-		if old then pcall(function() old:Destroy() end) end
+		if old then old:Destroy() end
 		local folder = Instance.new("Folder")
 		folder.Name = "WP_ForkSfxCache"
 		folder.Parent = SoundService
@@ -1747,14 +1722,14 @@ do
 				addId(k == "Layer" and FK.SfxLayer or (FK.SfxIds or {})[k])
 			end
 			for _, id in pairs(FK.TransformSfxIds or {}) do addId(id) end
-			addId(FK.ThunderId) addId(FORK.blinkId()) addId(FORK.rockSoundId()) addId(FK.StrikeSfxId) addId(FK.StrikeSfxId2) -- v6.40: preload both takeoff strike sounds
+			addId(FK.ThunderId) addId(FORK.blinkId()) addId(FORK.rockSoundId()) addId(FK.StrikeSfxId) addId(FK.StrikeSfxId2) -- preload both takeoff strike sounds
 			if #list > 0 then
 				pcall(function() game:GetService("ContentProvider"):PreloadAsync(list) end)
 			end
 		end)
 	end)()
 
-	function FORK.sfx(parent, kind, vol, pitch, dur) -- v6.22: layered electricity
+	function FORK.sfx(parent, kind, vol, pitch, dur) -- layered electricity
 		if FORK.sfxAsset() or not FK.SfxLayer then return FORK.sfxOne(parent, kind, vol, pitch, dur) end
 		local ids = FK.SfxIds or {}
 		local a = (kind == "thunder" and ids.Burst) or ids.Crackle
@@ -1767,7 +1742,7 @@ do
 		end
 	end
 
-	;(function() -- v6.24: shared Lightning Fork inspect/transform audio + visual choreography (local & remote)
+	;(function() -- shared Lightning Fork inspect/transform audio + visual choreography (local & remote)
 		local RunService = game:GetService("RunService")
 		local SNAP_TIMES = { 2.88, 3.60, 4.34, 5.08 }
 
@@ -2024,7 +1999,7 @@ do
 					FORK.stepInspectFx(st, ch, root, FORK.color(tNow), tr.TimePosition, {
 						bolt = isPrev,
 						emitters = false,
-						noChargeZaps = true, -- v6.35: no electric bolts around the fork while it is still un-transformed; the climax burst at the transform stays
+						noChargeZaps = true, -- no electric bolts around the fork while it is still un-transformed; the climax burst at the transform stays
 						localMain = mainPart,
 					})
 				end)
@@ -2042,7 +2017,7 @@ do
 		FORK.sfx(root, "zap", isHover and 0.3 or (0.4 + 0.5 * speedFrac), (isHover and 2.2 or (1.7 + 0.7 * speedFrac)) * (0.9 + 0.2 * math.random()), 0.28)
 	end
 
-	function FORK.zapStepFor(T, root, dt, col, speedFrac, isHover) -- v6.47: body electricity with coherent MOVEMENT -- rotating sweeper arcs, limb-jump arcs following the animation, waving trailing bolts, and a surge rhythm (calm builds, then a burst; synced to the aura light via T.surgeEnv). Denser than v6.46 on every axis
+	function FORK.zapStepFor(T, root, dt, col, speedFrac, isHover) -- body electricity with coherent MOVEMENT -- rotating sweeper arcs, limb-jump arcs following the animation, waving trailing bolts, and a surge rhythm (calm builds, then a burst; synced to the aura light via T.surgeEnv)
 		T.elecA = (T.elecA or math.random() * PI * 2) + dt * (3.4 + 3.2 * (speedFrac or 0)) -- continuous rotation phase, advances every frame (before the spawn gate)
 		T.surgeT = (T.surgeT or math.random() * 1.7) + dt
 		local surgeCyc = T.surgeT % 1.7
@@ -2065,14 +2040,14 @@ do
 			for _, n in ipairs(names) do local p = ch:FindFirstChild(n) if p and p:IsA("BasePart") then return p.Position end end
 			return nil
 		end
-		local function jumpArc() -- v6.47: electricity jumping from the fork hand to another limb/torso -- endpoints ride the animation, so the arc stretches and dances instead of sitting in space
+		local function jumpArc() -- electricity jumping from the fork hand to another limb/torso -- endpoints ride the animation, so the arc stretches and dances instead of sitting in space
 			local hp = limbPos({ "RightHand", "Right Arm" })
 			if not hp then return end
 			local targets = { { "LeftHand", "Left Arm" }, { "RightFoot", "Right Leg" }, { "LeftFoot", "Left Leg" }, { "UpperTorso", "Torso" } }
 			local tp = limbPos(targets[math.random(1, #targets)])
 			if tp and (hp - tp).Magnitude > 1.5 then FORK.zap(hp, tp, col, 0.08 * pulse, life, math.random() < 0.4 and 1 or 0) end
 		end
-		local function sweepers(rightv, backv) -- v6.47: two arcs rotating around the body at elecA and elecA+PI, endpoints breathing in/out -- a continuous sweeping motion, not random re-rolls
+		local function sweepers(rightv, backv) -- two arcs rotating around the body at elecA and elecA+PI, endpoints breathing in/out -- a continuous sweeping motion, not random re-rolls
 			for k = 0, 1 do
 				local ang = T.elecA + k * PI
 				local dirv = rightv * math.cos(ang) + backv * math.sin(ang)
@@ -2105,7 +2080,7 @@ do
 		local right = fwd:Cross(Vector3.yAxis)
 		local hasRight = right.Magnitude > 0.05
 		if hasRight then right = right.Unit end
-		local wave = math.sin(T.elecA * 1.3) -- v6.47: trailing bolts wave coherently side to side instead of teleporting randomly each tick
+		local wave = math.sin(T.elecA * 1.3) -- trailing bolts wave coherently side to side instead of teleporting randomly each tick
 		local a = pos + back * (0.6 + math.random() * 0.8) + Vector3.new(r(), r() * 0.6, r()) * 0.7 + (hasRight and right * (wave * 0.9) or Vector3.zero)
 		local b = a + back * (3.5 + math.random() * 4) + Vector3.new(r(), r(), r()) * 1.6
 		FORK.zap(a, b, col, 0.105 * pulse, life, ((T.boost or 0) > 0.2 or T.trick or math.random() < 0.35) and 1 or 0)
@@ -2143,16 +2118,16 @@ do
 				A.light = l
 			end
 		end
-		A.flickT = (A.flickT or 0) - dt -- v6.43: smoothed electric hum (a fresh random every frame was a 60Hz strobe)
+		A.flickT = (A.flickT or 0) - dt -- smoothed electric hum (a fresh random every frame was a 60Hz strobe)
 		if A.flickT <= 0 then A.flickT = 0.07 + math.random() * 0.08 A.flickGoal = 0.75 + math.random() * 0.45 end
 		A.flick = (A.flick or 1) + ((A.flickGoal or 1) - (A.flick or 1)) * (1 - math.exp(-22 * dt))
 		local flick = A.flick
 		if A.light and A.light.Parent then
 			A.light.Color = col
 			A.light.Range = (11 + 8 * speedFrac) * GLOW.AuraRangeScale
-			A.light.Brightness = (hovering and 2 or (3.5 + 3 * speedFrac)) * flick * (1 + 0.7 * (T.surgeEnv or 0)) * GLOW.AuraLightScale -- v6.47: the light surges with the body-electricity burst rhythm (zapStepFor sets T.surgeEnv just before this runs)
+			A.light.Brightness = (hovering and 2 or (3.5 + 3 * speedFrac)) * flick * (1 + 0.7 * (T.surgeEnv or 0)) * GLOW.AuraLightScale -- the light surges with the body-electricity burst rhythm (zapStepFor sets T.surgeEnv just before this runs)
 		end
-		local lid = FORK.sfxAsset() or (FK.SfxIds or {}).Loop -- v6.18: looping aura under the flyer, louder with speed
+		local lid = FORK.sfxAsset() or (FK.SfxIds or {}).Loop -- looping aura under the flyer, louder with speed
 		if lid and FK.Sfx ~= false then
 			if not (A.loop and A.loop.Parent) then
 				local s = Instance.new("Sound")
@@ -2179,18 +2154,18 @@ do
 		A.prevBoost = boost
 		if FK.GroundArcs ~= false then
 			A.groundT += dt
-			local iv = hovering and 0.9 or math.max(0.26, 0.52 - 0.26 * speedFrac) -- v6.46: volley interval for a random 1-3 bolt count (average 2)
+			local iv = hovering and 0.9 or math.max(0.26, 0.52 - 0.26 * speedFrac) -- volley interval for a random 1-3 bolt count (average 2)
 			if A.groundT >= iv then
 				A.groundT = 0
 				A.rp = A.rp or RaycastParams.new()
 				A.rp.FilterType = Enum.RaycastFilterType.Exclude
 				A.rp.FilterDescendantsInstances = { ch, ensureFolder() }
-				local hit = Workspace:Raycast(root.Position, Vector3.new(0, -2000, 0), A.rp) -- v6.44: always reaches the ground, whatever the altitude (was capped at 70 studs)
+				local hit = Workspace:Raycast(root.Position, Vector3.new(0, -2000, 0), A.rp) -- always reaches the ground, whatever the altitude
 				if hit then
 					local alt = (root.Position - hit.Position).Magnitude
 					local center = hit.Position
-					local spreadR = math.clamp(alt * 0.16, 3.5, 24) -- v6.45: landing points fan out wider the higher you are
-					local n = math.random(1, math.max(1, math.floor(FK.GroundVolley or 3))) -- v6.46: random volley size, sometimes 1, sometimes 2, sometimes 3 (was a fixed fan)
+					local spreadR = math.clamp(alt * 0.16, 3.5, 24) -- landing points fan out wider the higher you are
+					local n = math.random(1, math.max(1, math.floor(FK.GroundVolley or 3))) -- random volley size, sometimes 1, sometimes 2, sometimes 3
 					local baseThick = math.min(0.14 + alt * 0.0009, 0.24)
 					local phase = math.random() * PI * 2
 					for i = 1, n do
@@ -2200,7 +2175,7 @@ do
 						local land = center + dirv * (spreadR * (0.35 + math.random() * 0.65)) + Vector3.new(0, 0.1, 0)
 						local th = baseThick * (i == 1 and 1 or 0.8)
 						FORK.zap(top, land, col, th, 0.24, 0)
-						if i == 1 or i == 3 then -- v6.45: impact forks on two of the bolts, splitting just above their landing points
+						if i == 1 or i == 3 then -- impact forks on two of the bolts, splitting just above their landing points
 							local fa = top:Lerp(land, 0.84) + Vector3.new((math.random() - 0.5) * 1.2, 0, (math.random() - 0.5) * 1.2)
 							local fang = math.random() * PI * 2
 							local foff = Vector3.new(math.cos(fang), 0, math.sin(fang)) * (2 + math.random() * 3)
@@ -2223,7 +2198,7 @@ do
 		local A = T.aura
 		if not A then return end
 		T.aura = nil
-		if A.light then pcall(function() A.light:Destroy() end) end
+		if A.light then A.light:Destroy() end
 		if A.loop then
 			local l = A.loop
 			pcall(function() TweenService:Create(l, TweenInfo.new(0.35), { Volume = 0 }):Play() end)
@@ -2233,13 +2208,13 @@ do
 
 	function FORK.destroyAura() FORK.destroyAuraFor(S) end
 
-	function FORK.buildFxOn(ch, col, prefix) -- v6.2: shared R15 + R6 lightning trail/emitter builder (used for local and synced script flyers)
+	function FORK.buildFxOn(ch, col, prefix) -- shared R15 + R6 lightning trail/emitter builder (used for local and synced script flyers)
 		prefix = prefix or "WP_Flight"
 		local list = {}
 		local fx = RS:FindFirstChild("Effects") and RS.Effects:FindFirstChild("LightningFork")
-		-- v6.45: flight trails are electric ARC SEGMENTS trailing the hands/feet (spawned from limb position history in
-		-- renderStep/updateRemoteFx), replacing the BlinkTrail ribbons (v6.43 tapered them, but a ribbon streak texture on
-		-- four swinging limbs still read as solid scarves). Entries keep the disposable shape destroyTrails expects (an
+		-- flight trails are electric ARC SEGMENTS trailing the hands/feet (spawned from limb position history in
+		-- renderStep/updateRemoteFx), replacing the BlinkTrail ribbons (a ribbon streak texture on
+		-- four swinging limbs reads as solid scarves). Entries keep the disposable shape destroyTrails expects (an
 		-- Attachment to destroy); the limb itself is only referenced via the e.part hash field, never destroyed.
 		local limbDefs = {
 			{ "RightHand", 0 }, { "LeftHand", 0 }, { "RightFoot", 0 }, { "LeftFoot", 0 },
@@ -2274,7 +2249,7 @@ do
 		local rHand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
 		local lHand = ch:FindFirstChild("LeftHand") or ch:FindFirstChild("Left Arm")
 		if fx then
-			if root then -- v6.43: rates roughly halved -- these are burst emitters (blink/strike) run continuously, so at full rate they were particle soup over the bolts/trails
+			if root then -- rates roughly halved -- these are burst emitters (blink/strike) run continuously, so at full rate they were particle soup over the bolts/trails
 				addEmitter(root, fx:FindFirstChild("BlinkArc"), "BlinkArc", 2, 7, 0.55)
 				addEmitter(root, fx:FindFirstChild("BlinkSpark"), "BlinkSpark", 2, 6, 0.55)
 			end
@@ -2309,7 +2284,7 @@ do
 		return list
 	end
 
-	-- v6.48: arc-trail step shared by the local and remote render loops (was copy-pasted in both): sample the limb's
+	-- arc-trail step shared by the local and remote render loops: sample the limb's
 	-- position history every frame and spawn fading zap segments from its lagged position, so segments stream behind it
 	function FORK.arcTrailStep(e, dt, on, speed, col)
 		local part = e.part
@@ -2330,9 +2305,9 @@ do
 		end
 	end
 
-	function FORK.makeTrails(ch) -- v6.2: R15 + R6 BlinkTrail ribbons + ambient & flight lightning emitters
+	function FORK.makeTrails(ch) -- R15 + R6 BlinkTrail ribbons + ambient & flight lightning emitters
 		local col = FORK.color(sailorTool())
-		S.forkCol = col -- v6.42: latch the fork's colour for the whole flight (unequipping it mid-air must not turn the FX blue)
+		S.forkCol = col -- latch the fork's colour for the whole flight (unequipping it mid-air must not turn the FX blue)
 		S.wingCol, S.ringCol = col, col
 		S.trails = FORK.buildFxOn(ch, col, "WP_Flight")
 		S.trailCol = col
@@ -2366,7 +2341,7 @@ do
 			S.forkCol = FORK.color(ft)
 			col = S.forkCol -- the fork has no wings: its lightning colour drives trails, ghosts and sparks
 		elseif S.forkFx and S.forkCol then
-			col = S.forkCol -- v6.42: fork unequipped mid-flight: keep the latched colour instead of falling back to blue
+			col = S.forkCol -- fork unequipped mid-flight: keep the latched colour instead of falling back to blue
 		end
 		S.featherList, S.starList, S.wingCol, S.wingFxT = feathers, stars, col, os.clock()
 	end
@@ -2468,7 +2443,7 @@ do
 		FORK.destroyAura()
 		if not S.trails then return end
 		for _, e in ipairs(S.trails) do
-			for _, i in ipairs(e) do pcall(function() i:Destroy() end) end
+			for _, i in ipairs(e) do i:Destroy() end
 		end
 		S.trails = nil
 	end
@@ -2503,7 +2478,7 @@ do
 	end
 
 	local function destroyRig()
-		for _, i in pairs(S.rig) do pcall(function() i:Destroy() end) end
+		for _, i in pairs(S.rig) do i:Destroy() end
 		S.rig = {}
 	end
 
@@ -2786,7 +2761,7 @@ do
 			dir = rootAnchoredAim(ch, root, hPos, computeThrowAimDir(root, tool), Workspace:FindFirstChild("Projectiles"))
 		end
 		localBeacon.throwDir = (typeof(dir) == "Vector3" and dir.Magnitude > 0.1) and dir.Unit or Vector3.new(0, 0, -1)
-		-- v6.27: hold the state-5 pulse a little longer than before (0.34 -> 0.46 s). The beacon and
+		-- hold the state-5 pulse a little longer than before (0.34 -> 0.46 s). The beacon and
 		-- aim speeds replicate a network tick behind the animation, so a short pulse could be missed
 		-- by observers and the remote bolt arrived late or not at all.
 		localBeacon.throwUntil = os.clock() + 0.46
@@ -2811,7 +2786,7 @@ do
 		if not FORK.isFork(tool) then stopLocalBeacon() return end
 		local throwing = os.clock() < localBeacon.throwUntil
 		local state = throwing and 5 or (S.flying and 4 or (tool:GetAttribute("Inspecting") == true and 2 or (tool:GetAttribute("Transformed") == true and 3 or 1)))
-		if not throwing and os.clock() < (localBeacon.travelUntil or 0) then state = 6 end -- v6.13: travel pulse (state 6 -> codes 36..42)
+		if not throwing and os.clock() < (localBeacon.travelUntil or 0) then state = 6 end -- travel pulse (state 6 -> codes 36..42)
 		local idx = nearestBeaconIdx(FORK.rawColor(tool))
 		local code = (state - 1) * 7 + idx -- 1..35 (state 5 = throw)
 		local isR6 = hum.RigType == Enum.HumanoidRigType.R6
@@ -2869,7 +2844,7 @@ do
 		end
 	end
 	flight.BeaconState = function() return localBeacon end
-	flight.MarkTravel = function() localBeacon.travelUntil = os.clock() + 0.45 end -- v6.13: called by the preview fork's travel
+	flight.MarkTravel = function() localBeacon.travelUntil = os.clock() + 0.45 end -- called by the preview fork's travel
 
 	local function stopAnims(fade)
 		local A = S.anim
@@ -2939,7 +2914,7 @@ do
 	end
 
 	-- hover <-> glide by speed; while boost is held the boost animation takes over and its
-	-- playback speed follows the real boost speed (v6.26: "flying animation pack" Run)
+	-- playback speed follows the real boost speed ("flying animation pack" Run)
 	local function updateAnims(dt)
 		local A = S.anim
 		if not A then return end
@@ -2954,7 +2929,7 @@ do
 			boostReady = okLen and type(len) == "number" and len > 0
 		end
 		local b = boostReady and math.clamp(S.boost or 0, 0, 1) or 0
-		b = b * math.clamp((S.speedNow - FK.Cruise * 0.55) / math.max(FK.Cruise * 0.45, 1), 0, 1) -- v6.30
+		b = b * math.clamp((S.speedNow - FK.Cruise * 0.55) / math.max(FK.Cruise * 0.45, 1), 0, 1)
 		local want = { Hover = (1 - g) * (1 - b), Glide = g * (1 - b), Boost = b }
 		if not A.tracks.Hover then want.Glide, want.Hover = want.Glide + want.Hover, 0 end
 		if not A.tracks.Glide then want.Hover, want.Glide = want.Hover + want.Glide, 0 end
@@ -2969,7 +2944,7 @@ do
 		local gt = A.tracks.Glide
 		if gt then
 			local f = math.clamp(S.speedNow / (FK.Cruise * FK.BoostMultiplier), 0, 1)
-			-- v6.25: the glide pose plays faster while steering sideways, which reads as a fancier turn
+			-- the glide pose plays faster while steering sideways, which reads as a fancier turn
 			pcall(function() gt:AdjustSpeed(lerpn(0.9, 1.45, f) * (1 + (FK.SteerAnimSpeed - 1) * (S.steerW or 0))) end)
 		end
 		local bt = A.tracks.Boost
@@ -3033,7 +3008,7 @@ do
 		return dur
 	end
 
-	-- ---------- v6.0 takeoff emote segment ----------
+	-- ---------- takeoff emote segment ----------
 	-- plays FK.TakeoffEmote.Start..Stop of the emote over the hover pose and returns how long the takeoff trick lasts, or nil when the emote track is not available
 	local function playEmote()
 		local A = S.anim
@@ -3092,7 +3067,7 @@ do
 	local LOCO_FOLDERS = { "walk", "run", "idle", "jump", "fall", "climb", "swim", "swimidle" }
 	local PRIO_RANK = { Core = 0, Idle = 1, Movement = 2, Action = 3, Action2 = 4, Action3 = 5, Action4 = 6 }
 	local EASE_STYLE = { Linear = Enum.EasingStyle.Linear, Cubic = Enum.EasingStyle.Cubic, CubicV2 = Enum.EasingStyle.Cubic, Elastic = Enum.EasingStyle.Elastic, Bounce = Enum.EasingStyle.Bounce }
-	local ksCache, ksPending = {}, {} -- id -> { poses = { [poseName] = { key, ... } } } | false when the fetch failed
+	local ksCache, ksPending = {}, {} -- id -> { poses = { [poseName] = { key,... } } } | false when the fetch failed
 
 	local function idKey(id)
 		return id and tostring(id):match("(%d+)%s*$") or nil
@@ -3313,10 +3288,10 @@ do
 	-- ---------- rigid wings ----------
 	-- The game's wing sprites are two "Wing" emitters on the UpperTorso attachments "Wing Left" / "Wing right". They ride the animated torso, so they swayed with the
 	-- hover/glide animations and stayed behind in the flip. While flying, copies of the two emitters sit on an invisible anchor that is set every frame, after the animation:
-	--   * rigid pose: the torso's AVERAGE pose against the root (measured for the two animation ids in FK.WingPin), blended between hover and glide only when the body really
-	--     switches pose (hysteresis), so the wings neither sway with the run cycle nor slide with every speed change;
-	--   * flip: the anchor locks onto the live torso while the takeoff flip plays, so the wings stay attached to the body;
-	--   * other animation ids: the wing pose is the torso's pose against the root, smoothed over FK.WingFallbackTau seconds.
+	-- * rigid pose: the torso's AVERAGE pose against the root (measured for the two animation ids in FK.WingPin), blended between hover and glide only when the body really
+	-- switches pose (hysteresis), so the wings neither sway with the run cycle nor slide with every speed change;
+	-- * flip: the anchor locks onto the live torso while the takeoff flip plays, so the wings stay attached to the body;
+	-- * other animation ids: the wing pose is the torso's pose against the root, smoothed over FK.WingFallbackTau seconds.
 	-- The game's own emitters are cleared and muted while the copies run (a wing the game switches on is muted at once, so nothing doubles) and restored on landing.
 	local function destroyWingPin()
 		local P = S.wingPin
@@ -3454,7 +3429,7 @@ do
 		end
 	end
 
-	-- ---------- wing alignment (v5.3), rigid on the back (v5.5) ----------
+	-- ---------- wing alignment, rigid on the back ----------
 	local wingAlign = { base = setmetatable({}, { __mode = "k" }), k = 0, wg = 0, follow = 1, fwR = 0, fwP = 0 }
 	local WING_ATTACHMENTS = { "Wing Left", "Wing right" }
 	local function restoreWingAlign()
@@ -3611,10 +3586,7 @@ do
 		if not ch then return false end
 		local tool = sailorTool()
 		if not eligible(tool) then return false end
-		if not startAnims(hum, ch) then
-			setStatus("flight: could not load the avatar's animations (set Flight.Config.Anim.Hover / .Glide to animation ids)")
-			return false
-		end
+		if not startAnims(hum, ch) then return false end
 		destroyTrails()
 		rayParams.FilterDescendantsInstances = buildRayIgnore(ch)
 		makeTrails(ch)
@@ -3640,7 +3612,7 @@ do
 		ring(CFrame.new(root.Position - Vector3.new(0, 2.8, 0)) * CFrame.Angles(0, 0, PI / 2), forkCol and 24 or 34)
 		local st = previewState[tool]
 		if forkCol then
-			-- v6.41: two lightning strikes at flight takeoff, each with its own sound and its own flash:
+			-- two lightning strikes at flight takeoff, each with its own sound and its own flash:
 			-- strike 1 (131300621) now, strike 2 (136200956329896) FK.TakeoffStrikeGap later, so the two booms do not overlap.
 			FORK.travelStrike(root, root.Position, forkCol, 1, 1, "WP_TakeoffStrike", FK.StrikeSfxId, FK.StrikeSfxDur)
 			local strikeAng = math.random() * math.pi * 2
@@ -3684,7 +3656,6 @@ do
 		else
 			flipPhase()
 		end
-		setStatus("flying: WASD move, Space ascend, Ctrl descend, Shift boost, G unfly")
 		return true
 	end
 
@@ -3773,7 +3744,6 @@ do
 	local function physicsStep(dt)
 		local tool = sailorTool()
 		local ok = eligible(tool)
-		if ok and not S.wasEligible then setStatus((FORK.isFork(tool) and "Lightning Fork" or "Sailor") .. " flight ready: triple jump to fly (G toggles)") end
 		S.wasEligible = ok
 		if S.flying and not ok and not (tool and tool:GetAttribute("Inspecting") == true) then land("untransformed") end -- a transform mid-air keeps flying
 		if not (S.flying or S.mode) then return end
@@ -3817,7 +3787,7 @@ do
 		local mx = (down(Enum.KeyCode.D) and 1 or 0) - (down(Enum.KeyCode.A) and 1 or 0)
 		local mz = (down(Enum.KeyCode.W) and 1 or 0) - (down(Enum.KeyCode.S) and 1 or 0)
 		if mx == 0 and mz == 0 then mx, mz = analogMove() end
-		-- v6.25: remember the steering direction so the animation blend can react (backwards vs left/right)
+		-- remember the steering direction so the animation blend can react (backwards vs left/right)
 		local backTarget = (mz < -0.15) and 1 or 0
 		local steerTarget = (math.abs(mx) > 0.15) and 1 or 0
 		S.backW = (S.backW or 0) + (backTarget - (S.backW or 0)) * (1 - math.exp(-9 * dt))
@@ -3827,7 +3797,7 @@ do
 		S.steerSign = steerSign
 		S.steerKick = (S.steerKick or 0) * math.exp(-(FK.SteerRollRate or 9) * dt)
 		local my = ((down(FK.Keys.Ascend) or MT.up) and 1 or 0) - ((down(FK.Keys.Descend) or MT.down) and 1 or 0)
-		local boosting = (down(FK.Keys.Boost) or MT.boost) and (mx ~= 0 or mz ~= 0) -- v6.30: Shift alone is not a boost
+		local boosting = (down(FK.Keys.Boost) or MT.boost) and (mx ~= 0 or mz ~= 0) -- Shift alone is not a boost
 		local speed = FK.Cruise * (boosting and FK.BoostMultiplier or 1)
 		S.boost += ((boosting and 1 or 0) - S.boost) * (1 - math.exp(-6 * dt))
 
@@ -3895,7 +3865,7 @@ do
 		lv.VectorVelocity = S.vel
 
 		local sp = S.vel.Magnitude
-		-- v6.25: pitch from the HORIZONTAL speed, not the forward component, so backwards and sideways flight lie flat instead of flipping upside down
+		-- pitch from the HORIZONTAL speed, not the forward component, so backwards and sideways flight lie flat instead of flipping upside down
 		local hSpeed = math.sqrt(S.vel.X * S.vel.X + S.vel.Z * S.vel.Z)
 		local leanT = 0.1
 		if sp > 4 then leanT = math.atan2(hSpeed, S.vel.Y) * math.clamp(sp / 10, 0.15, 1) end
@@ -3927,7 +3897,7 @@ do
 
 		-- the glide animation already lies the torso flat, so the root only follows the velocity direction (phi) instead of tipping the whole body 90 degrees
 		local phi = currentPhi()
-		-- v6.25: pressing S turns the body the opposite way so it faces where it is travelling; sideways steering still turns into travel.
+		-- pressing S turns the body the opposite way so it faces where it is travelling; sideways steering still turns into travel.
 		local yawT = 0
 		local backW = S.backW or 0
 		local df = Vector3.new(dir.X, 0, dir.Z)
@@ -3945,7 +3915,7 @@ do
 
 		local frame = CFrame.lookAt(Vector3.zero, hv)
 		local sway = FK.HoverSway * S.bobW * math.sin(S.bobT * bobOmega * 0.8)
-		-- v6.25: a slow side-to-side sway while flying backwards, and a decaying roll kick when steering left/right
+		-- a slow side-to-side sway while flying backwards, and a decaying roll kick when steering left/right
 		local backSway = (FK.BackSway or 0) * (S.backW or 0) * math.sin(S.bobT * 2 * PI * (FK.BackSwayRate or 0.85))
 		local steerKick = (S.steerKick or 0) * (S.steerW or 0)
 		local roll = S.bank + sway + backSway + steerKick
@@ -3955,8 +3925,8 @@ do
 
 	local function renderStep(dt)
 		local active = S.flying or S.mode == "land"
-		FORK.fxUpdate() -- v6.14: fades every live bolt part
-		FORK.applyRocks() -- v6.28: keeps the impact rumble at FK.RockVolume / FK.RockRollOff (live-tunable)
+		FORK.fxUpdate() -- fades every live bolt part
+		FORK.applyRocks() -- keeps the impact rumble at FK.RockVolume / FK.RockRollOff (live-tunable)
 		updateAnims(dt)
 		updateWingPin(dt)
 		updateWingAlign(dt)
@@ -3977,7 +3947,7 @@ do
 			if S.forkFx then
 				local ft = sailorTool()
 				if FORK.isFork(ft) then S.forkCol = FORK.color(ft) end
-				col = S.forkCol or FORK.color(ft) -- v6.42: latched fork colour, so unequipping it mid-flight never flashes blue
+				col = S.forkCol or FORK.color(ft) -- latched fork colour, so unequipping it mid-flight never flashes blue
 				S.wingCol, S.ringCol = col, col
 			end
 			local trailsOn = S.flying and (S.speedNow > (S.forkFx and 6 or 25) or S.takeoffPhase ~= nil)
@@ -4071,7 +4041,7 @@ do
 						pcall(function()
 							tr:GetMarkerReachedSignal("Hit"):Once(function()
 								if S.dead or lp.Character ~= ch or not forkInThrowMode(sailorTool()) then return end
-								-- v6.27: give the local FastCast projectile a couple of frames to show up first.
+								-- give the local FastCast projectile a couple of frames to show up first.
 								-- Its real launch direction is the ground truth; only if it was not seen do we
 								-- fall back to the aim estimate, so a throw is never announced twice with two
 								-- slightly different directions.
@@ -4144,7 +4114,7 @@ do
 		onJumpPress()
 	end)
 
-	-- ---------- touch controls (v5.9 joystick + v6.23 ContextActionUtility round buttons matching Travel) ----------
+	-- ---------- touch controls (joystick + ContextActionUtility round buttons matching Travel) ----------
 	;(function()
 		local GuiService = game:GetService("GuiService")
 		local holds = {} -- input object -> "up" / "down" / "boost"
@@ -4152,7 +4122,7 @@ do
 			if FK.TouchButtons == false or FK.TouchUI == false then return false end
 			return FK.TouchButtons == true or UIS.TouchEnabled
 		end
-		local function stickWanted() -- v5.9 joystick
+		local function stickWanted() -- joystick
 			return FK.TouchStick == true or (FK.TouchStick == nil and UIS.TouchEnabled)
 		end
 		local function releaseAll()
@@ -4200,8 +4170,8 @@ do
 			local fb = fallbackBtns[name]
 			if not fb then return end
 			fallbackBtns[name] = nil
-			for _, c in ipairs(fb.conns) do pcall(function() c:Disconnect() end) end
-			if fb.btn then pcall(function() fb.btn:Destroy() end) end
+			for _, c in ipairs(fb.conns) do c:Disconnect() end
+			if fb.btn then fb.btn:Destroy() end
 		end
 
 		local function bindFallbackButton(name, titleText, pos, fn)
@@ -4389,7 +4359,7 @@ do
 			g.Name = "WeaponPreviewTouch"
 			g.ResetOnSpawn = false
 			g.DisplayOrder = 50
-			-- v5.9 on-screen joystick: a touch that starts inside the zone is the neutral point, the offset from it (clamped to StickRadius) is the stick
+			-- on-screen joystick: a touch that starts inside the zone is the neutral point, the offset from it (clamped to StickRadius) is the stick
 			stickZone = Instance.new("Frame")
 			stickZone.Name = "WPStick"
 			stickZone.BackgroundTransparency = 1
@@ -4482,7 +4452,7 @@ do
 		MT.Destroy = function()
 			unbindAllButtons()
 			MT.stickX, MT.stickY, MT.stickOn = 0, 0, false
-			if MT.gui then pcall(function() MT.gui:Destroy() end) MT.gui = nil end
+			if MT.gui then MT.gui:Destroy() MT.gui = nil end
 		end
 		if stickWanted() then
 			local ok, err = pcall(buildTouchUI)
@@ -4490,9 +4460,8 @@ do
 		end
 		if buttonsWanted() and UIS.TouchEnabled then getCau() end
 	end)()
-	
 
-	-- v6.34: no walking/running sound while flying. The game's RbxCharacterSounds keeps "Running" and "Climbing" (both rbxasset://sounds/action_footsteps_plastic.mp3)
+	-- no walking/running sound while flying. The game's RbxCharacterSounds keeps "Running" and "Climbing" (both rbxasset://sounds/action_footsteps_plastic.mp3)
 	-- as Sound instances under HumanoidRootPart (read live: classic Sounds, SoundService.CharacterSoundsUseNewApi = Default; the AudioPlayer branch is only for the new API).
 	-- Volume is set to 0 for as long as the flight, takeoff or landing lasts and put back afterwards; Playing is left alone because RbxCharacterSounds flips it itself.
 	do
@@ -4551,14 +4520,14 @@ do
 		if not ok and not S.errored then S.errored = true warn("[SailorFlight] render: " .. tostring(err)) end
 	end)
 
-	-- v6.5: passive multiplayer visual sync (REMOTE_FX) across all Lightning Fork states (1=held, 2=inspect, 3=transformed, 4=flying, 5=throw)
+	-- passive multiplayer visual sync (REMOTE_FX) across all Lightning Fork states (1=held, 2=inspect, 3=transformed, 4=flying, 5=throw)
 	local clearAllRemoteFx
 	;(function()
 	local REMOTE_ANIMS = {
 		["112089880074848"] = true,
 		["85564489381760"] = true,
 		["78632293552542"] = true,
-		-- v6.26: the boost animation ("flying animation pack" Run). Without this the remote normalizer
+		-- the boost animation ("flying animation pack" Run). Without this the remote normalizer
 		-- treats it as a foreign Action4 loop and stops it, so other script users never saw the boost pose.
 		["92072463944520"] = true,
 	}
@@ -4731,7 +4700,7 @@ do
 	end
 	local function clearRemoteBodyFx(r)
 		for _, inst in ipairs(r.bodyFx or {}) do
-			if typeof(inst) == "Instance" then pcall(function() inst:Destroy() end) end
+			if typeof(inst) == "Instance" then inst:Destroy() end
 		end
 		r.bodyFx = nil
 	end
@@ -4739,7 +4708,7 @@ do
 		FORK.destroyAuraFor(r)
 		for _, e in ipairs(r.trails or {}) do
 			for _, inst in ipairs(e) do
-				if typeof(inst) == "Instance" then pcall(function() inst:Destroy() end) end
+				if typeof(inst) == "Instance" then inst:Destroy() end
 			end
 		end
 		r.trails = nil
@@ -4748,12 +4717,12 @@ do
 		local r = remoteFlyers[p]
 		if not r then return end
 		remoteFlyers[p] = nil
-		if r.prop then pcall(function() r.prop:Destroy() end) end
+		if r.prop then r.prop:Destroy() end
 		clearRemoteBodyFx(r)
 		clearRemoteTrails(r)
 		clearRemoteAnims(r)
 	end
-	local remoteForkCol = setmetatable({}, { __mode = "k" }) -- v6.42: last Lightning Fork colour per player, for flights after they unequip it
+	local remoteForkCol = setmetatable({}, { __mode = "k" }) -- last Lightning Fork colour per player, for flights after they unequip it
 	local function detectRemoteForkState(p)
 		local ch = p.Character
 		if not ch then return 0 end
@@ -4861,8 +4830,8 @@ do
 			p.Parent = fold
 			Debris:AddItem(p, 1.8)
 		end
-		if snap then pcall(FORK.rockSfx, strikePos) end -- v6.28: the game's earth rumble on remote impacts
-		pcall(FORK.impactThunder, strikePos, col) -- v6.29: thunder lands with the remote projectile
+		if snap then pcall(FORK.rockSfx, strikePos) end -- the game's earth rumble on remote impacts
+		pcall(FORK.impactThunder, strikePos, col) -- thunder lands with the remote projectile
 		local okR, thMod = pcall(require, RS.Modules:FindFirstChild("ToyHammerEffects"))
 		if okR and thMod and thMod.GroundRocks and snap then
 			pcall(thMod.GroundRocks, strikePos, fold)
@@ -4918,7 +4887,7 @@ do
 		local tr = (srcTrail and srcTrail:IsA("Trail")) and srcTrail:Clone() or Instance.new("Trail")
 		tr.Attachment0, tr.Attachment1 = a0, a1
 		tr.Color = ColorSequence.new(col)
-		if not (srcTrail and srcTrail:IsA("Trail")) then tr.LightEmission = 1 end -- v6.30
+		if not (srcTrail and srcTrail:IsA("Trail")) then tr.LightEmission = 1 end
 		tr.Enabled = true
 		tr.Parent = proj
 		proj.CFrame = CFrame.lookAt(origin, origin + visualDir)
@@ -4947,7 +4916,7 @@ do
 		end)
 	end
 	local THROW_ANIM_NUM = "135974492686126"
-	local function normalizeRemoteFlightAnims(r) -- v6.19
+	local function normalizeRemoteFlightAnims(r)
 		if FK.RemoteAnimNormalize == false then return end
 		local hum = r.hum
 		if not (hum and hum.Parent and hum.RigType == Enum.HumanoidRigType.R15) then return end
@@ -5009,14 +4978,14 @@ do
 
 								if not hasRealTool then
 									cur.hideUntil = now + 0.9
-									if cur.prop then pcall(function() cur.prop:Destroy() end) cur.prop = nil cur.propMode = nil end
+									if cur.prop then cur.prop:Destroy() cur.prop = nil cur.propMode = nil end
 									spawnRemoteThrowProj(ch, root, col, aimDir)
 								end
 							end
 						else
 							cur.inThrowWindow = false
 						end
-						-- v6.13: remote Lightning Fork travel (state 6 pulse). The jump itself replicates with the character; this draws the blink effect between where the flyer was and where it landed.
+						-- remote Lightning Fork travel (state 6 pulse). The jump itself replicates with the character; this draws the blink effect between where the flyer was and where it landed.
 						cur.posHist = cur.posHist or {}
 						local ph = cur.posHist
 						ph[#ph + 1] = { t = now, p = root.Position }
@@ -5025,7 +4994,7 @@ do
 							if not cur.inTravelWindow and now - (cur.lastTravelT or 0) > 0.6 then
 								cur.inTravelWindow = true
 								cur.lastTravelT = now
-								if not hasRealTool then FORK.travelSfx(root) end -- v6.41: the game's blink sound, heard at once
+								if not hasRealTool then FORK.travelSfx(root) end -- the game's blink sound, heard at once
 								if not hasRealTool then
 									local fromPos
 									for _, s in ipairs(ph) do
@@ -5057,9 +5026,9 @@ do
 						local wantProp = (effState <= 2) and "normal" or "transformed"
 						local isOrig = (cIdx == 1)
 						if hasRealTool or now < (cur.hideUntil or 0) then
-							if cur.prop then pcall(function() cur.prop:Destroy() end) cur.prop = nil cur.propMode = nil end
+							if cur.prop then cur.prop:Destroy() cur.prop = nil cur.propMode = nil end
 						elseif cur.propMode ~= wantProp or not (cur.prop and cur.prop.Parent) or cur.cIdx ~= cIdx then
-							if cur.prop then pcall(function() cur.prop:Destroy() end) end
+							if cur.prop then cur.prop:Destroy() end
 							cur.prop = attachRemoteForkProp(ch, col, wantProp, isOrig)
 							cur.propMode = wantProp
 							cur.cIdx = cIdx
@@ -5190,7 +5159,7 @@ do
 				end
 				if r.hover and r.glide and (not r.hasFlightAnim or r.ownFlight) then
 					local g = smooth((sp - FK.GlideStartSpeed) / math.max(FK.GlideFullSpeed - FK.GlideStartSpeed, 1))
-					-- v6.26: boost pose for remote own-flight script users. The replicating client already
+					-- boost pose for remote own-flight script users. The replicating client already
 					-- blends this when it runs the updated script; this local blend covers its older builds
 					-- / other flight scripts, speed-matched exactly like the local flyer.
 					local b = (r.boostTrack and math.clamp(r.boost or 0, 0, 1)) or 0
@@ -5219,7 +5188,7 @@ do
 						end
 					end
 				end
-				do -- v6.16: the same electricity the flyer sees, driven by the measured velocity
+				do -- the same electricity the flyer sees, driven by the measured velocity
 					local hv = Vector3.new(vel.X, 0, vel.Z)
 					r.heading = hv.Magnitude > 1 and hv.Unit or (r.heading or root.CFrame.LookVector)
 					r.vel = vel
@@ -5284,22 +5253,16 @@ do
 		if clearAllRemoteFx then clearAllRemoteFx() end
 		pcall(FORK.restoreRocks)
 		cleanupNow()
-		for _, c in ipairs(S.charConns) do pcall(function() c:Disconnect() end) end
+		for _, c in ipairs(S.charConns) do c:Disconnect() end
 		table.clear(S.charConns)
-		if FORK.sfxCacheFolder then pcall(function() FORK.sfxCacheFolder:Destroy() end) FORK.sfxCacheFolder = nil FORK.sfxCache = nil end
-		if S.folder then pcall(function() S.folder:Destroy() end) S.folder = nil end
+		if FORK.sfxCacheFolder then FORK.sfxCacheFolder:Destroy() FORK.sfxCacheFolder = nil FORK.sfxCache = nil end
+		if S.folder then S.folder:Destroy() S.folder = nil end
 	end
 end
 
--- ===== Lightning Fork travel for previews (v5.6; v6.37: travels the full configured distance again) =====
--- The game's own T handler (ThrowWeapon, lightningTravel) only fires ReplicatedStorage.Remotes.LightningTravelEvent with the aim direction and the SERVER moves you.
--- The server has no fork for a preview tool, so nothing moved (measured: T on a transformed preview fork moved 0.00 studs). Here the move is done locally for a held, Transformed PREVIEW fork;
--- a real owned fork keeps the game's own travel. Key, Distance and Cooldown are read from ThrowWeaponConfig.LightningFork.lightningTravel.
--- v6.37: the game's client sends a unit DIRECTION only (LightningTravelEvent(LookVector_2.Unit)), so the server cannot know how far
--- the camera ray hit was. v6.33..v6.36 capped the preview travel to that hit distance and subtracted WallPad, so the ordinary
--- third-person camera (which always looks a little down at the ground) made every travel only a few studs. The preview now uses the
--- flat aim direction and the full cfg.Distance, keeping the current height; only a real wall in the path cuts it short.
--- v6.36: the blink itself is FORK.travelFx, the same routine other script users get, and it copies the game's 0.25s LocalTransparencyModifier hide.
+-- ===== Lightning Fork travel for previews =====
+-- The game's T handler only fires LightningTravelEvent with a unit direction and the server moves you; a preview fork has no server tool, so the move is done locally for a held, Transformed preview fork (a real owned fork keeps the game's travel).
+-- Key, Distance and Cooldown come from ThrowWeaponConfig.LightningFork.lightningTravel. The preview travels the full Distance along the flat aim direction, keeping its height; only a real wall in the path cuts it short. The blink is FORK.travelFx, with the game's 0.25s hide.
 do
 	local FORK = flight.Fork
 	local cfg = { Key = Enum.KeyCode.T, Distance = 25, Cooldown = 2, WallPad = 2.5 }
@@ -5334,7 +5297,7 @@ do
 			local f = Workspace:FindFirstChild(n)
 			if f then ignore[#ignore + 1] = f end
 		end
-		for _, p in ipairs(Players:GetPlayers()) do -- v6.37: other players never block the blink, only the map does
+		for _, p in ipairs(Players:GetPlayers()) do -- other players never block the blink, only the map does
 			if p ~= lp and p.Character then ignore[#ignore + 1] = p.Character end
 		end
 		params.FilterDescendantsInstances = ignore
@@ -5342,7 +5305,7 @@ do
 		local look = cam.CFrame.LookVector
 		local aim = Workspace:Raycast(cam.CFrame.Position, look * 300, params)
 		local target = aim and aim.Position or (cam.CFrame.Position + look * 300)
-		-- v6.37: the game sends the server a direction only, never the aim distance, so the preview goes the full Distance along the
+		-- the game sends the server a direction only, never the aim distance, so the preview goes the full Distance along the
 		-- flat aim direction. Keeping the Y also stops a downward camera from pushing the character into the ground.
 		local want = target - root.Position
 		local flat = Vector3.new(want.X, 0, want.Z)
@@ -5358,8 +5321,8 @@ do
 		local from = root.Position
 		local to = Vector3.new(from.X + flat.X * dist, from.Y, from.Z + flat.Z * dist)
 		root.CFrame = CFrame.new(to) * root.CFrame.Rotation
-		if flight.MarkTravel then pcall(flight.MarkTravel) end -- v6.13: tell other script users (beacon state 6)
-		FORK.travelFx(root, from, to, FORK.color(tool), false) -- v6.36: same blink (and 0.25s hide) other script users draw
+		if flight.MarkTravel then pcall(flight.MarkTravel) end -- tell other script users (beacon state 6)
+		FORK.travelFx(root, from, to, FORK.color(tool), false) -- same blink (and 0.25s hide) other script users draw
 		return true
 	end
 
@@ -5369,7 +5332,7 @@ do
 	end)
 	flight.ForkTravel = travel -- also callable from the executor
 
-	-- v6.12: touch. On phones the game's own "Travel" button (ContextActionUtility: an ImageButton "LightningTravelButton" under TouchGui's JumpButton)
+	-- touch. On phones the game's own "Travel" button (ContextActionUtility: an ImageButton "LightningTravelButton" under TouchGui's JumpButton)
 	-- calls only the game's onTravelAction, which fires LightningTravelEvent and never produces KeyCode T, so the preview travel above never ran.
 	-- Its press now also runs travel(); travel() itself does nothing unless a Transformed PREVIEW fork is held, so a real fork keeps the server travel only.
 	do
@@ -5391,7 +5354,7 @@ do
 		end
 	end
 
-	-- v5.7 ownership gate. A client cannot prove ownership; it can only tell a real tool (no WP_Preview attribute) from a preview clone.
+	-- ownership gate. A client cannot prove ownership; it can only tell a real tool (no WP_Preview attribute) from a preview clone.
 	-- The server stays the validator: it only accepts RunawaySwing / HitRunawayEvent from a tool it granted. Nothing here fires a remote.
 	function FORK.OwnedFork()
 		local t = realTool("LightningFork")
@@ -5410,11 +5373,10 @@ do
 end
 
 -- ===== Final Candy Cane shoot sound + dual-gun animation =====
--- Passive multiplayer sync (same principle as the fork's): all cane FX below key off replicated signals (projectile bursts, TwirlAt/DashAt attributes, PistolDash velocity) and are recreated locally per client, so any other script user sees/hears your cane FX at your cane -- and you see/hears theirs. Nothing is fired to the server.
--- Sound: the tier-3 cane's shot replaces the game's own V3Launch whoosh (rbxassetid://9114659666, muted whenever it spawns) with rbxassetid://102903185855295 (5.06s),
--- trimmed per shot (plays, then fades out and stops at ~0.8s). (70457705202307 was in the mix briefly but contains a Naruto clone-poof cloud sound, so it was removed.) Triggered by the game's muzzle BurstVfx (V3BlasterMuzzle/V3Muzzle), exactly like the shot itself.
--- Animation: each dual-pistol shot gets a side-coloured spinning candy streak at that gun's muzzle (mint = right gun, pink = left gun, spin direction flips with the side), a tracer streak from muzzle to the impact BurstVfx, a small recoil kick to the character and an FOV punch. Plus the character animation itself: the firing side's shoulder (AnimationConstraint.Transform, the same joint the game's CandyCaneV3 liftArm poses) kicks up in a muzzle-climb and the held SnowPistol model flips/rolls with it, applied additively on PreSimulation with a Base/Written cache so it resets cleanly every shot.
--- Magnet: deliberately untouched. The game's gate (Transformed==true on the held tier>=2 cane) is left to the game's own inspect/twirl transform; an earlier local force-true shortcut was removed per user (magnet must not work merely by holding the cane).
+-- Passive multiplayer sync: cane FX below key off replicated signals (projectile bursts, TwirlAt/DashAt attributes, PistolDash velocity) and are recreated locally per client, so any other script user sees/hears your cane FX at your cane -- and you see/hears theirs. Nothing is fired to the server.
+-- Sound: the tier-3 cane's shot replaces the game's V3Launch whoosh (9114659666, muted whenever it spawns) with 102903185855295 (5.06s), trimmed per shot (~0.8s); triggered by the game's muzzle BurstVfx, like the shot itself.
+-- Animation: each dual-pistol shot gets a side-coloured spinning candy streak at that gun's muzzle, a tracer to the impact BurstVfx, a recoil kick and an FOV punch; the firing side's shoulder kicks up in a muzzle-climb and the SnowPistol model flips/rolls with it (PreSimulation, Base/Written cache).
+-- Magnet is deliberately untouched: the game's Transformed gate on the held tier>=2 cane is left to its own inspect/twirl transform.
 local CANE_SHOOT_ID = "rbxassetid://102903185855295"
 local caneRandom = Random.new()
 local CANE_LAUNCH_ID = "rbxassetid://9114659666"
@@ -5468,7 +5430,8 @@ local function playCaneShot(cf)
 	Debris:AddItem(host, 1.2)
 end
 
--- more lingering glitters + little stars, IMPACT ONLY: clone the game's HitBlaster attachment and re-emit ONLY its Specs emitters (pink glitters, life 1-2s) at a multiple of their EmitCount, plus its Star emitter shrunk to 35% size (little twinkling stars that fade fast, never the big flare; blue star 1 excluded). No new particle types, lifetimes stay the game's own. The clone emits ONLY the Specs emitters (the lingering glitters) at x3 plus the shrunk little stars; the game's own Star/Shockwave at impact are stripped (the big flare visual is replaced by its sound, synced to its appearance/disappearance -- see canePinkSound). At the muzzle no pink burst is added at all and the game's own pink emitters are stripped, so nothing pink spawns in the hand.
+-- Impact only: clone the game's HitBlaster attachment, re-emit its Specs emitters (pink glitters, life 1-2s) at a multiple of EmitCount, plus its Star emitter shrunk to 35% (small twinkling stars, never the big flare; "blue star 1" excluded). No new particle types; lifetimes stay the game's own.
+-- The game's own Star/Shockwave at impact are stripped elsewhere (the big flare is replaced by its sound, canePinkSound); at the muzzle no pink burst is added and pink emitters are stripped, so nothing pink spawns in the hand.
 local function caneIsPink(d)
 	local c = d.Color.Keypoints[1] and d.Color.Keypoints[1].Value
 	return c and c.R > 0.9 and c.G > 0.3 and c.G < 0.55 and c.B > 0.6
@@ -5479,7 +5442,7 @@ local function caneColorIsGreen(d)
 	return c and c.G > c.R + 0.1 and c.G > c.B + 0.1
 end
 
--- left-gun color swap (per user): pink particles -> game green, green sparks -> game pink; right gun unchanged
+-- left-gun color swap: pink particles -> game green, green sparks -> game pink; right gun unchanged
 local function caneSwapColor(d, toGreen)
 	local kps = {}
 	for _, kp in ipairs(d.Color.Keypoints) do
@@ -5525,7 +5488,7 @@ local function caneStripBurst(inst, impactOnly, side)
 			if wasPink then caneSwapColor(d, true) elseif caneColorIsGreen(d) then caneSwapColor(d, false) end
 		end
 		if impactOnly and wasPink and d.Name == "Shockwave" then
-			d.Lifetime = NumberRange.new(d.Lifetime.Min * 4, d.Lifetime.Max * 4) -- small impact circle lingers as a ripple (per user: bullet-in-water on walls)
+			d.Lifetime = NumberRange.new(d.Lifetime.Min * 4, d.Lifetime.Max * 4) -- small impact circle lingers as a ripple
 			d.Brightness = 12 -- readable next to the candy flash (template was 5, too dim to see)
 		end
 		if wasPink then
@@ -5540,7 +5503,7 @@ local function caneStripBurst(inst, impactOnly, side)
 	end
 end
 
--- NOTE: no global star strip anymore (tried, reverted per user): the game's original impact explosion stays fully vanilla (its star appears briefly and fades right away). Only stacked older copies' star CLONES are swept (see cleanupOldCaneFx).
+-- No global star strip: the game's original impact explosion stays vanilla. Only stacked older copies' star clones are swept (cleanupOldCaneFx).
 local function canePinkBurst(cf, folderName, templateName, mult, side)
 	local effects = RS:FindFirstChild("Effects")
 	local folder = effects and effects:FindFirstChild(folderName)
@@ -5586,14 +5549,9 @@ local function canePinkBurst(cf, folderName, templateName, mult, side)
 	Debris:AddItem(host, life + 0.4)
 end
 
--- BIG FLARE SLOT (impact only): the game's full-size HitBlaster Star flare is stripped by
--- caneStripBurst above and replaced by its sound (canePinkSound). That visual slot now plays
--- the exact Candy Blade death effect (Candy2026Effect from Knife VS Gun Duels, copied
--- 2026-12-15): all 94 emitters rebuilt verbatim from the embedded dump (every property/curve/
--- attribute incl. Brightness, Orientation, ZOffset, TimeScale, Flipbook*), emitted per
--- EmitCount/EmitDelay at the impact CFrame. Visual only -- no DeatheffectHit sound added
--- (canePinkSound flare/linger sounds unchanged), size scaled 0.32x (exact size too big per user; spinning Wave rings Shockwave1/2 + CircleThing1/2 + ExpandingCircleNyght1 at 0.7x with a second emit per user), no life tuning, no emitter skips.
--- Everything else (muzzle streak/anim/sounds, tracer, Specs glitters, little stars) untouched.
+-- BIG FLARE SLOT (impact only): the game's full-size HitBlaster Star flare is stripped by caneStripBurst and replaced by its sound (canePinkSound).
+-- That slot plays the Candy2026Effect death effect (Knife VS Gun Duels) rebuilt verbatim from the embedded dump below: all 94 emitters with every property/curve/attribute, emitted per EmitCount/EmitDelay at the impact CFrame.
+-- Visual only (no DeatheffectHit sound); scaled 0.32x, except the spinning Wave rings (Shockwave1/2, CircleThing1/2, ExpandingCircleNyght1) at 0.7x with a second emit. No life tuning, no emitter skips.
 local caneCandyFlare
 do
 	local DebrisSvc = game:GetService("Debris")
@@ -5771,11 +5729,11 @@ do
 		for _, emitter in ipairs(host:GetDescendants()) do
 			if emitter:IsA("ParticleEmitter") then
 				local sizeScale = (emitter.Name == "CircleThing1" or emitter.Name == "CircleThing2" or emitter.Name == "ExpandingCircleNyght1") and 0.7 or 0.32
-				local hideFx = emitter.Name == "CircleThing1" or emitter.Name == "CircleThing2" or emitter.Name == "Circle1" or emitter.Name == "Circle2" or emitter.Name == "ExpandingCircleNyght1" or emitter.Name == "FlipbookEnergyShockwave1" or emitter.Name == "OutwardNoiseShockwave1" or emitter.Name == "OutwardNoiseShockwave2" or emitter.Name == "WebShockwave1" or emitter.Name == "backgroundremoved1" or emitter.Name == "Rings" or emitter.Name == "CirclesFlipBook6" or emitter.Name == "airWaves" or emitter.Name == "Circ" -- ugly impact circles removed (per user); smokes restored (per user: beautiful smokes on impact)
+				local hideFx = emitter.Name == "CircleThing1" or emitter.Name == "CircleThing2" or emitter.Name == "Circle1" or emitter.Name == "Circle2" or emitter.Name == "ExpandingCircleNyght1" or emitter.Name == "FlipbookEnergyShockwave1" or emitter.Name == "OutwardNoiseShockwave1" or emitter.Name == "OutwardNoiseShockwave2" or emitter.Name == "WebShockwave1" or emitter.Name == "backgroundremoved1" or emitter.Name == "Rings" or emitter.Name == "CirclesFlipBook6" or emitter.Name == "airWaves" or emitter.Name == "Circ" -- ugly impact circles removed ; smokes restored
 				local scaledSize = {}
 				for _, kp in ipairs(emitter.Size.Keypoints) do scaledSize[#scaledSize + 1] = NumberSequenceKeypoint.new(kp.Time, kp.Value * sizeScale, kp.Envelope * sizeScale) end
 				emitter.Size = NumberSequence.new(scaledSize)
-				if sizeScale ~= 0.32 then emitter.Lifetime = NumberRange.new(emitter.Lifetime.Min * 7, emitter.Lifetime.Max * 7) end -- rings last longer with the stars (per user)
+				if sizeScale ~= 0.32 then emitter.Lifetime = NumberRange.new(emitter.Lifetime.Min * 7, emitter.Lifetime.Max * 7) end -- rings last longer with the stars
 				if side and side < 0 then caneCandySwapColor(emitter) end
 				local emitCount = emitter:GetAttribute("EmitCount")
 				local emitDelay = emitter:GetAttribute("EmitDelay")
@@ -5806,7 +5764,7 @@ do
 						fire()
 					end
 				end
-				if sizeScale ~= 0.32 and not hideFx then -- spinning Wave rings: second, larger emit on top of the burst (per user)
+				if sizeScale ~= 0.32 and not hideFx then -- spinning Wave rings: second, larger emit on top of the burst
 					if delay > 0 then
 						task.delay(delay, fire)
 					else
@@ -5819,7 +5777,7 @@ do
 	end
 end
 
--- chromatic stars (per user): candy star textures with the rainbow sequence, lingering 2.0-3.4s
+-- chromatic stars: candy star textures with the rainbow sequence, lingering 2.0-3.4s
 -- like the Specs glitters; added on bullet impacts (HitBlaster) and explosions/pistol impacts
 -- (impactExtra). Left gun gets the same R<->G stop swap as the candy flare.
 local function caneChromaStars(cf, side)
@@ -5877,7 +5835,7 @@ local function caneChromaStars(cf, side)
 		e.Parent = parent
 		e:Emit(count)
 	end
-	-- stars sit OUTSIDE the impact shockwave circle (ring radius ~7), not at its center (per user)
+	-- stars sit OUTSIDE the impact shockwave circle (ring radius ~7), not at its center
 	for i = 0, 1 do
 		star("rbxassetid://8535194548", 2.2, 2.2, 3.4, 0.2, 0.2, -472, 472, 10, 0.9, 1, 1, ringAtt(i * 180, 8.5))
 	end
@@ -5894,7 +5852,7 @@ local caneToolNear -- forward-declared below (passive sync helper)
 connect(Workspace.DescendantAdded, function(d)
 	if d:IsA("Sound") and d.SoundId == "rbxassetid://9119923655" then d:Destroy() end
 end)
--- rbxassetid://104543934291536 (5.19s; brief swap to 9114369623 reverted per user): the 2s linger covers asset 0-2.2s in two overlapping loud segments, fading out at the end of the linger. Sounds are parented AT THE IMPACT POINT with Inverse rolloff (MaxDistance 300) so volume is based on each listener's distance to the impact -- near hits loud, far hits faint -- for the shooter and every synced script user alike.
+-- Impact sound 104543934291536 (5.19s): the 2s linger covers asset 0-2.2s in two overlapping segments, fading at the end. Sounds are parented at the impact point with Inverse rolloff (MaxDistance 300), so volume follows each listener's distance to the impact.
 local function canePinkSound(cf, lingerSecs)
 	local host = Instance.new("Part")
 	host.Name = "WP_CanePinkSnd"
@@ -5930,12 +5888,12 @@ local function canePinkSound(cf, lingerSecs)
 	end
 	seg(0, 0, lingerSecs * 0.55)
 	seg(lingerSecs * 0.55, lingerSecs * 0.45, lingerSecs * 0.55)
-	seg(0, 0, lingerSecs, "rbxassetid://95572878545202", 3.0, 0.68) -- flare/impact sound (replaces 9116408908 per user): whole 1.36s asset played at vol 3.0, pitched 0.68x so it completes across the ~2s flare window, fading as the flare disappears
+	seg(0, 0, lingerSecs, "rbxassetid://95572878545202", 3.0, 0.68) -- flare/impact sound (replaces 9116408908): whole 1.36s asset played at vol 3.0, pitched 0.68x so it completes across the ~2s flare window, fading as the flare disappears
 	Debris:AddItem(host, lingerSecs + 0.3)
 end
 
 -- inspect animation sound design: the tier-3 inspect (TwirlAt timeline: DropAt/LandAt/SinkEnd/RiseAt/TopAt/CatchAt/Seconds, guns rise and twirl) is silent in the game, so each beat gets a layered game-library sound.
--- Beats (event-driven from the actual V3Sink/V3Rise bursts so they cannot drift from the visuals; TopAt/RiseAt/CatchAt gaps read live from MeleeWeaponConfig.CandyCane.v3.Inspect): on V3Sink (cane lands, the big ice ring appears) -- ground-impact crunch+boom plus the ice-appear shine (rbxassetid://120052762591633, 3.11s trimmed to ~1.2s); on V3Rise (guns appear/rise, light burst) -- gun-appear sound rbxassetid://81348956678463 (1.0s trimmed to ~0.9s), shine dings delayed to TopAt (+a second sparkle) right after that light, then a gun-spin at CatchAt (rbxassetid://75771404463835 alone at vol 7.0, a dedicated 0.64s spin sound spanning the twirl; framing pops removed per user -- they read as bottle taps).
+-- Beats (event-driven from the actual V3Sink/V3Rise bursts so they cannot drift from the visuals; TopAt/RiseAt/CatchAt gaps read live from MeleeWeaponConfig.CandyCane.v3.Inspect): on V3Sink (cane lands, the big ice ring appears) -- ground-impact crunch+boom plus the ice-appear shine (rbxassetid://120052762591633, 3.11s trimmed to ~1.2s); on V3Rise (guns appear/rise, light burst) -- gun-appear sound rbxassetid://81348956678463 (1.0s trimmed to ~0.9s), shine dings delayed to TopAt (+a second sparkle) right after that light, then a gun-spin at CatchAt (rbxassetid://75771404463835 alone at vol 7.0, a dedicated 0.64s spin sound spanning the twirl).
 local caneInspectTimes = { DropAt = 0.55, LandAt = 0.8, SinkEnd = 1.45, RiseAt = 1.75, TopAt = 2.25, CatchAt = 2.6, Seconds = 3.15, TwirlSeconds = 0.5 }
 pcall(function()
 	local cfg = require(RS.Modules.MeleeWeaponConfig).CandyCane.v3.Inspect
@@ -6016,7 +5974,7 @@ local function caneInspectBurstSound(kind, pos)
 	end
 end
 
--- ice slide sound: the T-dash slide (cane Dash.Key=T), triggered by the PistolDash LinearVelocity appearing on the HumanoidRootPart, the V3Hit spray bursts along the dash path, and the dash's own V3Rise burst (see caneInspectBurstSound). The game's default dash sound plays alongside it (mixed, not muted, per user). rbxassetid://109189140522273 (3.57s, quiet asset so played loud at vol 2.2) played from 1.5s for ~0.9s over the 0.5s dash + recover, deduped to once per dash.
+-- ice slide sound: the T-dash slide (cane Dash.Key=T), triggered by the PistolDash LinearVelocity appearing on the HumanoidRootPart, the V3Hit spray bursts along the dash path, and the dash's own V3Rise burst (see caneInspectBurstSound). The game's default dash sound plays alongside it (mixed, not muted). rbxassetid://109189140522273 (3.57s, quiet asset so played loud at vol 2.2) played from 1.5s for ~0.9s over the 0.5s dash + recover, deduped to once per dash.
 local caneLastSlideAt = -10
 caneSlideSound = function(toolArg)
 	local tool = toolArg -- explicit tool only: a nil tool used to fall back to MY cane, so a dasher without a tier-3 cane made my cane play the loud slide
@@ -6027,8 +5985,8 @@ caneSlideSound = function(toolArg)
 	local now = os.clock()
 	if now - caneLastSlideAt < 1 then return end
 	caneLastSlideAt = now
-	if lpHrp and ownerHrp then -- only boost nearby dashes: far players' dash sounds must stay quiet (bugfix per user)
-		for _, d in ipairs(Workspace:GetDescendants()) do -- boost the game's default dash sound (mixed under the slide asset, per user)
+	if lpHrp and ownerHrp then -- only boost nearby dashes: far players' dash sounds must stay quiet
+		for _, d in ipairs(Workspace:GetDescendants()) do -- boost the game's default dash sound (mixed under the slide asset)
 			if d:IsA("Sound") and d.SoundId == "rbxassetid://9114157695" and d.IsPlaying then
 				local spos = nil
 				local anc = d.Parent
@@ -6170,7 +6128,10 @@ do
 end
 
 local cleanupOldCaneFx -- forward-declared: defined below, also called from the idle PreSimulation handler above it
--- idle gun flourish (per user-approved preview v3, tuned): only after 10s of inactivity (moving or shooting resets the timer and stops it immediately; also paused mid-inspect), while a tier-3 cane is equipped, transformed and guns out: plays ONE 7s flourish cycle (each gun gets tossed spinning into the air -- 1440deg over a faster 1.0s at constant angular speed (no ease-out slowdown), 2.3-stud toss -- then lands with a settle bounce, alternating guns; no pre-throw flip spin), then rests 10s before repeating if still inactive; whole body moves with it (per user): arms raise/inspect the gun (shoulder+elbow offsets, gun yaw-turned in hand), waist twists/leans through inspect->throw->catch, neck tracks the gun, hips/knees crouch at the catch; gentle sway remains between phases. Phase sounds fire on cycle-time crossings: throw whoosh + spin asset (pitch 0.9, trimmed to end before the catch) at toss launch over the airborne spin. The pre-throw flip spin and its sound were removed per user (throwing spin only); flip pop and catch sounds were also removed per user. Applied on PreSimulation after the game's gun placement, so it resets cleanly each frame; also applies to other players' guns on this client (passive sync: their copies do the same for their own view). Waist offsets use a Base/Written cache and are restored when the idle stops; stops blend out over 0.35s (offsets scaled to zero) instead of snapping back.
+-- Idle gun flourish: after 10s of inactivity (moving or shooting resets the timer and stops it at once; paused mid-inspect) with a tier-3 cane equipped, transformed and guns out, plays one 7s cycle, then rests 10s before repeating while still inactive.
+-- Each gun in turn is tossed spinning into the air (1440deg over 1.0s at constant angular speed, 2.3-stud toss) and lands with a settle bounce. The whole body moves with it: arms raise the gun, waist twists/leans through inspect->throw->catch, neck tracks the gun, hips/knees crouch at the catch; a gentle sway remains between phases.
+-- Phase sounds fire on cycle-time crossings: throw whoosh + spin asset (pitch 0.9, trimmed to end before the catch) at toss launch.
+-- Applied on PreSimulation after the game's gun placement, so it resets cleanly each frame; also applies to other players' guns on this client (passive sync). Offsets use a Base/Written cache, are restored when the idle stops, and blend out over 0.35s instead of snapping back.
 do
 	local idleCache = setmetatable({}, { __mode = "k" })
 	local idlePrev = setmetatable({}, { __mode = "k" }) -- gun model -> last cycle time, for phase-crossing sounds
@@ -6283,16 +6244,14 @@ do
 										if ct >= prevCt then return prevCt < thr and ct >= thr and (ct - prevCt) < 0.5 end
 										return false
 									end
-									-- (pre-throw flip spin + its sound removed per user; only the throwing spin stays)
 									if crossed(1.0) then
 										caneBeatSound(tool, "rbxassetid://9114157695", 0.8, 1.15, 0.45)
 										caneBeatSound(tool, "rbxassetid://75771404463835", 3.0, 0.9, 0.8, 0) -- throwing spin sound, ends before the catch (no catch sound)
-										-- (throwing spin sound removed per user: its ending read as a catch pop in the first 2s window)
 									end
 								end
 								local y, roll, pitch, yaw = math.sin(t * 2) * 0.05, 0, 0, 0
 								if ct < 1 then
-									roll = 0 -- no flip spin before the throw (removed per user)
+									roll = 0 -- inspect phase: no roll
 									pitch = math.sin(ct * math.pi) * 0.7
 									yaw = math.sin(ct * math.pi) * 0.8 -- inspect: turn the gun sideways in the raised hand
 									y = y + math.sin(ct * math.pi) * 0.25
@@ -6310,7 +6269,7 @@ do
 						end
 					end
 				end
-				-- whole-body flourish pose (per user): inspect = lean in, raise gun, head down at it; throw = twist,
+				-- whole-body flourish pose: inspect = lean in, raise gun, head down at it; throw = twist,
 				-- lean back, throwing arm extends up tracking the spin; catch = crouch absorb (waist dip + knees)
 				local cyclePos = ctBase % 7
 				local bodySide = cyclePos < 3.5 and 1 or -1
@@ -6454,7 +6413,7 @@ local function onCaneMuzzle(inst)
 		caneChromaStars(inst.CFrame, impactSide)
 		caneTracer(inst.CFrame.Position)
 	elseif kind == "impactExtra" then
-		-- HitPistol impacts + Blast explosions (per user): left gun only, recolor only (no strip/sound/flare/tracer changes); right gun stays vanilla
+		-- HitPistol impacts + Blast explosions: left gun only, recolor only (no strip/sound/flare/tracer changes); right gun stays vanilla
 		local impactSide = caneLastShot and os.clock() - caneLastShot.at <= 1.2 and caneLastShot.side or 1
 		if impactSide < 0 then
 			for _, d in ipairs(inst:GetDescendants()) do
@@ -6501,7 +6460,7 @@ local function destroy()
 	if flight.Destroy then pcall(flight.Destroy) end
 	if env.InspectCamera then env.InspectCamera.Stop() end
 	removePreviews(true)
-	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	for _, c in ipairs(conns) do c:Disconnect() end
 	table.clear(conns)
 	if env.WeaponPreview == api then env.WeaponPreview = nil end
 end
