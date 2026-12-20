@@ -1,4 +1,3 @@
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -27,34 +26,34 @@ local function isStale()
 end
 
 local CONFIG = {
-    AutoStart = false, 
+    AutoStart = false,
     Reroll = {
-        Enabled = false,          
-                                  
-        Roles = {Dishwasher = true}, 
-        Rarity = "Mythical",      
-        
+        Enabled = false,
+
+        Roles = {Dishwasher = true},
+        Rarity = "Mythical",
+
         StopWhenPresent = true,
-        AutoHire = true,           
-        MaxRolls = 200,            
-        MaxRollCost = 20000,       
-        MinCashReserve = 0,        
+        AutoHire = true,
+        MaxRolls = 200,
+        MaxRollCost = 20000,
+        MinCashReserve = 0,
         RollDelayMin = 0.6,
         RollDelayMax = 1.2,
-        SettleWait = 0.6,          
+        SettleWait = 0.6,
         MaxErrors = 5,
-        MaxUnchangedRolls = 4,     
-        WatchPoll = 4,             
-        EmptyPoolPoll = 3,         
-        HireRetryDelay = 15,       
-        PauseRetryDelay = 20,      
+        MaxUnchangedRolls = 4,
+        WatchPoll = 4,
+        EmptyPoolPoll = 3,
+        HireRetryDelay = 15,
+        PauseRetryDelay = 20,
     },
     WakeBot = {
         Enabled = true,
         WeaponName = "Pan",
-        StandDistance = 3,         
+        StandDistance = 3,
         PollInterval = 0.25,
-        SwingGap = 0.6,            
+        SwingGap = 0.6,
         MaxSwingsPerWorker = 6,
         WakeConfirmTimeout = 1.2,
         ReturnToOrigin = true,
@@ -62,265 +61,263 @@ local CONFIG = {
     },
     Angpao = {
         Enabled = true,
-        Mode = "teleport",        
+        Mode = "teleport",
         FolderName = "AngpaoLocal",
         NamePattern = "^Angpao%d+$",
-        MoveSpeed = 150,          
+        MoveSpeed = 150,
         SpeedJitter = 0.2,
-        StandOffset = Vector3.new(0, 3, 0), 
-        SettleTime = 0.25,        
-        MaxSettleTime = 0.8,      
-        SendCollect = true,       
-        ConfirmTimeout = 0.15,    
-        MaxSends = 10,            
-        ReturnToOrigin = true,    
-        MaxSessionSeconds = 2.0,  
-        SessionGap = 0.05,        
-        MovementTimeout = 8,      
-        IdlePoll = 0.1,           
-        SkipSeconds = 20,         
-        MaxStepDt = 0.1,          
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.25,
+        MaxSettleTime = 0.8,
+        SendCollect = true,
+        ConfirmTimeout = 0.15,
+        MaxSends = 10,
+        ReturnToOrigin = true,
+        MaxSessionSeconds = 2.0,
+        SessionGap = 0.05,
+        MovementTimeout = 8,
+        IdlePoll = 0.1,
+        SkipSeconds = 20,
+        MaxStepDt = 0.1,
     },
     Plot = {
-        Mode = "own",            
-        Active = "own",          
-        SliceSeconds = 30,       
+        Mode = "own",
+        Active = "own",
+        SliceSeconds = 30,
     },
     Calm = {
-        Enabled = true,           
-        ReturnDelay = 4.0,        
-        ChainRadius = 6,          
-        LandOnFloor = true,       
-        AngpaoBatch = 3,          
-        AngpaoNear = 30,          
-        AngpaoSession = 60,       
+        Enabled = true,
+        ReturnDelay = 4.0,
+        ChainRadius = 6,
+        LandOnFloor = true,
+        AngpaoBatch = 3,
+        AngpaoNear = 30,
+        AngpaoSession = 60,
     },
     Shop = {
-        CallTimeout = 10,         
-        BuyDelay = 0.15,          
-        MaxWait = 60,             
-        RetryDelay = 10,          
-        PoorPoll = 10,            
-        
-        Paints = {Selected = false, Items = {}},    
-        Materials = {Selected = false, Items = {}}, 
-        Tables = {Selected = false, Items = {}},    
-        Chairs = {Selected = false, Items = {}},    
+        CallTimeout = 10,
+        BuyDelay = 0.15,
+        MaxWait = 60,
+        RetryDelay = 10,
+        PoorPoll = 10,
+
+        Paints = {Selected = false, Items = {}},
+        Materials = {Selected = false, Items = {}},
+        Tables = {Selected = false, Items = {}},
+        Chairs = {Selected = false, Items = {}},
     },
     Trident = {
         Enabled = true,
-        Scope = "all",            
-        WeaponName = "FinalTrident", 
-        Mode = "auto",             
-        SwingWeaponName = "Pan",   
-        SwingStandBehind = 2.5,    
-        SwingGap = 0.6,            
-        SwingSettle = 0.2,         
-        SwingTick = 0.05,          
-        SwingMaxSeconds = 20,      
-        ThrowSpeed = 65,           
-        AimSafetyAngleDeg = 4,     
-        Teleport = true,           
-        
+        Scope = "all",
+        WeaponName = "FinalTrident",
+        Mode = "auto",
+        SwingWeaponName = "Pan",
+        SwingStandBehind = 2.5,
+        SwingGap = 0.6,
+        SwingSettle = 0.2,
+        SwingTick = 0.05,
+        SwingMaxSeconds = 20,
+        ThrowSpeed = 65,
+        AimSafetyAngleDeg = 4,
+        Teleport = true,
+
         WaitPosition = nil,
-        StandDistance = 18,        
-        ThrowRange = 50,           
-        SettleAfterTeleport = 0.7, 
-        ReleaseTimeout = 1.4,      
-        ThrowRetryDelay = 0.15,    
-        MaxSpamSeconds = 25,       
+        StandDistance = 18,
+        ThrowRange = 50,
+        SettleAfterTeleport = 0.7,
+        ReleaseTimeout = 1.4,
+        ThrowRetryDelay = 0.15,
+        MaxSpamSeconds = 25,
         WaitForRunawaySeconds = 30,
         PollInterval = 0.15,
         ReturnToOrigin = true,
         RestorePreviousTool = true,
         SkipSeconds = 10,
-        LineOfSight = true,        
-        RepickAfterMisses = 3,     
-        ThrowThroughNpc = false,   
-        ReleaseLead = 0.4,         
-        ObstructedFraction = 0.7,  
-        AutoUseHeld = true,        
-        AutoFallbackOwned = false, 
-        FallbackWeaponName = "Pan", 
+        LineOfSight = true,
+        RepickAfterMisses = 3,
+        ThrowThroughNpc = false,
+        ReleaseLead = 0.4,
+        ObstructedFraction = 0.7,
+        AutoUseHeld = true,
+        AutoFallbackOwned = false,
+        FallbackWeaponName = "Pan",
     },
     Kitchen = {
         Enabled = true,
-        AssignCustomers = true,    
-        DeliverFood = true,        
-        CounterPoll = 1.0,         
-        AssignRetryDelay = 2.0,    
-        AssignReplyTimeout = 2.0,  
-        BatchWindow = 3.0,         
-        MaxDishWait = 4.0,         
-        ReadyMargin = 0.25,        
-        ReadyGrace = 1.0,          
-        SettleTime = 0.15,         
-        FireGap = 0.05,            
-        StandOffset = Vector3.new(0, 3, 0), 
-        PromptReach = 4.5,         
-        MaxPasses = 3,             
-        TripCooldown = 1.5,        
-        MovementTimeout = 4,       
+        AssignCustomers = true,
+        DeliverFood = true,
+        CounterPoll = 1.0,
+        AssignRetryDelay = 2.0,
+        AssignReplyTimeout = 2.0,
+        BatchWindow = 3.0,
+        MaxDishWait = 4.0,
+        ReadyMargin = 0.25,
+        ReadyGrace = 1.0,
+        SettleTime = 0.15,
+        FireGap = 0.05,
+        StandOffset = Vector3.new(0, 3, 0),
+        PromptReach = 4.5,
+        MaxPasses = 3,
+        TripCooldown = 1.5,
+        MovementTimeout = 4,
         PollInterval = 0.1,
         ReturnToOrigin = true,
-        MaxSettleTime = 0.8,       
-        NaturalStand = true,       
-        HomeOnRefuse = true,       
-        HomeRetries = 2,           
-        LandOnFloor = true,        
-        StayIfInReach = true,      
-        InPlaceRetries = 1,        
-        ServeSkipSeconds = 4,      
-        HomeWait = 0.35,           
+        MaxSettleTime = 0.8,
+        NaturalStand = true,
+        HomeOnRefuse = true,
+        HomeRetries = 2,
+        LandOnFloor = true,
+        StayIfInReach = true,
+        InPlaceRetries = 1,
+        ServeSkipSeconds = 4,
+        HomeWait = 0.35,
     },
     Softdrink = {
         Enabled = true,
-        GiveGap = 0.25,            
-        ReplyTimeout = 5,          
-        RetryDelay = 1.5,          
+        GiveGap = 0.25,
+        ReplyTimeout = 5,
+        RetryDelay = 1.5,
         MaxRetryDelay = 10,
-        Poll = 0.5,                
+        Poll = 0.5,
     },
     Ihaw = {
         Enabled = true,
-        Ingredient = "IhawBundle", 
-        StandOffset = Vector3.new(0, 3, 0), 
-        SettleTime = 0.2,          
-        FireGap = 0.1,             
-        ConfirmTimeout = 1.5,      
-        Linger = 2.0,              
+        Ingredient = "IhawBundle",
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.2,
+        FireGap = 0.1,
+        ConfirmTimeout = 1.5,
+        Linger = 2.0,
         MaxCooksPerTrip = 8,
-        MovementTimeout = 4,       
-        RetryDelay = 2.0,          
-        Poll = 0.5,                
+        MovementTimeout = 4,
+        RetryDelay = 2.0,
+        Poll = 0.5,
         ReturnToOrigin = true,
     },
     ManualCook = {
-        Enabled = true,            
-        RefillBelow = 5,           
-        UseSilog = true,           
-        KaninMin = 10,             
-        RiceBelow = 20,            
-        RiceSeconds = 20,          
-        
+        Enabled = true,
+        RefillBelow = 5,
+        UseSilog = true,
+        KaninMin = 10,
+        RiceBelow = 20,
+        RiceSeconds = 20,
+
         RiceCamera = {Enabled = true, Back = 6.5, Height = 4.0, Settle = 0.25},
-        CookCooldown = 1.0,        
-        Poll = 0.3,                
-        MovementTimeout = 5,       
-        ActionGap = 0.15,          
-        StirGap = 0.4,             
-        CookStirGap = 0.45,        
-        CookExactHeat = true,      
-        StepStall = 6.0,           
-        MaxSessionSeconds = 200,   
-        CarryTimeout = 15,         
-        StoveStandDistance = 3,    
-        StoveFallback = "slot1",   
-        StartRetryDelay = 6.0,     
-        Scoop = true,              
-        Bussing = true,            
-        LugawMulti = 6,            
-        PlateCarryMax = 6,         
-        DirtyCarryMax = 10,        
-        ScoopFailCooldown = 12,    
-        ServeGap = 0.1,            
+        CookCooldown = 1.0,
+        Poll = 0.3,
+        MovementTimeout = 5,
+        ActionGap = 0.15,
+        StirGap = 0.4,
+        CookStirGap = 0.45,
+        CookExactHeat = true,
+        StepStall = 6.0,
+        MaxSessionSeconds = 200,
+        CarryTimeout = 15,
+        StoveStandDistance = 3,
+        StoveFallback = "slot1",
+        StartRetryDelay = 6.0,
+        Scoop = true,
+        Bussing = true,
+        LugawMulti = 6,
+        PlateCarryMax = 6,
+        DirtyCarryMax = 10,
+        ScoopFailCooldown = 12,
+        ServeGap = 0.1,
     },
     SantaGift = {
-        Enabled = true,           
-        MinGifts = 1,             
-        StandOffset = Vector3.new(0, 3, 0), 
-        SettleTime = 0.2,         
-        FireGap = 0.08,           
-        ConfirmTimeout = 1.0,     
-        TextSettle = 0.5,         
-        MaxClaimsPerTrip = 10,    
-        MovementTimeout = 6,      
-        RetryDelay = 1.5,         
-        Poll = 0.25,              
+        Enabled = true,
+        MinGifts = 1,
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.2,
+        FireGap = 0.08,
+        ConfirmTimeout = 1.0,
+        TextSettle = 0.5,
+        MaxClaimsPerTrip = 10,
+        MovementTimeout = 6,
+        RetryDelay = 1.5,
+        Poll = 0.25,
         ReturnToOrigin = true,
-        TrackAngpao = true,       
-        BurstFires = 1,           
-        FurnitureAuditOnStart = true, 
+        TrackAngpao = true,
+        BurstFires = 1,
+        FurnitureAuditOnStart = true,
     },
     AssignFilter = {
-        AssignAll = false,     
-        SelectedOnly = false,  
-        Templates = {},        
+        AssignAll = false,
+        SelectedOnly = false,
+        Templates = {},
     },
     Grocery = {
         Enabled = true,
-        
+
         All = true,
-        
+
         Items = {},
         BuyAtPercent = 50,
-        MinCashReserve = 0,        
+        MinCashReserve = 0,
         MaxUnitsPerBuy = 20,
-        MaxConcurrent = 3,         
-        ReplyTimeout = 5,          
-        RetryDelay = 1.5,          
+        MaxConcurrent = 3,
+        ReplyTimeout = 5,
+        RetryDelay = 1.5,
         MaxRetryDelay = 15,
-        SettleLock = 2,            
-        Poll = 1.0,                
+        SettleLock = 2,
+        Poll = 1.0,
     },
     Garbage = {
         Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0), 
-        SettleTime = 0.2,          
-        ArriveMargin = 0.5,        
-        PromptTimeout = 1.5,       
-        ConfirmTimeout = 1.0,      
-        MaxBagsPerTrip = 8,        
-        MaxMisses = 2,             
-        MovementTimeout = 4,       
-        RetryDelay = 2.0,          
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.2,
+        ArriveMargin = 0.5,
+        PromptTimeout = 1.5,
+        ConfirmTimeout = 1.0,
+        MaxBagsPerTrip = 8,
+        MaxMisses = 2,
+        MovementTimeout = 4,
+        RetryDelay = 2.0,
         Poll = 0.5,
         ReturnToOrigin = true,
     },
     Wash = {
         Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0), 
-        
-        StandPose = {Offset = Vector3.new(-3.79, 0.59, -0.08)}, 
-        
-        AimSettle = 0.25,          
-        
+        StandOffset = Vector3.new(0, 3, 0),
+
+        StandPose = {Offset = Vector3.new(-3.79, 0.59, -0.08)},
+
+        AimSettle = 0.25,
+
         Camera = {Enabled = true, Back = 6.5, Height = 3.0, Side = 2.2, FocusAhead = 1.5, FocusUp = 0.8, MinDistance = 3.5, TweenIn = 0.35},
-        SettleTime = 0.2,          
-        BeginConfirm = 1.0,        
-        MaxBeginAttempts = 4,      
-        StartDelay = 4.0,          
+        SettleTime = 0.2,
+        BeginConfirm = 1.0,
+        MaxBeginAttempts = 4,
+        StartDelay = 4.0,
         HoldPoll = 0.1,
-        MaxWashSeconds = 120,      
-        ProgressTimeout = 3.0,     
-        MaxStalls = 6,             
-        MovementTimeout = 4,       
-        RetryDelay = 2.0,          
+        MaxWashSeconds = 120,
+        ProgressTimeout = 3.0,
+        MaxStalls = 6,
+        MovementTimeout = 4,
+        RetryDelay = 2.0,
         Poll = 0.25,
         ReturnToOrigin = true,
     },
     Carol = {
         Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0), 
-        SettleTime = 0.4,          
-        MaxPromptAttempts = 4,     
-        StartWait = 1.5,           
-        ResultWait = 15,           
-        MaxSongSeconds = 90,       
-        AfterSongWait = 1.0,       
-        FailCooldown = 20,         
-        NoStartCooldown = 30,      
-        GuardRadius = 5,           
-        MovementTimeout = 30,      
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.4,
+        MaxPromptAttempts = 4,
+        StartWait = 1.5,
+        ResultWait = 15,
+        MaxSongSeconds = 90,
+        AfterSongWait = 1.0,
+        FailCooldown = 20,
+        NoStartCooldown = 30,
+        GuardRadius = 5,
+        MovementTimeout = 30,
         Poll = 1.0,
-        ReturnToOrigin = true,     
+        ReturnToOrigin = true,
     },
     Events = {
-        Xmas = {                   
-            Enabled = true,        
-            WeaponName = "CandyCane", 
-            WeaponMode = "auto",       -- "auto" = use weapon in hand, "choose" = equip SelectedWeapon
-            SelectedWeapon = "CandyCane",
+        Xmas = {
+            Enabled = true,
+            WeaponName = "CandyCane",
             Twirl = false,             -- cane V2/V3 twirl buff; OFF = never re-trigger it (was the transform spam)
             MaxTargetsPerShot = 5,     -- gun: max goblins one shot can splash-hit; shooting spots are scored up to this
             CornerMargin = 55,         -- stand this far past the goblin bounding-box corners when shooting
@@ -328,131 +325,131 @@ local CONFIG = {
             LaneRotateSeconds = 5,     -- roam lanes: move to an equally good lane after this long on one lane
             GunMoveMargin = 60,        -- score gain needed before teleporting to a new shooting spot
             MinShootDistance = 20,     -- prefer an aim cluster at least this far away (tiebreak bonus only)
-            PreferCaneV2 = true,     
-            Method = "auto",       
-            Region = "game",      
-                                   
-            Rings = {10, 20, 40, 80, 160}, 
-            MinSamples = 8,        
-            ProbeEvery = 8,        
-            AutoTune = true,       
-            SwingInterval = 0.5,   
+            PreferCaneV2 = true,
+            Method = "auto",
+            Region = "game",
+
+            Rings = {10, 20, 40, 80, 160},
+            MinSamples = 8,
+            ProbeEvery = 8,
+            AutoTune = true,
+            SwingInterval = 0.5,
             MinInterval = 0.5,     -- game's swing cadence is 0.5s; faster swing remotes are just rejected
             MaxInterval = 1.0,
-            VerdictSample = 6,     
-            HitDelays = {0.35, 0.2, 0}, 
-            NativeInterval = 0.5,  
-            ShootV3 = true,        
-            ShootInterval = 0.45,  
-            ShootRange = 160,      
-            SplashRadius = 7,      
-            Reach = 10,            
-            MaxHitsPerSwing = 60,  
-            FollowSpeed = 60,      
-            FollowTeleportDistance = 40, 
-            SettleTime = 0.25,     
+            VerdictSample = 6,
+            HitDelays = {0.35, 0.2, 0},
+            NativeInterval = 0.5,
+            ShootV3 = true,
+            ShootInterval = 0.45,
+            ShootRange = 160,
+            SplashRadius = 7,
+            Reach = 10,
+            MaxHitsPerSwing = 60,
+            FollowSpeed = 60,
+            FollowTeleportDistance = 40,
+            SettleTime = 0.25,
             TreeWeight = 1.5,
-            TreeNear = 30,         
+            TreeNear = 30,
             MovementTimeout = 3,
-            EndGrace = 3,          
+            EndGrace = 3,
             IdlePoll = 0.4,
             ReturnToOrigin = true,
         },
     },
     AdminAbuse = {
-        
+
         Rain = {
             Enabled = false,
-            StandOffset = Vector3.new(0, 3, 0), 
-            ClusterRadius = 11,       
-            ResendGap = 0.12,         
-            StallSeconds = 0.7,       
-            AttemptSeconds = 2.5,     
-            RepickDelay = 2.5,        
-            MaxSessionSeconds = 4,    
-            ActiveSessionSeconds = 20, 
-            SessionGap = 0.05,        
-            MovementTimeout = 8,      
-            IdlePoll = 0.1,           
-            ResyncSeconds = 4,        
-            ReturnToOrigin = true,    
+            StandOffset = Vector3.new(0, 3, 0),
+            ClusterRadius = 11,
+            ResendGap = 0.12,
+            StallSeconds = 0.7,
+            AttemptSeconds = 2.5,
+            RepickDelay = 2.5,
+            MaxSessionSeconds = 4,
+            ActiveSessionSeconds = 20,
+            SessionGap = 0.05,
+            MovementTimeout = 8,
+            IdlePoll = 0.1,
+            ResyncSeconds = 4,
+            ReturnToOrigin = true,
         },
-        Double = {                  
-            Enabled = false,        
-            Poll = 1,               
-            SettleAfterUse = 1.5,   
+        Double = {
+            Enabled = false,
+            Poll = 1,
+            SettleAfterUse = 1.5,
         },
-        
+
         Gift = {
             Enabled = true,
             StandOffset = Vector3.new(0, 3, 0),
-            ClusterRadius = 11,       
-            ResendGap = 0.12,         
-            StallSeconds = 0.7,       
-            AttemptSeconds = 2.5,     
-            RepickDelay = 2.5,        
+            ClusterRadius = 11,
+            ResendGap = 0.12,
+            StallSeconds = 0.7,
+            AttemptSeconds = 2.5,
+            RepickDelay = 2.5,
             MaxSessionSeconds = 4,
-            ActiveSessionSeconds = 20, 
+            ActiveSessionSeconds = 20,
             SessionGap = 0.2,
-            MovementTimeout = 8,      
+            MovementTimeout = 8,
             IdlePoll = 0.25,
             ResyncSeconds = 4,
             ReturnToOrigin = true,
-            ConfirmFallbackExtra = 4, 
+            ConfirmFallbackExtra = 4,
         },
-        
+
         Piso = {
             Enabled = true,
-            MaxPrice = 99,          
-            CallTimeout = 5,          
-            BuyDelay = 0.25,          
-            MaxFailuresPerItem = 2,   
-            InactivePoll = 10,        
-            RetryDelay = 15,          
-            MaxWait = 20,             
+            MaxPrice = 99,
+            CallTimeout = 5,
+            BuyDelay = 0.25,
+            MaxFailuresPerItem = 2,
+            InactivePoll = 10,
+            RetryDelay = 15,
+            MaxWait = 20,
         },
-        
+
         ShopDeals = {
             Enabled = true,
             MaxPrice = 99,
-            CallTimeout = 5,          
-            BuyDelay = 0.2,           
-            MaxFailuresPerItem = 2,   
-            RetryDelay = 15,          
-            MaxWait = 20,             
+            CallTimeout = 5,
+            BuyDelay = 0.2,
+            MaxFailuresPerItem = 2,
+            RetryDelay = 15,
+            MaxWait = 20,
         },
-        
+
         MerchantDeals = {
             Enabled = true,
             MaxPrice = 99,
-            CallTimeout = 5,          
-            BuyDelay = 0.2,           
-            MaxFailuresPerItem = 2,   
-            InactivePoll = 10,        
-            RetryDelay = 15,          
-            MaxWait = 20,             
+            CallTimeout = 5,
+            BuyDelay = 0.2,
+            MaxFailuresPerItem = 2,
+            InactivePoll = 10,
+            RetryDelay = 15,
+            MaxWait = 20,
         },
     },
     SyncGuard = {
         Enabled = true,
-        HidePopups = true,        
-        ExtraPerReject = 0.06,    
-        MaxExtra = 0.35,          
-        DecayPerSecond = 0.4,     
-        BumpGap = 0.3,            
-        Backoff = 0.12,           
-        MaxRejects = 6,           
+        HidePopups = true,
+        ExtraPerReject = 0.06,
+        MaxExtra = 0.35,
+        DecayPerSecond = 0.4,
+        BumpGap = 0.3,
+        Backoff = 0.12,
+        MaxRejects = 6,
     },
     UI = {
         Enabled = true,
-        Library = "windui",        
+        Library = "windui",
         ToggleKey = Enum.KeyCode.RightShift,
         StartVisible = true,
     },
     AntiAFK = {
         Enabled = true,
         Interval = 120,           -- timer BACKUP cadence; primary reset is the Idled event
-        NudgeOnIdled = true,      
+        NudgeOnIdled = true,
         FallbackInput = true,     -- legacy: fallback now only fires if the primary nudge fails
     },
 }
@@ -470,10 +467,10 @@ local stats = {
     softdrink = {given = 0, failed = 0, status = "idle", last = ""},
     ihaw = {cooked = 0, failed = 0, status = "idle", last = ""},
     manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, status = "idle", last = ""},
-    santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},   
+    santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},
     grocery = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""},
     garbage = {thrown = 0, failed = 0, trucks = 0, status = "idle"},
-    wash = {trips = 0, washed = 0, failed = 0, status = "idle", counterSeen = false}, 
+    wash = {trips = 0, washed = 0, failed = 0, status = "idle", counterSeen = false},
     carol = {songs = 0, notes = 0, perfect = 0, good = 0, reward = 0, failed = 0, status = "idle", last = ""},
     antiAfk = {nudges = 0, status = "off"},
 }
@@ -513,7 +510,7 @@ stats.syncGuard = (function()
         local now = os.clock()
         guard.rejected += 1
         guard.lastAt = now
-        
+
         local owner = guard.OwnerProbe and guard.OwnerProbe() or "no lock holder"
         guard.byOwner[owner] = (guard.byOwner[owner] or 0) + 1
         if now - bumpAt >= SG.BumpGap then
@@ -524,7 +521,7 @@ stats.syncGuard = (function()
     end
 
     guard.tp = {at = 0, owner = "none", dist = 0, count = 0}
-    local TELEPORT_JUMP = 12 
+    local TELEPORT_JUMP = 12
 
     function guard.Destroy()
         for _, connection in ipairs(conns) do
@@ -535,59 +532,56 @@ stats.syncGuard = (function()
         conns = {}
     end
 
-    if true then
-        local lastPos
-        local cachedChar, cachedRoot
-        table.insert(conns, game:GetService("RunService").Heartbeat:Connect(function()
-            local character = LocalPlayer.Character
-            local root = cachedRoot
-            if character ~= cachedChar or not root or root.Parent ~= character then
-                cachedChar = character
-                root = character and character:FindFirstChild("HumanoidRootPart") or nil
-                cachedRoot = root
-                lastPos = nil   
-            end
-            if not root then
-                return
-            end
-            local pos = root.Position
-            if lastPos and (pos - lastPos).Magnitude > TELEPORT_JUMP then
-                local tp = guard.tp
-                tp.at, tp.dist, tp.count = os.clock(), (pos - lastPos).Magnitude, tp.count + 1
-                tp.owner = guard.OwnerProbe and guard.OwnerProbe() or "no lock holder"
-            end
-            lastPos = pos
-        end))
-        task.spawn(function()
-            local folder = Remotes:WaitForChild("Notification", 15)
-            local notify = folder and folder:WaitForChild("Notify", 15)
-            if notify and not isStale() then
-                table.insert(conns, notify.OnClientEvent:Connect(function(text)
-                    if isSyncNotice(text) then
-                        onRejected()
-                    end
-                end))
-            end
-        end)
-        task.spawn(function()
-            local gui = LocalPlayer:WaitForChild("PlayerGui", 15):WaitForChild("NotificationGui", 15)
-            local frames = gui and gui:WaitForChild("Frames", 15)
-            local list = frames and frames:WaitForChild("Notifications", 15)
-            if list and not isStale() then
-                
-                table.insert(conns, list.ChildAdded:Connect(function(child)
-                    if guard.hidePopups and child:IsA("TextLabel") and isSyncNotice(child.Text) then
-                        guard.hidden += 1
-                        task.defer(function()
-                            pcall(function()
-                                child:Destroy()
-                            end)
+    local lastPos
+    local cachedChar, cachedRoot
+    table.insert(conns, game:GetService("RunService").Heartbeat:Connect(function()
+        local character = LocalPlayer.Character
+        local root = cachedRoot
+        if character ~= cachedChar or not root or root.Parent ~= character then
+            cachedChar = character
+            root = character and character:FindFirstChild("HumanoidRootPart") or nil
+            cachedRoot = root
+            lastPos = nil
+        end
+        if not root then
+            return
+        end
+        local pos = root.Position
+        if lastPos and (pos - lastPos).Magnitude > TELEPORT_JUMP then
+            local tp = guard.tp
+            tp.at, tp.dist, tp.count = os.clock(), (pos - lastPos).Magnitude, tp.count + 1
+            tp.owner = guard.OwnerProbe and guard.OwnerProbe() or "no lock holder"
+        end
+        lastPos = pos
+    end))
+    task.spawn(function()
+        local folder = Remotes:WaitForChild("Notification", 15)
+        local notify = folder and folder:WaitForChild("Notify", 15)
+        if notify and not isStale() then
+            table.insert(conns, notify.OnClientEvent:Connect(function(text)
+                if isSyncNotice(text) then
+                    onRejected()
+                end
+            end))
+        end
+    end)
+    task.spawn(function()
+        local gui = LocalPlayer:WaitForChild("PlayerGui", 15):WaitForChild("NotificationGui", 15)
+        local frames = gui and gui:WaitForChild("Frames", 15)
+        local list = frames and frames:WaitForChild("Notifications", 15)
+        if list and not isStale() then
+            table.insert(conns, list.ChildAdded:Connect(function(child)
+                if guard.hidePopups and child:IsA("TextLabel") and isSyncNotice(child.Text) then
+                    guard.hidden += 1
+                    task.defer(function()
+                        pcall(function()
+                            child:Destroy()
                         end)
-                    end
-                end))
-            end
-        end)
-    end
+                    end)
+                end
+            end))
+        end
+    end)
     return guard
 end)()
 
@@ -619,16 +613,16 @@ end)
 local movementOwner = nil
 local movementQueue = {}
 local movementTicket = 0
-local MOVEMENT_PRIORITY = {adminrain = -2, xmas = -1, angpao = 0, admingift = 0, wash = 1, trident = 2, manualcook = 3} 
+local MOVEMENT_PRIORITY = {adminrain = -2, xmas = -1, angpao = 0, admingift = 0, wash = 1, trident = 2, manualcook = 3}
 local MOVEMENT_DEFAULT_TIMEOUT = 10
 
 stats.movementYield = {
-    heldAt = 0, 
-    reacquireBlock = {}, 
+    heldAt = 0,
+    reacquireBlock = {},
 }
 
 stats.eventLock = {
-    rainOn = false, giftOn = false, xmasOn = false, 
+    rainOn = false, giftOn = false, xmasOn = false,
     rainAttr = "GiftRainRunning", giftAttr = "SantaSleighRunning", goblinFolder = "ProtectXmasGoblins",
 }
 function stats.eventLock.State()
@@ -636,7 +630,7 @@ function stats.eventLock.State()
     local rain = E.rainOn and Workspace:GetAttribute(E.rainAttr) == true
     local goblin = false
     if E.xmasOn then
-        
+
         local now = os.clock()
         if E._gobAt and now - E._gobAt < 0.15 then
             goblin = E._gobCache == true
@@ -698,9 +692,9 @@ local function acquireMovement(owner, timeout)
     timeout = timeout or MOVEMENT_DEFAULT_TIMEOUT
     local blockedUntil = stats.movementYield.reacquireBlock[owner] or 0
     if os.clock() < blockedUntil then
-        task.wait(blockedUntil - os.clock()) 
+        task.wait(blockedUntil - os.clock())
     end
-    
+
     local hardWaited = 0
     while hardWaited < timeout and stats.eventLock.Blocks(owner) do
         local step = math.min(0.1, timeout - hardWaited)
@@ -715,7 +709,7 @@ local function acquireMovement(owner, timeout)
         owner = owner,
         priority = MOVEMENT_PRIORITY[owner] or 4,
         ticket = movementTicket,
-        expires = os.clock() + timeout + 1,  
+        expires = os.clock() + timeout + 1,
     }
     movementQueue[#movementQueue + 1] = waiter
     local waited = 0
@@ -777,10 +771,10 @@ end
 
 function stats.movementYield.shouldYield(owner, toPriority)
     if movementOwner == owner and stats.eventLock.Blocks(owner) then
-        return true 
+        return true
     end
     if movementOwner ~= owner or os.clock() - stats.movementYield.heldAt < 1.5 then
-        return false 
+        return false
     end
     local threshold = toPriority or ((MOVEMENT_PRIORITY[owner] or 4) - 1)
     local now = os.clock()
@@ -825,7 +819,7 @@ local function fetchPool()
     if type(list) ~= "table" then
         return nil, "unexpected GetWaitingWorkers response"
     end
-    
+
     local function noteRole(value)
         if type(value) ~= "string" then
             return
@@ -996,8 +990,8 @@ local function rerollLoop(run)
     local R = CONFIG.Reroll
     local poolErrors, rollErrors, unchanged = 0, 0, 0
     local cycleRolls = 0
-    local rolledFrom = nil     
-    local doneSignature = nil  
+    local rolledFrom = nil
+    local doneSignature = nil
     local wasBusy = nil
 
     local function selectedRoles()
@@ -1050,7 +1044,7 @@ local function rerollLoop(run)
             rerollSleep(run, 1.5)
         else
             poolErrors = 0
-            
+
             local filled = {}
             for key, value in pairs(pool.roles) do
                 if value and type(key) == "string" then
@@ -1210,7 +1204,7 @@ local function getModelRoot(model)
 end
 
 local function getCharacterParts()
-    
+
     local character = LocalPlayer.Character
     local cache = stats.charParts
     if cache and cache.character == character and cache.root.Parent == character
@@ -1237,7 +1231,7 @@ local function ensureWeapon(character, humanoid)
     local inBag = backpack and backpack:FindFirstChild(W.WeaponName)
     if inBag and inBag:IsA("Tool") then
         humanoid:EquipTool(inBag)
-        task.wait(0.4) 
+        task.wait(0.4)
         local nowEquipped = character:FindFirstChild(W.WeaponName)
         if nowEquipped and nowEquipped:IsA("Tool") then
             return nowEquipped
@@ -1263,16 +1257,16 @@ stats.calm = (function()
         local C = CONFIG.Calm
         local _, _, root = getCharacterParts()
         if not (root and root == calm.root and root.Parent and calm.home and calm.leftAt) then
-            calm.pending = false 
+            calm.pending = false
             return false
         end
         if (root.Position - calm.leftAt).Magnitude > C.ChainRadius then
-            calm.pending = false 
+            calm.pending = false
             calm.dropped += 1
             return false
         end
         if not acquireMovement("calm", 1.5) then
-            return false 
+            return false
         end
         local moved = false
         local _, _, again = getCharacterParts()
@@ -1283,7 +1277,7 @@ stats.calm = (function()
             put(root, home)
             calm.returned += 1
             moved = true
-            task.wait(CONFIG.Kitchen.SettleTime + stats.syncGuard.Extra()) 
+            task.wait(CONFIG.Kitchen.SettleTime + stats.syncGuard.Extra())
         end
         releaseMovement("calm")
         return moved
@@ -1301,7 +1295,7 @@ stats.calm = (function()
                     break
                 end
                 if movementOwner ~= nil or movementHasWaiters() then
-                    calm.at = os.clock() 
+                    calm.at = os.clock()
                 elseif os.clock() - calm.at >= CONFIG.Calm.ReturnDelay then
                     pcall(calm.Flush)
                 end
@@ -1320,7 +1314,7 @@ stats.calm = (function()
             and (origin.Position - calm.leftAt).Magnitude <= C.ChainRadius
         local home = chained and calm.home or origin
         if (root.Position - home.Position).Magnitude <= 1.5 then
-            calm.pending = false 
+            calm.pending = false
             return
         end
         calm.home = home
@@ -1414,7 +1408,7 @@ local function nearestSleeper(fromPos)
     local best, bestDist
     for model in pairs(knownWorkers) do
         if not model:IsDescendantOf(Workspace) then
-            knownWorkers[model] = nil   
+            knownWorkers[model] = nil
             skipUntil[model] = nil
         elseif model:GetAttribute("IsSleeping") == true then
             local blocked = skipUntil[model]
@@ -1436,7 +1430,7 @@ local function wakeLoop()
     local W = CONFIG.WakeBot
     stats.wake.status = "running"
     log("Wake bot started (weapon=" .. W.WeaponName .. ")")
-    
+
     while wakeRunning do
         local _, _, root = getCharacterParts()
         if root then
@@ -1519,7 +1513,7 @@ do
         local A, C = CONFIG.Angpao, CONFIG.Calm
         flushNext = false
         if not (C and C.Enabled) or (C.AngpaoBatch or 0) <= 0 then
-            flushNext = true 
+            flushNext = true
             return nearest(fromPos) ~= nil
         end
         local folder = Workspace:FindFirstChild(A.FolderName)
@@ -1546,20 +1540,9 @@ do
                 end
             end
         end
-        
+
         flushNext = true
         return (near + far) > 0
-    end
-
-    local function settleTime()
-        local A = CONFIG.Angpao
-        local ok, ping = pcall(function()
-            return LocalPlayer:GetNetworkPing()
-        end)
-        if ok and type(ping) == "number" and ping == ping then
-            return math.clamp(ping * 1.25 + 0.05, A.SettleTime, A.MaxSettleTime) + stats.syncGuard.Extra() 
-        end
-        return A.SettleTime + stats.syncGuard.Extra()
     end
 
     local function moveTo(root, goal, hopSpeed)
@@ -1588,7 +1571,7 @@ do
             return false
         end
         local remote = (A.SendCollect and id) and getCollectRemote() or nil
-        
+
         task.wait(0.05)
         local clusterIds = {}
         if remote then
@@ -1598,7 +1581,7 @@ do
                     if child ~= target and child:IsA("BasePart") and alive(child) then
                         local cid = tonumber(child.Name:match("(%d+)$"))
                         if cid and (child.Position - root.Position).Magnitude <= 11 then
-                            clusterIds[#clusterIds + 1] = cid 
+                            clusterIds[#clusterIds + 1] = cid
                         end
                     end
                 end
@@ -1641,7 +1624,7 @@ do
                 rejected = true
             end
             if rejected then
-                
+
                 rejects += 1
                 if rejects > SG.MaxRejects then
                     break
@@ -1667,11 +1650,11 @@ do
             local C = CONFIG.Calm
             local limit = (flush and C.Enabled and C.AngpaoBatch > 0 and C.AngpaoSession) or A.MaxSessionSeconds
             if collected + failed > 0 and (os.clock() - startedAt >= limit or stats.movementYield.hasUrgentWaiters("angpao") or stats.eventLock.Blocks("angpao")) then
-                break 
+                break
             end
             local _, _, nowRoot = getCharacterParts()
             if nowRoot ~= root then
-                return collected, failed  
+                return collected, failed
             end
             local target = nearest(root.Position, (not flush) and CONFIG.Calm.AngpaoNear or nil)
             if not target then
@@ -1722,10 +1705,10 @@ do
                 elseif collected + failed > 0 then
                     task.wait(A.SessionGap)
                 else
-                    task.wait(0.05) 
+                    task.wait(0.05)
                 end
             else
-                task.wait(0.05) 
+                task.wait(0.05)
             end
         end
         angpaoLoopAlive = false
@@ -1738,11 +1721,11 @@ local tridentRunning = false
 local tridentSkip = {}
 local runawaySamples = {}
 
-local OPEN_RAY = 15          
-local ROOF_RAY = 40          
+local OPEN_RAY = 15
+local ROOF_RAY = 40
 local ROOF_PENALTY = 60
-local REPOSITION_GAP = 1.5   
-local SETTLE_MAX_SPEED = 1   
+local REPOSITION_GAP = 1.5
+local SETTLE_MAX_SPEED = 1
 
 local aimState = env.KarinderyaAimState
 if not aimState then
@@ -1791,7 +1774,7 @@ local function sampleRunaway(model)
     if dt >= 0.03 then
         local instant = (part.Position - sample.pos) / dt
         if instant.Magnitude > 60 then
-            instant = Vector3.zero 
+            instant = Vector3.zero
         end
         sample.vel = sample.vel:Lerp(instant, 0.5)
         sample.pos = part.Position
@@ -1840,7 +1823,7 @@ local function equipToolByName(character, humanoid, name)
     end
     local inBag = realChild(LocalPlayer:FindFirstChildOfClass("Backpack"))
     if not inBag then
-        
+
         for _ = 1, 8 do
             task.wait(0.1)
             equipped = realChild(character)
@@ -1863,7 +1846,7 @@ local function equipToolByName(character, humanoid, name)
             task.wait(0.05)
             waited += 0.05
         end
-        task.wait(0.5) 
+        task.wait(0.5)
         local nowEquipped = realChild(character)
         if nowEquipped then
             return nowEquipped
@@ -1907,7 +1890,7 @@ local function pickOpenSpot(character, target, fromPos)
             if Workspace:Raycast(eye, Vector3.new(0, ROOF_RAY, 0), params) then
                 score -= ROOF_PENALTY
             end
-            score -= (pos - fromPos).Magnitude * 0.05 
+            score -= (pos - fromPos).Magnitude * 0.05
             if not bestScore or score > bestScore then
                 best, bestScore = pos, score
             end
@@ -1961,7 +1944,7 @@ function RW.info(name)
             info.swingForm = true
         end
     end
-    
+
     if thrown and not thrown.consumable and not thrown.gunForm then
         info.canThrow = true
         if thrown.throwWhenTransformed then
@@ -2051,32 +2034,30 @@ function RW.ensureForm(tool, wantTransformed)
             local started = os.clock()
             while os.clock() - started < 2 do
                 if tool.Parent == character and not current() then
-                    task.wait(0.4) 
+                    task.wait(0.4)
                     return true
                 end
                 task.wait(0.05)
             end
         end
     end
-    for _ = 1, 1 do
-        RW.lastInspectPress[tool] = os.clock()
-        if not RW.pressInspect() then
-            return false, "could not send the inspect key"
+    RW.lastInspectPress[tool] = os.clock()
+    if not RW.pressInspect() then
+        return false, "could not send the inspect key"
+    end
+    local started = os.clock()
+    while os.clock() - started < RW.INSPECT_TIMEOUT do
+        if isStale() then
+            return false, "stale"
         end
-        local started = os.clock()
-        while os.clock() - started < RW.INSPECT_TIMEOUT do
-            if isStale() then
-                return false, "stale"
-            end
-            if current() == wantTransformed and tool:GetAttribute("Inspecting") ~= true then
-                task.wait(0.3)
-                return true
-            end
-            task.wait(0.1)
-        end
-        if current() == wantTransformed then
+        if current() == wantTransformed and tool:GetAttribute("Inspecting") ~= true then
+            task.wait(0.3)
             return true
         end
+        task.wait(0.1)
+    end
+    if current() == wantTransformed then
+        return true
     end
     return false, "the weapon did not change form"
 end
@@ -2249,7 +2230,7 @@ local function catchRunaway(model, weaponName)
     local speed = throwCfg and throwCfg.speed or T.ThrowSpeed
     local throwGap = (throwCfg and throwCfg.cooldown or 1) + 0.1
     local wantForm = (weaponName == "SnowPistol") and nil or info.throwForm
-    local reach = math.min(T.ThrowRange, 58) 
+    local reach = math.min(T.ThrowRange, 58)
 
     local previousTool = findHeldTool(character)
     local tool = equipToolByName(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
@@ -2302,7 +2283,7 @@ local function catchRunaway(model, weaponName)
             end
             local start = bullet.Position
             if (start - shotRoot.Position).Magnitude > 8 then
-                return 
+                return
             end
             local record = {start = start, last = start, ended = false}
             shot = record
@@ -2315,7 +2296,7 @@ local function catchRunaway(model, weaponName)
                     record.last = bullet.Position
                     task.wait()
                 end
-                
+
                 local targetPart = getModelRoot(model)
                 record.gap = targetPart and (targetPart.Position - record.last).Magnitude or 0
                 record.ended = true
@@ -2353,15 +2334,15 @@ local function catchRunaway(model, weaponName)
 
     while tridentRunning do
         if not runawayAlive(model) then
-            caught = threwAny 
+            caught = threwAny
             break
         end
         if stats.eventLock.Blocks("trident") then
-            outcome = "yielded" 
+            outcome = "yielded"
             break
         end
         if RW.lockBroken() then
-            outcome = "retarget" 
+            outcome = "retarget"
             break
         end
         local _, _, currentRoot = getCharacterParts()
@@ -2417,7 +2398,7 @@ local function catchRunaway(model, weaponName)
             local predicted = part.Position + velocity * (T.ReleaseLead or 0.4)
             sight = RW.sight(params, npcs, RW.throwOrigins(currentRoot.CFrame, weaponName), part.Position, aimPoint, predicted)
         end
-        
+
         local blocked = sight == "wall" or (sight == "npc" and not (T.ThrowThroughNpc == true and npcMoves >= 2))
         if distance > reach or blocked then
             if os.clock() - waitStart > T.WaitForRunawaySeconds then
@@ -2484,7 +2465,7 @@ local function catchRunaway(model, weaponName)
             stats.trident.thrown += 1
             misses += 1
             task.wait(math.max(0, throwGap - (os.clock() - attemptStart)))
-            
+
             if T.LineOfSight and shot and shot.ended and runawayAlive(model) then
                 local flew = (shot.last - shot.start).Magnitude
                 if flew < distance * (T.ObstructedFraction or 0.7) - 2 and (shot.gap or 99) > 4 then
@@ -2522,13 +2503,6 @@ local function catchRunaway(model, weaponName)
         end
     end
     return caught and "caught" or outcome or "failed"
-end
-
-local function loadWeaponConfig(moduleName)
-    local ok, cfg = pcall(function()
-        return require(ReplicatedStorage.Modules[moduleName])
-    end)
-    return ok and type(cfg) == "table" and cfg or {}
 end
 
 local function listRunawayWeapons(mode)
@@ -2602,15 +2576,15 @@ local function swingAtRunaway(model, weaponName)
 
     while tridentRunning do
         if not runawayAlive(model) then
-            caught = swungAny 
+            caught = swungAny
             break
         end
         if stats.eventLock.Blocks("trident") then
-            retarget = true 
+            retarget = true
             break
         end
         if RW.lockBroken() then
-            retarget = true 
+            retarget = true
             break
         end
         local _, _, root = getCharacterParts()
@@ -2780,7 +2754,7 @@ function RW.lockBroken()
         return false
     end
     if lock.preview then
-        
+
         local previewTool = lock.tool
         local parent = previewTool.Parent
         if not (parent and (parent == LocalPlayer.Character or parent == LocalPlayer:FindFirstChildOfClass("Backpack"))) then
@@ -2891,7 +2865,7 @@ function RW.catchAuto(model)
         end
         if kind == "inspecting" then
             stats.trident.status = "Auto: " .. why
-            return "nohold" 
+            return "nohold"
         end
         if not T.AutoFallbackOwned and kind ~= "preview" then
             return swingAtRunaway(model, T.FallbackWeaponName or T.SwingWeaponName)
@@ -2926,7 +2900,7 @@ local function tridentLoop()
     local function inScope(model)
         local scope = T.Scope
         if scope ~= "own" and scope ~= "own_hired" then
-            return true 
+            return true
         end
         local now = os.clock()
         if now - ownPlotsStamp > 1 then
@@ -2941,7 +2915,7 @@ local function tridentLoop()
         end
         local plotName = model:GetAttribute("NPCPlotName")
         if plotName == nil then
-            return false 
+            return false
         end
         if ownPlots[plotName] then
             return true
@@ -2979,7 +2953,7 @@ local function tridentLoop()
         if best and T.Mode == "auto" and RW.useHeld() then
             local held, why, kind = RW.held()
             if kind == "inspecting" then
-                heldReady = false 
+                heldReady = false
                 stats.trident.status = "Auto: " .. why
             elseif tostring(stats.trident.status):sub(1, 6) == "Auto: " then
                 stats.trident.status = "running"
@@ -3013,7 +2987,7 @@ local function tridentLoop()
                 stats.trident.status = "throw mode needs hookmetamethod (missing here); switch to swing"
                 tridentSkip[best] = os.clock() + T.SkipSeconds
             elseif ok and (result == "retarget" or result == "nohold" or result == "yielded") then
-                
+
             elseif tridentRunning or not ok then
                 if not ok then
                     warn("[KarinderyaWorkers] trident error: " .. tostring(result))
@@ -3029,7 +3003,7 @@ local function tridentLoop()
     log("Trident auto-catch stopped. thrown=" .. stats.trident.thrown .. " caught=" .. stats.trident.caught .. " failed=" .. stats.trident.failed)
 end
 
-local kitchenRunning = false 
+local kitchenRunning = false
 local assignRunning, serveRunning = false, false
 local assignRun, serveRun = 0, 0
 local assignConns, serveConns = {}, {}
@@ -3244,7 +3218,7 @@ stats.kitchenNav = (function()
                         end
                     end
                     if covered > 0 then
-                        
+
                         local score = covered * 1000 - radius * 10
                         if string.find(string.lower(hit.Instance.Name), "kitchen", 1, true) then
                             score += 200
@@ -3331,7 +3305,7 @@ stats.kitchenNav = (function()
             return LocalPlayer:GetNetworkPing()
         end)
         if ok and type(ping) == "number" and ping == ping then
-            base = math.clamp(ping * 1.25 + 0.05, K.SettleTime, math.max(K.SettleTime, K.MaxSettleTime or 0.8)) 
+            base = math.clamp(ping * 1.25 + 0.05, K.SettleTime, math.max(K.SettleTime, K.MaxSettleTime or 0.8))
         end
         return base + stats.syncGuard.Extra()
     end
@@ -3475,9 +3449,9 @@ local function visitStops(stops, run)
         if not root then
             return
         end
-        
+
         local standCF = nav.StandFor(stop, character)
-        
+
         local landPos = (not standCF) and nav.LandFor(stop.position, character) or nil
         local function goToStop(target)
             if standCF then
@@ -3487,7 +3461,7 @@ local function visitStops(stops, run)
                 nav.lastMove = os.clock()
             end
         end
-        
+
         local function inReach(rootNow)
             local any = false
             for _, prompt in ipairs(stop.prompts) do
@@ -3501,12 +3475,12 @@ local function visitStops(stops, run)
             end
             return any
         end
-        
+
         local function fireAll(rootNow)
             local sentAt, fired = nil, {}
             for _, prompt in ipairs(stop.prompts) do
                 local pos = promptPosition(prompt)
-                
+
                 if prompt.Parent and prompt.Enabled and pos
                     and (pos - rootNow.Position).Magnitude <= prompt.MaxActivationDistance - 0.5 then
                     sentAt = sentAt or os.clock()
@@ -3517,7 +3491,7 @@ local function visitStops(stops, run)
             end
             return sentAt, fired
         end
-        
+
         local stay = CONFIG.Kitchen.StayIfInReach and inReach(root) and nav.Grounded(character)
         if stay then
             nav.stayStops += 1
@@ -3535,7 +3509,7 @@ local function visitStops(stops, run)
         end
         local sentAt, fired = fireAll(settledRoot)
         if K.HomeOnRefuse or (K.InPlaceRetries or 0) > 0 then
-            
+
             local attempt, inPlace, gaveUp = 0, 0, false
             while sentAt and serveActive(run) and nav.WaitRefusal(sentAt, fired) do
                 local _, _, hereRoot = getCharacterParts()
@@ -3550,7 +3524,7 @@ local function visitStops(stops, run)
                     end
                 end
                 if not pending then
-                    break 
+                    break
                 end
                 if inPlace < (K.InPlaceRetries or 0) and inReach(hereRoot) then
                     inPlace += 1
@@ -3723,7 +3697,7 @@ local function deliveryLoop(run)
     while serveActive(run) do
         local plot = getPlot()
         if not plot or not deliveryAvailable or plot:GetAttribute("ManualMode") == true then
-            
+
             setDeliverStatus(plot and plot:GetAttribute("ManualMode") == true and "manual mode" or "")
             task.wait(0.5)
         else
@@ -3792,7 +3766,7 @@ local function missingIngredients(order)
     local required = type(recipe) == "table" and recipe.RequiredIngredients
     local bag = LocalPlayer:FindFirstChild("Ingredients")
     if type(required) ~= "table" or not bag then
-        return missing 
+        return missing
     end
     for _, name in ipairs(required) do
         local stock = bag:FindFirstChild(name)
@@ -3824,7 +3798,7 @@ end
 
 local function assignLoop(run)
     local K = CONFIG.Kitchen
-    
+
     local MANUAL_MEAL_NEEDS = {
         LugawPlain = {"Lugaw"},
         LugawGoto = {"Lugaw", "LagaGoto", "LagaItlog"},
@@ -3834,8 +3808,8 @@ local function assignLoop(run)
         HungSilog = {"Sinangag", "PritongItlog", "SilogHungarian", "Kanin"},
         PorkSilog = {"Sinangag", "PritongItlog", "SilogPorkchop", "Kanin"},
     }
-    local rejectRemote = CounterRemotes:FindFirstChild("RejectNPC") 
-    local function filterRejects(front) 
+    local rejectRemote = CounterRemotes:FindFirstChild("RejectNPC")
+    local function filterRejects(front)
         local F = CONFIG.AssignFilter
         if not F or F.AssignAll == true or F.SelectedOnly ~= true then
             return false
@@ -3884,11 +3858,11 @@ local function assignLoop(run)
             elseif type(front) ~= "table" or not front.NpcId then
                 setAssignStatus("waiting for customers")
             elseif npcBlocked[front.NpcId] and npcBlocked[front.NpcId] > now then
-                
+
             elseif CONFIG.AssignFilter.AssignAll ~= true and CONFIG.AssignFilter.SelectedOnly ~= true then
-                setAssignStatus("assign disabled (enable Assign all or Assign selected only)") 
+                setAssignStatus("assign disabled (enable Assign all or Assign selected only)")
             elseif filterRejects(front) then
-                local okR, msgR = requestReject(run, front) 
+                local okR, msgR = requestReject(run, front)
                 if okR then
                     stats.kitchen.rejected += 1
                     setAssignStatus("rejected " .. tostring(front.TemplateName))
@@ -3947,7 +3921,7 @@ local function assignLoop(run)
                         if success then
                             stats.kitchen.assigned += 1
                             setAssignStatus("seated " .. tostring(front.Order))
-                            counterDirty = true 
+                            counterDirty = true
                             if retry > 0 then
                                 task.wait(retry)
                             end
@@ -3991,7 +3965,7 @@ local function connectAssignEvents()
         end
     end)
     assignConns[#assignConns + 1] = NPCDespawned.OnClientEvent:Connect(function()
-        counterDirty = true 
+        counterDirty = true
     end)
 end
 
@@ -4013,9 +3987,9 @@ end
 local softdrinkRunning = false
 local softdrinkRun = 0
 local softdrinkConns = {}
-local softOrders = {}      
-local softOrdersAt = 0     
-local softState = {}       
+local softOrders = {}
+local softOrdersAt = 0
+local softState = {}
 local softWake = false
 
 local function softdrinkActive(run)
@@ -4042,7 +4016,7 @@ end
 local function giveSoftdrinkOnce(run, flavor)
     local S = CONFIG.Softdrink
     local state = softState[flavor]
-    
+
     local heldDrinks = 0
     local characterNow = LocalPlayer.Character
     if characterNow then
@@ -4056,7 +4030,7 @@ local function giveSoftdrinkOnce(run, flavor)
         state.nextTry = os.clock() + 10
         return
     end
-    
+
     if characterNow then
         for _, child in ipairs(characterNow:GetChildren()) do
             if child:IsA("Accessory") and child:GetAttribute("IsFood") then
@@ -4064,19 +4038,19 @@ local function giveSoftdrinkOnce(run, flavor)
                 return
             end
             if child:IsA("Tool") and child.Name == "Pan" then
-                
+
                 state.nextTry = os.clock() + 2
                 return
             end
         end
     end
-    
+
     local mcStatus = stats.manualcook.status or ""
     if string.find(mcStatus, "scooping") or string.find(mcStatus, "serving") then
         state.nextTry = os.clock() + 0.5
         return
     elseif string.find(mcStatus, "cooking") then
-        
+
         state.nextTry = os.clock() + 2
         return
     end
@@ -4100,7 +4074,7 @@ local function giveSoftdrinkOnce(run, flavor)
             state.failures = 0
             state.nextTry = os.clock() + S.GiveGap
         end
-        
+
         softOrders["seed:" .. flavor] = nil
     elseif current then
         stats.softdrink.failed += 1
@@ -4131,7 +4105,7 @@ local function softdrinkLoop(run)
                 softState[flavor] = state
             end
             if state.call and now - state.sentAt >= S.ReplyTimeout then
-                state.call = nil 
+                state.call = nil
                 state.failures += 1
                 state.nextTry = now + softBackoff(state)
                 stats.softdrink.failed += 1
@@ -4478,7 +4452,7 @@ function api.Angpao.Start()
         return
     end
     angpaoRunning = true
-    
+
     if not angpaoLoopAlive then
         task.spawn(angpaoLoop)
     end
@@ -4810,7 +4784,7 @@ function api.Trident.TestInspect(weaponName)
         task.wait(0.05)
     end
     if began then
-        RW.pressInspect() 
+        RW.pressInspect()
         task.wait(0.6)
     end
     if humanoid.Parent then
@@ -5012,7 +4986,7 @@ do
         local lastCook = os.clock()
         while ihawActive(run) and cooks < I.MaxCooksPerTrip and prompt.Parent do
             if not prompt.Enabled then
-                
+
                 if os.clock() - lastCook >= I.Linger then
                     break
                 end
@@ -5024,7 +4998,7 @@ do
                 if not current then
                     break
                 end
-                
+
                 local reach = prompt.MaxActivationDistance - 1.5
                 if (current.Position - part.Position).Magnitude > reach then
                     placeKeepingRotation(current, stats.calm.Land(part.Position + I.StandOffset, current.Parent, part.Position, reach))
@@ -5035,7 +5009,7 @@ do
                     break
                 end
                 if (part.Position - settled.Position).Magnitude > prompt.MaxActivationDistance - 0.5 then
-                    misplaced += 1 
+                    misplaced += 1
                     if misplaced >= 3 then
                         break
                     end
@@ -5148,7 +5122,7 @@ do
         local giftRunning = false
         local giftRun = 0
         local giftConn = nil
-        local giftOpened = 0 
+        local giftOpened = 0
 
         local function giftActive(run)
             return giftRunning and run == giftRun and not isStale()
@@ -5207,7 +5181,7 @@ do
                 if not current then
                     break
                 end
-                
+
                 local reach = prompt.MaxActivationDistance - 1.5
                 if (current.Position - part.Position).Magnitude > reach then
                     placeKeepingRotation(current, stats.calm.Land(part.Position + G.StandOffset, current.Parent, part.Position, reach))
@@ -5218,13 +5192,13 @@ do
                     break
                 end
                 if (part.Position - settled.Position).Magnitude > prompt.MaxActivationDistance - 0.5 then
-                    misplaced += 1 
+                    misplaced += 1
                     if misplaced >= 3 then
                         break
                     end
                 else
                     local openedBefore = giftOpened
-                    for _ = 1, math.max(1, math.floor(G.BurstFires or 1)) do fireproximityprompt(prompt) end   
+                    for _ = 1, math.max(1, math.floor(G.BurstFires or 1)) do fireproximityprompt(prompt) end
                     local waited = 0
                     while waited < G.ConfirmTimeout and giftOpened == openedBefore and prompt.Parent do
                         task.wait(0.03)
@@ -5232,7 +5206,7 @@ do
                     end
                     if giftOpened > openedBefore then
                         claims += 1
-                        
+
                         local settleWait = 0
                         while count ~= nil and settleWait < G.TextSettle and prompt.Parent and giftCount(prompt) == count do
                             task.wait(0.03)
@@ -5343,7 +5317,7 @@ do
             if giftRunning then
                 return
             end
-            if CONFIG.SantaGift.FurnitureAuditOnStart then pcall(module.FurnitureReport) end   
+            if CONFIG.SantaGift.FurnitureAuditOnStart then pcall(module.FurnitureReport) end
             local event = Remotes:FindFirstChild("SantaGiftOpened")
             if not (event and event:IsA("RemoteEvent")) then
                 stats.santaGift.status = "unavailable: SantaGiftOpened remote not found"
@@ -5358,7 +5332,7 @@ do
                 stats.santaGift.claimed += 1
                 if type(reward) == "table" then
                     stats.santaGift.last = "+" .. tostring(reward.Amount) .. " " .. tostring(reward.Name)
-                    if CONFIG.SantaGift.TrackAngpao and type(reward.Amount) == "number" then   
+                    if CONFIG.SantaGift.TrackAngpao and type(reward.Amount) == "number" then
                         local nm = tostring(reward.Name):lower()
                         if nm:find("angpao", 1, true) or nm:find("ampao", 1, true) then
                             stats.santaGift.angpao += reward.Amount
@@ -5389,9 +5363,9 @@ do
     local groceryRunning = false
     local groceryRun = 0
     local groceryConns = {}
-    local groceryWatched = {}  
+    local groceryWatched = {}
     local groceryWake = false
-    local groceryState = {}    
+    local groceryState = {}
     local groceryInflight = 0
     local groceryReported = {}
 
@@ -5485,7 +5459,7 @@ do
         end
         if ok and success then
             local yield = math.max(1, tonumber(config.YieldAmount) or 1)
-            local gained = math.min(units * yield, math.max(0, cap - stockAtSend)) 
+            local gained = math.min(units * yield, math.max(0, cap - stockAtSend))
             stats.grocery.bought += units
             stats.grocery.spent += math.ceil(gained / yield * (tonumber(config.Cost) or 0))
             stats.grocery.last = string.format("%dx %s", units, key)
@@ -5541,7 +5515,7 @@ do
                             groceryState[key] = state
                         end
                         if state.call and now - state.sentAt >= G.ReplyTimeout then
-                            state.call = nil 
+                            state.call = nil
                             state.failures += 1
                             state.nextTry = now + groceryBackoff(state)
                             stats.grocery.failed += 1
@@ -5557,7 +5531,7 @@ do
                     end
                 end
             end
-            
+
             table.sort(due, function(a, b)
                 if a.percent ~= b.percent then
                     return a.percent < b.percent
@@ -5647,22 +5621,24 @@ end
     local cooksRun = 0
     local cooksWake = false
     local cooksConn = nil
-    
+
     local npcsWake = Workspace:FindFirstChild("ClientNPCs")
     if npcsWake then
         npcsWake.ChildAdded:Connect(function()
             cooksWake = true
         end)
     end
-    local sessionState = nil   
-    local sessionEnded = nil   
-    local sessionOpen = false  
-    local stepKey = nil        
-    local stepProg = nil       
+    local sessionState = nil
+    local sessionEnded = nil
+    local sessionOpen = false
+    local stepKey = nil
+    local stepProg = nil
     local stepAt = 0
     local stirAt = 0
     local lastActionAt = 0
-    local menuOutputs = {}     
+    local lastEquipTry = 0
+    local stallAbort = nil
+    local menuOutputs = {}
 
     local function cooksActive(run)
         return cooksRunning and run == cooksRun and not isStale()
@@ -5988,13 +5964,17 @@ end
         local key = tostring(state.Stage) .. ":" .. tostring(state.StageStep) .. ":" .. tostring(kind)
         if key ~= stepKey then
             stepKey = key
-            stepProg = {add = 1, chop = 1, stir = 0, heat = nil, pour = false}
+            stepProg = {add = 1, chop = 1, stir = 0, heat = nil, heatAt = 0, pour = false}
             stepAt = now
             stirAt = 0
         end
         local prog = stepProg
         if not prog then
             return false
+        end
+        if not heldCookTool() and now - lastEquipTry > 1 then
+            lastEquipTry = now
+            equipCookTool()
         end
 
         if kind == "Add" then
@@ -6017,8 +5997,10 @@ end
             end
         elseif kind == "Heat" then
             local level = (step and step.Level) or state.Level or 0
-            if prog.heat ~= level then
+            local curHeat = tonumber(state.Heat)
+            if prog.heat ~= level or (curHeat ~= nil and curHeat ~= level and now - (prog.heatAt or 0) > 0.5) then
                 prog.heat = level
+                prog.heatAt = now
                 CookAction:FireServer("Heat", level)
                 lastActionAt = now
                 return true
@@ -6034,10 +6016,13 @@ end
             end
         elseif kind == "Cook" then
             local minHeat = (step and step.MinHeat) or state.MinHeat or 2
-            
+
             local exactHeat = CONFIG.ManualCook.CookExactHeat ~= false
-            if ((state.Heat or 0) < minHeat or (exactHeat and (state.Heat or 0) ~= minHeat)) and prog.heat ~= minHeat then
+            local curHeat = tonumber(state.Heat)
+            local heatMismatch = curHeat ~= nil and (curHeat < minHeat or (exactHeat and curHeat ~= minHeat))
+            if prog.heat ~= minHeat or (heatMismatch and now - (prog.heatAt or 0) > 2.5) then
                 prog.heat = minHeat
+                prog.heatAt = now
                 CookAction:FireServer("Heat", minHeat)
                 lastActionAt = now
                 return true
@@ -6058,9 +6043,15 @@ end
         end
 
         if now - stepAt > CONFIG.ManualCook.StepStall and now - lastActionAt > 2.5 then
-            stepAt = now
-            stepProg = {add = 1, chop = 1, stir = 0, heat = nil, pour = false}
-            stirAt = 0
+            if kind == "Add" or kind == "Chop" then
+                -- e.g. Add Kanin with rice stock out: abort cleanly so the main
+                -- loop cooks rice / restarts instead of looping this step forever.
+                stallAbort = "stalled at " .. kind .. " step"
+            else
+                stepAt = now
+                stepProg = {add = 1, chop = 1, stir = 0, heat = nil, heatAt = 0, pour = false}
+                stirAt = 0
+            end
         end
         return false
     end
@@ -6070,6 +6061,7 @@ end
         sessionEnded = nil
         stepKey = nil
         stepProg = nil
+        stallAbort = nil
         sessionOpen = false
         pcall(function()
             CookAction:FireServer("Discard")
@@ -6088,9 +6080,9 @@ end
         return true
     end
 
-    local counterTurn, counterDishPrompt, promptReach, standAndWaitShown, tryGiveSoftdrink, heldSoftdrinkAccessory 
-    local bussTurn, findDirtyPrompt, heldDirtyAccessory 
-    local cookKaninLoop, lockRiceCamera, unlockRiceCamera 
+    local counterTurn, counterDishPrompt, promptReach, standAndWaitShown, tryGiveSoftdrink, heldSoftdrinkAccessory
+    local bussTurn, findDirtyPrompt, heldDirtyAccessory
+    local cookKaninLoop, lockRiceCamera, unlockRiceCamera
 
     local function runSession(run, key)
         local MC = CONFIG.ManualCook
@@ -6103,7 +6095,7 @@ end
                     seconds += (tonumber(step.Seconds) or 0) + 1.5
                 end
             end
-            if MC.CookExactHeat ~= false then seconds = 15 + (seconds - 15) * 1.6 end   
+            if MC.CookExactHeat ~= false then seconds = 15 + (seconds - 15) * 1.6 end
             budget = math.max(budget, seconds)
         end
         local started, why = startSession(key)
@@ -6111,25 +6103,44 @@ end
             return false, why
         end
         local deadline = os.clock() + budget
-        
-        local function panNeedsStir()
+
+        local function panStirBusy()
             local st = sessionState
             if type(st) ~= "table" or st.NoStir == true then return false end
             local s = stepOf(st)
-            return (st.Kind or (s and s.Kind)) == "Cook"
+            local kind = st.Kind or (s and s.Kind)
+            return kind == "Cook" or kind == "Stir"
+        end
+        local function panBusy()
+            -- Busy = the pan needs attention now. Serve/buss/rice interleaves and
+            -- movement yields must not park a hot pan: burn builds after a grace
+            -- window by heat level (game Burn config: grace 10/7/4s at heat 1/2/3,
+            -- then scorch 3/6/11 per sec, x1.6 dry). Old gate only covered Cook
+            -- steps, so hot Stir/Add steps could sit unattended for 10-40s.
+            local st = sessionState
+            if type(st) ~= "table" then return false end
+            local s = stepOf(st)
+            local kind = st.Kind or (s and s.Kind)
+            if st.NoStir == true then
+                return (tonumber(st.Heat) or 0) > 0 and kind ~= "Pour"
+            end
+            if kind == "Cook" or kind == "Stir" then
+                return true
+            end
+            return (tonumber(st.Heat) or 0) > 0
         end
         local lastGuard = 0
-        local lastRiceTry = -45 
+        local lastRiceTry = -45
         while cooksActive(run) and sessionOpen and os.clock() < deadline do
             if stats.movementYield.shouldYield("manualcook", -1) then
-                
+
                 pcall(function()
                     CookAction:FireServer("Discard")
                 end)
                 sessionOpen = false
                 return false, "yielded"
-            elseif stats.movementYield.shouldYield("manualcook", 1) and not panNeedsStir() then   
-                
+            elseif stats.movementYield.shouldYield("manualcook", 1) and not panBusy() then
+
                 releaseMovement("manualcook", 1.5)
                 local pauseStarted = os.clock()
                 while stats.movementYield.hasUrgentWaiters("manualcook") and os.clock() - pauseStarted < 6 and cooksActive(run) do
@@ -6142,8 +6153,17 @@ end
                 goToStove()
             end
             local acted = cookTick()
-            
-            if os.clock() - lastGuard >= 1.0 then 
+            if stallAbort then
+                local why = stallAbort
+                stallAbort = nil
+                pcall(function()
+                    CookAction:FireServer("Discard")
+                end)
+                sessionOpen = false
+                return false, why
+            end
+
+            if os.clock() - lastGuard >= 1.0 then
                 lastGuard = os.clock()
                 if not heldCookTool() then
                     equipCookTool()
@@ -6154,8 +6174,8 @@ end
                 if root and spawnPart and (root.Position - spawnPart.Position).Magnitude > 12 then
                     goToStove()
                 end
-                
-                if sessionOpen and not panNeedsStir() and (counterDishPrompt() or heldSoftdrinkAccessory()) then   
+
+                if sessionOpen and not panBusy() and (counterDishPrompt() or heldSoftdrinkAccessory()) then
                     if heldSoftdrinkAccessory() then
                         pcall(tryGiveSoftdrink, run)
                     end
@@ -6168,8 +6188,8 @@ end
                     equipCookTool()
                     goToStove()
                 end
-                
-                if sessionOpen and not panNeedsStir() and (heldDirtyAccessory() or findDirtyPrompt()) then   
+
+                if sessionOpen and not panBusy() and (heldDirtyAccessory() or findDirtyPrompt()) then
                     setCookStatus(run, "bussing dirty dishes")
                     for _ = 1, 2 do
                         local bOk, bDone = pcall(bussTurn, run)
@@ -6185,8 +6205,8 @@ end
                     goToStove()
                     setCookStatus(run, "cooking " .. key)
                 end
-                
-                if sessionOpen and not panNeedsStir() and key == "MenuSilog" and not riceCooking()   
+
+                if sessionOpen and not panStirBusy() and (((type(sessionState) == "table" and tonumber(sessionState.Heat)) or 0) <= 1) and key == "MenuSilog" and not riceCooking()
                     and (kaninStock() < (MC.RiceBelow or 20) or (riceCooker() and riceCooker().Enabled))
                     and os.clock() - lastRiceTry >= 45 then
                     local ricePrompt = riceCooker()
@@ -6199,7 +6219,7 @@ end
                             warn("[KarinderyaWorkers] rice-during-silog error: " .. tostring(yDone))
                             lastRiceTry = os.clock()
                         elseif yDone == false and yWhy == "yielded" then
-                            lastRiceTry = os.clock() - 40 
+                            lastRiceTry = os.clock() - 40
                         else
                             if yDone == false then
                                 log("Manual cook: rice during silog did not start (" .. tostring(yWhy) .. "), resuming pan")
@@ -6274,7 +6294,7 @@ end
                     return true
                 end
             end
-            
+
             if standNearPart(marker, 3) then
                 local hold = tonumber(prompt.HoldDuration) or 0.3
                 pcall(function()
@@ -6294,12 +6314,12 @@ end
         return false, "carry timeout"
     end
 
-    local standAtPoint, promptWorldPosition 
+    local standAtPoint, promptWorldPosition
 
-    local riceSavedCamera = nil 
-    local riceCamLastPose = nil 
+    local riceSavedCamera = nil
+    local riceCamLastPose = nil
 
-    function lockRiceCamera(prompt) 
+    function lockRiceCamera(prompt)
         local camera = Workspace.CurrentCamera
         local point = promptWorldPosition(prompt)
         if not camera or not point then
@@ -6346,7 +6366,7 @@ end
         end
         local fresh = false
         if not riceSavedCamera then
-            riceSavedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} 
+            riceSavedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame}
             fresh = true
         end
         if not riceCamLastPose or (cf.Position - riceCamLastPose.Position).Magnitude > 0.5 then
@@ -6358,7 +6378,7 @@ end
         return fresh
     end
 
-    function unlockRiceCamera() 
+    function unlockRiceCamera()
         local saved = riceSavedCamera
         riceSavedCamera = nil
         riceCamLastPose = nil
@@ -6369,7 +6389,7 @@ end
         end
     end
 
-    function cookKaninLoop(run, prompt, MC, maxSeconds) 
+    function cookKaninLoop(run, prompt, MC, maxSeconds)
         local deadline = os.clock() + MC.RiceSeconds + 90
         if maxSeconds then
             deadline = math.min(deadline, os.clock() + maxSeconds)
@@ -6379,7 +6399,7 @@ end
         local pressesSinceChange = 0
         while cooksActive(run) and os.clock() < deadline do
             if stats.movementYield.shouldYield("manualcook", 1) then
-                return false, "yielded" 
+                return false, "yielded"
             end
             local display = manualDisplay()
             local pot = display and display:FindFirstChild("RicePot")
@@ -6392,10 +6412,10 @@ end
                 return true
             end
             if stage == "Cooking" then
-                
+
                 return true, "cooking"
             elseif prompt.Enabled and os.clock() - lastPress >= 0.6 then
-                
+
                 local point = promptWorldPosition(prompt)
                 standAndWaitShown(prompt, 0.5)
                 if pressesSinceChange >= 2 then
@@ -6408,7 +6428,7 @@ end
                     rootNow.AssemblyAngularVelocity = Vector3.zero
                 end
                 if lockRiceCamera(prompt) then
-                    
+
                     local RC = CONFIG.ManualCook.RiceCamera
                     task.wait((type(RC) == "table" and RC.Settle) or 0.25)
                 end
@@ -6464,7 +6484,7 @@ end
         if not ok then
             return false, tostring(result)
         end
-        
+
         if hasCarriedPot() or tostring(result) == "carry" then
             local waitUntil = os.clock() + 2.0
             while not hasCarriedPot() and os.clock() < waitUntil do
@@ -6483,7 +6503,7 @@ end
     end
 
     local trayFullUntil = 0
-    local waitingDish 
+    local waitingDish
 
     local function decidePlan()
         local MC = CONFIG.ManualCook
@@ -6491,7 +6511,7 @@ end
             return nil
         end
         if os.clock() < trayFullUntil then
-            return nil 
+            return nil
         end
         if not MC.UseSilog then
             if menuStock("MenuLugaw") < MC.RefillBelow then
@@ -6502,7 +6522,7 @@ end
         local kanin = kaninStock()
         local silogStock = menuStock("MenuSilog")
         if kanin < MC.KaninMin then
-            
+
             local display = manualDisplay()
             local pot = display and display:FindFirstChild("RicePot")
             local stage = pot and pot:GetAttribute("CookerStage")
@@ -6523,7 +6543,7 @@ end
                     end
                 end
             end
-            
+
             if demand and stage ~= "Cooking" then
                 return "Kanin"
             end
@@ -6534,7 +6554,7 @@ end
         if menuStock("MenuLugaw") < MC.RefillBelow then
             return "MenuLugaw"
         end
-        
+
         if not waitingDish() then
             if silogStock < 10 and kanin >= MC.KaninMin then
                 return "MenuSilog"
@@ -6557,7 +6577,7 @@ end
         SilogHungarian = "HungSilog", SilogBangus = "BangSilog",
         SilogPorkchop = "PorkSilog",
     }
-    
+
     local FRONT_NEEDS = {
         LugawPlain = {"Lugaw"},
         LugawGoto = {"Lugaw", "LagaGoto", "LagaItlog"},
@@ -6638,7 +6658,7 @@ end
             return false
         end
         if not npcs:FindFirstChild(tid) then
-            return true 
+            return true
         end
         local plot = getPlot()
         if plot then
@@ -6730,22 +6750,22 @@ end
     local function plateBlocksCook()
         if heldFoodAccessory() then
             if allHeldPlatesDead() then
-                return false 
+                return false
             end
-            
+
             return not (os.clock() - heldSinceAt > 120 and os.clock() - lastServePromptAt > 120)
         end
         local characterNow = LocalPlayer.Character
         if characterNow then
             for _, child in ipairs(characterNow:GetChildren()) do
                 if child:IsA("Accessory") and child:GetAttribute("IsSoftdrink") then
-                    
+
                     local limit = 45
                     local tid = child:GetAttribute("TargetNPCId")
                     if tid and highlightedDrinkers()[tostring(tid)] then
                         limit = 60
                     elseif tid then
-                        
+
                         local npcs2 = Workspace:FindFirstChild("ClientNPCs")
                         if npcs2 and npcs2:FindFirstChild(tostring(tid)) then
                             limit = 90
@@ -6886,7 +6906,7 @@ end
             return false
         end
         if (root.Position - point).Magnitude < (reachMax or 3.4) then
-            return true 
+            return true
         end
         local rootHeight = humanoid.HipHeight + root.Size.Y / 2
         local params = RaycastParams.new()
@@ -6895,7 +6915,7 @@ end
         local function floorSpotAt(probe)
             local originY = loose and (point.Y + 12) or (point.Y + 3)
             local down = Workspace:Raycast(Vector3.new(probe.X, originY, probe.Z), Vector3.new(0, loose and -25 or -13, 0), params)
-            
+
             if down and down.Position.Y > point.Y - 1.0 then
                 local under = Workspace:Raycast(Vector3.new(probe.X, down.Position.Y - 0.5, probe.Z), Vector3.new(0, loose and -25 or -13, 0), params)
                 if under and under.Normal.Y > 0.6 and (down.Position.Y - under.Position.Y) <= 4.5 then
@@ -6912,7 +6932,7 @@ end
             end
             return Vector3.new(probe.X, down.Position.Y + rootHeight, probe.Z)
         end
-        
+
         local chosen = nil
         for i = 0, 7 do
             local angle = i / 8 * math.pi * 2
@@ -6931,7 +6951,7 @@ end
         if not chosen then
             return false
         end
-        placeKeepingRotation(root, chosen) 
+        placeKeepingRotation(root, chosen)
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         task.wait(CONFIG.Kitchen.SettleTime + stats.syncGuard.Extra() + rng:NextNumber() * 0.05)
@@ -6954,7 +6974,7 @@ end
                 prompt:InputHoldEnd()
             end)
         end
-        task.wait(0.03 + rng:NextNumber() * 0.03) 
+        task.wait(0.03 + rng:NextNumber() * 0.03)
         return true
     end
 
@@ -7039,9 +7059,9 @@ end
         if not heldSoftdrinkAccessory() then
             return true
         end
-        
+
         local flavors, seenFlavors = {}, {}
-        local heldTargets = {} 
+        local heldTargets = {}
         local heldSoftCount = 0
         local characterNow = LocalPlayer.Character
         if characterNow then
@@ -7077,11 +7097,11 @@ end
             end
             return n
         end
-        
+
         if not heldSoftdrinkAccessory() then
             return true
         end
-        
+
         local plot = getPlot()
         if not plot then
             return false
@@ -7138,7 +7158,7 @@ end
         table.sort(prompts, function(a, b)
             return a.score > b.score
         end)
-        
+
         local targetOnly = #prompts > 0 and prompts[1].score >= 2
         local firedPrompts = 0
         for _, entry in ipairs(prompts) do
@@ -7150,7 +7170,7 @@ end
                 break
             end
             if firedPrompts >= math.max(heldSoftCount, 1) or os.clock() - disposeStartedAt > (trayFull and 14 or 10) then
-                break 
+                break
             end
             if not prompt.Enabled then
                 continue
@@ -7160,30 +7180,30 @@ end
             local cupsBefore = countHeldCups()
             standAndWaitShown(prompt, 0.5)
             firePrompt(prompt)
-            
+
             local pollT = 0
             while countHeldCups() >= cupsBefore and pollT < 0.35 and cooksActive(run) do
                 task.wait(0.05)
                 pollT += 0.05
             end
             if countHeldCups() >= cupsBefore and prompt.Enabled then
-                
+
                 standAtPoint(promptPos, true, promptReach(prompt))
                 fireHoldPrompt(prompt)
             end
         end
-        
+
         if heldSoftdrinkAccessory() and not trayFull and not heldFoodAccessory() then
             for _, flavor in ipairs(flavors) do
                 if not heldSoftdrinkAccessory() or not cooksActive(run) then
                     break
                 end
                 if os.clock() - disposeStartedAt > 12 then
-                    break 
+                    break
                 end
                 local want = pendingCounts[flavor] or 0
                 if want <= 0 then
-                    continue 
+                    continue
                 end
                 if os.clock() < (scoopFailAt["Give:" .. flavor] or 0) then
                     continue
@@ -7204,7 +7224,7 @@ end
                 end
                 task.wait(0.1)
                 if replied and not succeeded then
-                    break 
+                    break
                 end
             end
         end
@@ -7222,7 +7242,7 @@ end
             if nowCount >= heldSoftCount then
                 scoopFailAt["GiveAny"] = os.clock() + 4
             end
-            
+
         end
         return cleared
     end
@@ -7233,7 +7253,7 @@ end
             return false, 0
         end
         if allHeldPlatesDead() then
-            return false, 0 
+            return false, 0
         end
         local tried = {}
         local found = 0
@@ -7253,7 +7273,7 @@ end
             if #prompts == 0 then
                 break
             end
-            
+
             local heldKeys = {}
             local chNow = LocalPlayer.Character
             if chNow then
@@ -7283,7 +7303,7 @@ end
                         ancestor = ancestor.Parent
                     end
                 end
-                
+
                 if seatNpcId and heldTargets[seatNpcId] then
                     return highlighted[seatNpcId] and 4 or 3
                 end
@@ -7329,7 +7349,7 @@ end
                 local beforeCount = heldFoodCount()
                 standAndWaitShown(prompt, 0.5)
                 firePrompt(prompt)
-                
+
                 local pollT = 0
                 while heldFoodCount() >= beforeCount and pollT < 0.3 and cooksActive(run) do
                     task.wait(0.05)
@@ -7356,8 +7376,8 @@ end
     end
 
     local lastCounterHighlighted = false
-    local counterStackWorks = nil 
-    local counterStackFails = 0 
+    local counterStackWorks = nil
+    local counterStackFails = 0
 
     function counterDishPrompt()
         local plot = getPlot()
@@ -7365,7 +7385,7 @@ end
         if not plot then
             return nil
         end
-        
+
         local seatedOrders = {}
         local npcs = Workspace:FindFirstChild("ClientNPCs")
         if npcs then
@@ -7399,7 +7419,7 @@ end
                 end
             end
         end
-        
+
         local manual = plot:FindFirstChild("ManualDisplay")
         if manual then
             for _, dish in ipairs(manual:GetDescendants()) do
@@ -7408,7 +7428,7 @@ end
                 end
             end
         end
-        
+
         for _, dish in ipairs(candidates) do
             if dish:FindFirstChildWhichIsA("Highlight", true) then
                 local prompt = promptOf(dish)
@@ -7437,7 +7457,7 @@ end
         if not prompt then
             return false, "no counter dish"
         end
-        
+
         local gained = 0
         local cap = CONFIG.ManualCook.PlateCarryMax or 6
         while cooksActive(run) and heldFoodCount() < cap do
@@ -7450,7 +7470,7 @@ end
                 task.wait(0.05)
                 pollT += 0.05
             end
-            
+
             if heldFoodCount() <= beforeCount and beforeCount == 0 and prompt.Enabled then
                 standAtPoint(promptPos, true, promptReach(prompt))
                 fireHoldPrompt(prompt)
@@ -7462,7 +7482,7 @@ end
             end
             if heldFoodCount() <= beforeCount then
                 if beforeCount > 0 then
-                    
+
                     counterStackFails += 1
                     if counterStackFails >= 2 then
                         counterStackWorks = false
@@ -7518,7 +7538,7 @@ end
             if (counts[dish] or 0) <= 0 or os.clock() < (scoopFailAt[dish] or 0) then
                 return false
             end
-            
+
             local heldWanted = dish == "Lugaw"
                 and (heldFoodCountFor("LugawPlain") + heldFoodCountFor("LugawGoto"))
                 or heldFoodCountFor(ORDER_FOR_DISH[dish])
@@ -7532,7 +7552,7 @@ end
             if (tonumber(part:GetAttribute("TrayServings")) or 0) <= 0 then
                 return false
             end
-            
+
             return (tonumber(part:GetAttribute("TrayReserved")) or 0) > 0
         end
         if available("Lugaw") then
@@ -7597,17 +7617,17 @@ end
                     return true
                 end
                 if (promptCount or 0) == 0 and not heldSoftdrinkAccessory() then
-                    return false, "plate not served" 
+                    return false, "plate not served"
                 end
             end
             if allHeldPlatesDead() then
-                return false, "dead plate held" 
+                return false, "dead plate held"
             end
             local key = held:GetAttribute("OrderKey")
             if key ~= "LugawPlain" and key ~= "LugawGoto" and not heldSoftdrinkAccessory() then
                 return false, "plate not served"
             end
-            
+
         end
         local blocker = handBlockerName()
         if blocker then
@@ -7626,9 +7646,9 @@ end
         if not dish then
             return false, "no waiters"
         end
-        
+
         if dish == "Lugaw" and heldFoodCount() > 0 then
-            
+
             local chHeld2 = LocalPlayer.Character
             if chHeld2 then
                 for _, child in ipairs(chHeld2:GetChildren()) do
@@ -7642,7 +7662,7 @@ end
             end
         end
         if dish ~= "Lugaw" and kaninStock() <= 0 then
-            return false, "no kanin" 
+            return false, "no kanin"
         end
         if os.clock() < (scoopFailAt[dish] or 0) then
             return false, "scoop cooldown: " .. dish
@@ -7669,12 +7689,12 @@ end
         end
         local reachNow = promptReach(prompt)
         if rootNow and promptPos and (not reachNow or (rootNow.Position - promptPos).Magnitude > reachNow) then
-            standAtPoint(promptPos, nil, reachNow) 
+            standAtPoint(promptPos, nil, reachNow)
         end
         if not prompt.Enabled then
-            task.wait(0.3) 
+            task.wait(0.3)
         end
-        
+
         local seatedCounts = seatedOrderCounts()
         local carryCap = MC.PlateCarryMax or MC.LugawMulti or 6
         local target = 1
@@ -7700,7 +7720,7 @@ end
             if reserved <= 0 then
                 return false, "no reservations: " .. dish
             end
-            
+
             target = heldFoodCount() + math.min(remaining, reserved, math.max(0, carryCap - heldFoodCount()))
             if target <= heldFoodCount() then
                 return false, "hands full"
@@ -7713,7 +7733,7 @@ end
         while heldFoodCount() < target and attempts < target + 2 and cooksActive(run) do
             attempts += 1
             if heldSoftdrinkAccessory() then
-                break 
+                break
             end
             local beforeCount = heldFoodCount()
             local beforeByKey = {}
@@ -7724,12 +7744,12 @@ end
             standAtPoint(promptPos, nil, promptReach(prompt))
             firePrompt(prompt)
             local plateWaited = 0
-            while heldFoodCount() <= beforeCount and plateWaited < 0.8 and cooksActive(run) do 
+            while heldFoodCount() <= beforeCount and plateWaited < 0.8 and cooksActive(run) do
                 task.wait(0.05)
                 plateWaited += 0.05
             end
             if heldFoodCount() <= beforeCount and gained > 0 then
-                break 
+                break
             end
             if heldFoodCount() <= beforeCount then
                 pcall(function()
@@ -7751,16 +7771,16 @@ end
                 consecutiveMiss = 0
                 stats.manualcook.scooped += nowCount - beforeCount
                 if (tonumber(part:GetAttribute("TrayReserved")) or 0) <= 0 then
-                    target = heldFoodCount() 
+                    target = heldFoodCount()
                 end
                 if dish == "Lugaw" then
-                    
+
                     for _, key in ipairs({"LugawPlain", "LugawGoto"}) do
                         if heldFoodCountFor(key) > beforeByKey[key] and heldFoodCountFor(key) >= (seatedCounts[key] or 0) then
                             target = heldFoodCount()
                         end
                     end
-                    
+
                     if (tonumber(part:GetAttribute("TrayReserved")) or 0) <= 0 then
                         target = heldFoodCount()
                     end
@@ -7785,7 +7805,7 @@ end
                     end
                 end
             elseif dish ~= "Lugaw" then
-                
+
                 consecutiveMiss += 1
                 if (gained > 0 or heldAtEntry > 0) and consecutiveMiss >= 2 then
                     break
@@ -7795,7 +7815,7 @@ end
             end
         end
         if gained <= 0 then
-            
+
             scoopFailAt[dish] = os.clock() + (heldFoodCount() > 0 and 15 or MC.ScoopFailCooldown)
             if heldFoodCount() <= 0 then
                 return false, "scoop gave no plate: " .. dish
@@ -7812,7 +7832,7 @@ end
         return servedPlate, servedPlate and nil or "plate not served: " .. dish
     end
 
-    function heldDirtyAccessory() 
+    function heldDirtyAccessory()
         local character = LocalPlayer.Character
         if not character then
             return nil
@@ -7838,7 +7858,7 @@ end
         return count
     end
 
-    function findDirtyPrompt(exclude) 
+    function findDirtyPrompt(exclude)
         local plot = getPlot()
         local _, _, root = getCharacterParts()
         if not (plot and root) then
@@ -7854,7 +7874,7 @@ end
                     if pos then
                         local dist = (pos - root.Position).Magnitude
                         if dist < 6 then
-                            return descendant 
+                            return descendant
                         end
                         if dist < bestDist then
                             best, bestDist = descendant, dist
@@ -7918,15 +7938,15 @@ end
         return prompt ~= nil and prompt:GetAttribute("HasDishes") == true
     end
 
-    function bussTurn(run) 
+    function bussTurn(run)
         local MC = CONFIG.ManualCook
-        local carryMax = MC.DirtyCarryMax or 10 
+        local carryMax = MC.DirtyCarryMax or 10
         local heldBefore = heldDirtyCount()
         if heldBefore == 0 then
-            
+
             forceUnequipAll()
         end
-        
+
         local failStreak = 0
         for _, prompt in ipairs(findDirtyPrompts()) do
             if heldDirtyCount() >= carryMax or not cooksActive(run) then
@@ -7936,7 +7956,7 @@ end
             standAtPoint(promptWorldPosition(prompt), nil, promptReach(prompt))
             firePrompt(prompt)
             local pickupWaited = 0
-            while heldDirtyCount() <= beforeCount and pickupWaited < 0.35 and cooksActive(run) do 
+            while heldDirtyCount() <= beforeCount and pickupWaited < 0.35 and cooksActive(run) do
                 task.wait(0.05)
                 pickupWaited += 0.05
             end
@@ -7963,7 +7983,7 @@ end
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         task.wait(CONFIG.Wash.SettleTime + stats.syncGuard.Extra())
-        
+
         local depositWait = math.min(8, 1.5 + carrying * 0.4)
         local waited = 0
         while heldDirtyCount() > 0 and waited < depositWait and cooksActive(run) do
@@ -7971,7 +7991,7 @@ end
             waited += 0.05
         end
         if heldDirtyCount() > 0 and cooksActive(run) then
-            
+
             local washPrompt = sinkPart and sinkPart:FindFirstChild("Wash")
             if washPrompt then
                 pcall(function()
@@ -7989,7 +8009,7 @@ end
             end
         end
         if heldDirtyCount() > 0 then
-            
+
             local plot = getPlot()
             local sink = plot and plot:FindFirstChild("Sink")
             local putPrompt = nil
@@ -8013,7 +8033,7 @@ end
         end
         local deposited = carrying - heldDirtyCount()
         if deposited <= 0 then
-            scoopFailAt["Dirty"] = os.clock() + 20 
+            scoopFailAt["Dirty"] = os.clock() + 20
             return false, "deposit failed"
         end
         stats.manualcook.bussed += deposited
@@ -8049,7 +8069,7 @@ end
                     cupSinceAt = 0
                 end
                 if (heldFoodAccessory() or heldSoftdrinkAccessory()) and os.clock() - lastPlateAttemptAt >= 1.5 then
-                    
+
                     if acquireMovement("manualcook", MC.MovementTimeout) then
                         setCookStatus(run, "serving customer")
                         local ok, done, errMsg = pcall(serveTurn, run)
@@ -8064,15 +8084,15 @@ end
                         setCookStatus(run, "waiting for movement")
                     end
                 else
-                    
+
                     local plan = decidePlan()
                     if plan and os.clock() < trayFullUntil then
-                        plan = nil 
+                        plan = nil
                     end
                     local sinkBusy = api.Wash.IsRunning() and sinkHasDishes()
                     local urgentCook = plan ~= nil and (plan == "Kanin" or menuStock(plan) <= 0)
                         and not plateBlocksCook() and not sinkBusy
-                    
+
                     local frontPlan = nil
                     if not plateBlocksCook() and os.clock() >= trayFullUntil then
                         if os.clock() - frontCacheAt >= 5 then
@@ -8102,14 +8122,14 @@ end
                                         break
                                     end
                                 end
-                                
+
                                 local kaninCooking = riceCooking()
                                 if missingDish == "Kanin" then
                                     frontPlan = (not kaninCooking) and "Kanin" or nil
                                 elseif missingDish then
                                     frontPlan = (frontOrderCache == "LugawPlain" or frontOrderCache == "LugawGoto") and "MenuLugaw" or "MenuSilog"
                                     if frontPlan == "MenuSilog" and kaninStock() < MC.KaninMin then
-                                        
+
                                         frontPlan = (not kaninCooking) and "Kanin" or nil
                                     end
                                 end
@@ -8118,12 +8138,12 @@ end
                     end
                     local serveDish = nil
                     if MC.Scoop and not heldFoodAccessory() and counterDishPrompt() and (os.clock() >= (scoopFailAt["Counter"] or 0) or lastCounterHighlighted) then
-                        serveDish = "Counter" 
+                        serveDish = "Counter"
                     elseif MC.Scoop and (not handBlockerName() or heldSoftdrinkAccessory()) then
                         serveDish = waitingDish()
                     end
                     if serveDish and urgentCook then
-                        
+
                         if plan == "MenuLugaw" and serveDish == "Lugaw" then
                             serveDish = nil
                         elseif plan ~= "MenuLugaw" and serveDish ~= "Lugaw" and serveDish ~= "Counter" then
@@ -8131,15 +8151,15 @@ end
                         end
                     end
                     if serveDish and heldSoftdrinkAccessory() and os.clock() < (scoopFailAt["GiveAny"] or 0) then
-                        serveDish = nil 
+                        serveDish = nil
                     end
                     local heldNow = heldFoodAccessory()
                     if serveDish and heldNow then
                         local heldKey = heldNow:GetAttribute("OrderKey")
                         if heldKey ~= "LugawPlain" and heldKey ~= "LugawGoto" then
-                            serveDish = nil 
+                            serveDish = nil
                         elseif serveDish ~= "Lugaw" then
-                            serveDish = nil 
+                            serveDish = nil
                         end
                     end
                     local bussDue = false
@@ -8147,7 +8167,7 @@ end
                         if heldDirtyAccessory() and os.clock() >= (scoopFailAt["Dirty"] or 0) then
                             bussDue = true
                         elseif not heldFoodAccessory() and not handBlockerName() and os.clock() >= (scoopFailAt["Dirty"] or 0) then
-                            if os.clock() - lastBussScanAt >= 0.5 then 
+                            if os.clock() - lastBussScanAt >= 0.5 then
                                 lastBussScanAt = os.clock()
                                 dirtyPromptCache = findDirtyPrompt()
                             end
@@ -8157,13 +8177,13 @@ end
                         end
                     end
                     if bussDue and heldForHighlighted() then
-                        bussDue = false 
+                        bussDue = false
                     end
                     if bussDue then
-                        serveDish = nil 
+                        serveDish = nil
                         urgentCook = false
                     end
-                    
+
                     if frontPlan and not serveDish and not bussDue then
                         if acquireMovement("manualcook", MC.MovementTimeout) then
                             setCookStatus(run, frontPlan == "Kanin" and "cooking kanin" or ("cooking " .. frontPlan))
@@ -8175,7 +8195,7 @@ end
                                 setCookStatus(run, "error")
                                 nextTry = os.clock() + MC.StartRetryDelay
                             elseif tostring(errMsg) == "yielded" then
-                                
+
                                 setCookStatus(run, "stepped aside, resuming")
                                 nextTry = os.clock() + MC.CookCooldown
                             elseif not done then
@@ -8195,11 +8215,11 @@ end
                     elseif serveDish then
                         if acquireMovement("manualcook", math.max(MC.MovementTimeout, 8)) then
                             setCookStatus(run, heldSoftdrinkAccessory() and "giving softdrink" or (serveDish == "Counter" and "serving counter dish" or ("scooping " .. serveDish)))
-                            
+
                             local yielded = false
                             for _ = 1, 12 do
                                 if stats.movementYield.shouldYield("manualcook", 2) then
-                                    yielded = true 
+                                    yielded = true
                                     break
                                 end
                                 local ok, done, errMsg = pcall(serveTurn, run)
@@ -8257,7 +8277,7 @@ end
                                 setCookStatus(run, "error")
                                 nextTry = os.clock() + MC.StartRetryDelay
                             elseif tostring(errMsg) == "yielded" then
-                                
+
                                 setCookStatus(run, "stepped aside, resuming")
                                 nextTry = os.clock() + MC.CookCooldown
                             elseif not done then
@@ -8275,7 +8295,7 @@ end
                                 setCookStatus(run, "waiting for movement")
                             end
                         elseif (MC.Scoop or MC.Bussing) and heldSoftdrinkAccessory() then
-                            
+
                             if acquireMovement("manualcook", MC.MovementTimeout) then
                                 setCookStatus(run, "giving softdrink")
                                 local ok, done, errMsg = pcall(serveTurn, run)
@@ -8513,7 +8533,7 @@ do
             task.wait(G.SettleTime + stats.syncGuard.Extra())
         end
         local _, _, settled = getCharacterParts()
-        local now = promptPosition(prompt) 
+        local now = promptPosition(prompt)
         return settled ~= nil and now ~= nil and (settled.Position - now).Magnitude <= prompt.MaxActivationDistance - 0.5
     end
 
@@ -8706,12 +8726,12 @@ do
 end
 
 do
-    local COUNTER_ATTRIBUTE = "MayorsPermit_DishesWashed" 
-    
+    local COUNTER_ATTRIBUTE = "MayorsPermit_DishesWashed"
+
     local washRunning = false
     local washRun = 0
-    local savedCamera = nil 
-    local camTween = nil 
+    local savedCamera = nil
+    local camTween = nil
 
     local function washActive(run)
         return washRunning and run == washRun and not isStale()
@@ -8766,7 +8786,7 @@ do
             return
         end
         if not savedCamera then
-            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} 
+            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame}
             camera.CameraType = Enum.CameraType.Scriptable
             if duration > 0 then
                 camTween = TweenService:Create(camera, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {CFrame = target})
@@ -8820,7 +8840,7 @@ do
             ignore[#ignore + 1] = npcs
         end
         params.FilterDescendantsInstances = ignore
-        
+
         local function candidate(side, minDistance)
             local desired = stand - dir * C.Back + right * side + Vector3.new(0, C.Height, 0)
             local offset = desired - focus
@@ -8848,7 +8868,7 @@ do
                 return cf
             end
         end
-        
+
         for _, side in ipairs({C.Side, -C.Side, 0}) do
             local cf = candidate(side, 1.0)
             if cf then
@@ -8888,10 +8908,10 @@ do
                 end
             end),
         }
-        local aimedPose = nil 
+        local aimedPose = nil
         local failedBegins, everHeld = 0, false
         local stalls, lastCounter, lastProgress = 0, nil, os.clock()
-        local spongeSeen, counterDeadLogged = false, false 
+        local spongeSeen, counterDeadLogged = false, false
         local startedAt = os.clock()
 
         local ok, result = pcall(function()
@@ -8904,18 +8924,18 @@ do
                     return everHeld and "done" or "not ready"
                 end
                 if stats.eventLock.Blocks("wash") or stats.movementYield.hasUrgentWaiters("wash") or stats.movementYield.shouldYield("wash") then
-                    return "yielded" 
-                    
+                    return "yielded"
+
                 end
                 if os.clock() - startedAt > W.MaxWashSeconds then
                     return "timeout"
                 end
-                
+
                 if (root.Position - part.Position).Magnitude > prompt.MaxActivationDistance - 1 then
                     placeAtSink(root, part)
                     task.wait(W.SettleTime + stats.syncGuard.Extra())
                 end
-                
+
                 local pose = aimAtSink(part)
                 if not pose and not held then
                     setWashStatus(run, "waiting for the camera")
@@ -8927,7 +8947,7 @@ do
                     task.wait(math.max(W.AimSettle, (W.Camera and W.Camera.TweenIn or 0) + 0.05))
                 end
                 if held then
-                    
+
                     if not spongeSeen and character and character:FindFirstChild("Sponge") then
                         spongeSeen = true
                         lastProgress = os.clock()
@@ -8963,7 +8983,7 @@ do
                             end
                             lastProgress = os.clock()
                         else
-                            
+
                             lastProgress = os.clock()
                             task.wait(W.HoldPoll)
                         end
@@ -8971,7 +8991,7 @@ do
                         task.wait(W.HoldPoll)
                     end
                 else
-                    
+
                     prompt:InputHoldBegin()
                     local waited = 0
                     while not held and waited < W.BeginConfirm and washActive(run) do
@@ -8981,7 +9001,7 @@ do
                     if held then
                         everHeld = true
                         failedBegins = 0
-                        spongeSeen = false 
+                        spongeSeen = false
                         lastCounter = tonumber(LocalPlayer:GetAttribute(COUNTER_ATTRIBUTE))
                         lastProgress = os.clock()
                     elseif washActive(run) then
@@ -9027,7 +9047,7 @@ do
             end
         end
         returnWashCamera()
-        
+
         local counterAfter = tonumber(LocalPlayer:GetAttribute(COUNTER_ATTRIBUTE))
         if counterBefore and counterAfter and counterAfter > counterBefore then
             stats.wash.washed += counterAfter - counterBefore
@@ -9077,7 +9097,7 @@ do
                     setWashStatus(run, "washing")
                     local ok, result = pcall(washTrip, run, part, prompt)
                     releaseMovement("wash", result == "yielded" and 0.3 or nil)
-                    
+
                     if result == "done" then
                         readySince = nil
                     end
@@ -9139,15 +9159,15 @@ do
     local carolRunning = false
     local carolRun = 0
     local carolConns = {}
-    local carolEventsFor = nil      
+    local carolEventsFor = nil
     local guardConn = nil
-    local guardPosition = nil       
+    local guardPosition = nil
     local song = {started = false, result = nil, notes = nil}
-    local failedHouses = {}         
-    local tapRun = nil              
-    local gameTap = nil             
-    local frameStep = 1 / 60        
-    local carolModule = nil         
+    local failedHouses = {}
+    local tapRun = nil
+    local gameTap = nil
+    local frameStep = 1 / 60
+    local carolModule = nil
 
     local function carolActive(run)
         return carolRunning and run == carolRun and not isStale()
@@ -9272,7 +9292,7 @@ do
                 gameTap = nil
                 log("Auto carol: the game's tap() errored, using the remote instead: " .. tostring(err))
             end
-            if session.lastTap ~= lastTapBefore then 
+            if session.lastTap ~= lastTapBefore then
                 run.viaGame += 1
                 run.devs[noteIndex] = session.lastTap - run.notes[noteIndex]
                 return
@@ -9484,7 +9504,7 @@ do
         local outcome
         for attempt = 1, C.MaxPromptAttempts do
             if song.started or not carolActive(run) or stats.eventLock.Blocks("carol") then
-                break 
+                break
             end
             if prompt.Enabled then
                 triggerPrompt(prompt, attempt)
@@ -9512,7 +9532,7 @@ do
                 outcome = "no reward"
                 failedHouses[house.Name] = os.clock() + C.FailCooldown
             elseif stats.eventLock.Blocks("carol") then
-                outcome = "yielded" 
+                outcome = "yielded"
             elseif carolActive(run) then
                 outcome = "no result"
                 failedHouses[house.Name] = os.clock() + C.FailCooldown
@@ -9564,7 +9584,7 @@ do
                     setCarolStatus(run, "no bahay available")
                 elseif acquireMovement("carol", C.MovementTimeout) then
                     if stats.movementYield.hasUrgentWaiters("carol") then
-                        
+
                         releaseMovement("carol")
                         setCarolStatus(run, "letting a higher-priority feature go first")
                         task.wait(0.5)
@@ -9602,14 +9622,14 @@ do
         end
         carolRunning = true
         carolRun += 1
-        
+
         guardConn = RunService.Heartbeat:Connect(function()
             local position = guardPosition
             if not position then
                 return
             end
             if stats.eventLock.Blocks("carol") then
-                return 
+                return
             end
             local _, _, root = getCharacterParts()
             if root and (root.Position - position).Magnitude > CONFIG.Carol.GuardRadius then
@@ -9663,7 +9683,7 @@ do
             end
         end
         results.worstFrameErrorMs = worst * 1000
-        results.framePolicyOk = worst < 0.05 
+        results.framePolicyOk = worst < 0.05
         results.ok = results.noteFormula and results.rejectsBadPayload and results.framePolicyOk
         return results
     end
@@ -9672,13 +9692,13 @@ end
 api.Events = {Xmas = {}}
 do
     local XC = CONFIG.Events.Xmas
-    MOVEMENT_PRIORITY.xmas = -1 
+    MOVEMENT_PRIORITY.xmas = -1
 
     local xmasRunning = false
     local xmasRun = 0
-    local gameCfg = nil          
-    local forcedNative = false   
-    local delayIndex = 1         
+    local gameCfg = nil
+    local forcedNative = false
+    local delayIndex = 1
     local tuner = nil
 
     local function bestDelayIndex(landAt)
@@ -9767,7 +9787,7 @@ do
                     local score, count = scoreSpot(goblins, px, ctr[2], pz, dx, dz, mode, reach)
                     local adjusted = score
                     if cur then
-                        adjusted -= 1e-4 * math.sqrt((px - cur.x) ^ 2 + (pz - cur.z) ^ 2) 
+                        adjusted -= 1e-4 * math.sqrt((px - cur.x) ^ 2 + (pz - cur.z) ^ 2)
                     end
                     if not best or adjusted > best.adjusted then
                         best = {px = px, py = ctr[2], pz = pz, dx = dx, dz = dz, score = score, count = count, adjusted = adjusted}
@@ -10149,7 +10169,7 @@ do
         if ok then
             ring.k += 1
         end
-        if ring.n > 60 then 
+        if ring.n > 60 then
             ring.n /= 2
             ring.k /= 2
         end
@@ -10190,7 +10210,7 @@ do
             t.interval = math.min(maxI, t.interval * 1.4)
             return "slower"
         end
-        if rate < 0.6 then 
+        if rate < 0.6 then
             t.phase = "probe"
             t.lastGood = nil
             t.interval = math.min(maxI, t.interval * 1.25)
@@ -10198,7 +10218,7 @@ do
         end
         return "hold"
     end
-    
+
     local function finite(n)
         return type(n) == "number" and n == n and n > -1e6 and n < 1e6
     end
@@ -10226,7 +10246,7 @@ do
         end
         local attr = type(gameCfg.Attr) == "table" and gameCfg.Attr or {}
         return {
-            folder = Workspace:FindFirstChild(gameCfg.LiveFolderName), 
+            folder = Workspace:FindFirstChild(gameCfg.LiveFolderName),
             hit = hit,
             swing = swing,
             swingLandAt = tonumber(gameCfg.SwingLandAt) or 0.35,
@@ -10265,7 +10285,7 @@ do
                     if finite(p.X) and finite(p.Y) and finite(p.Z) then
                         local w = 1
                         if tree and (Vector3.new(p.X, 0, p.Z) - Vector3.new(tree.X, 0, tree.Z)).Magnitude <= XC.TreeNear then
-                            w = XC.TreeWeight 
+                            w = XC.TreeWeight
                         end
                         list[#list + 1] = {x = p.X, y = p.Y, z = p.Z, w = w, model = model, hp = type(hp) == "number" and hp or nil, fy = p.Y - part.Size.Y * 0.5}
                     end
@@ -10340,56 +10360,46 @@ do
         return tool.Name
     end
 
-    -- Auto: adopt whatever is in hand, never equip anything. Choose: equip the picked weapon.
+    -- Always the BEST CandyCane owned (highest tier, in hand or backpack).
+    -- Pan fallback only when no cane is owned at all.
     function api.Events.Xmas.ResolveWeapon(character, humanoid)
-        local tool, key = nil, nil
-        if XC.WeaponMode == "auto" then
-            tool = api.Events.Xmas.HeldTool(character)
-            if not tool then
-                return nil
+        local tool, key = nil, "CandyCane"
+        local bestTier = -1
+        local function consider(t)
+            if t and t:IsA("Tool") and t.Name == "CandyCane" and t:GetAttribute("WP_Preview") ~= true then
+                local ct = tonumber(t:GetAttribute("CaneTier")) or 1
+                if ct > bestTier then
+                    bestTier = ct
+                    tool = t
+                end
             end
-            key = tool.Name
-        else
-            local selected = XC.SelectedWeapon or XC.WeaponName
-            if selected == "CandyCane" then
-                local bestTier = -1
-                local function consider(t)
-                    if t and t:IsA("Tool") and t:GetAttribute("WP_Preview") ~= true then
-                        local ct = tonumber(t:GetAttribute("CaneTier")) or 1
-                        if ct > bestTier then
-                            bestTier = ct
-                            tool = t
-                        end
-                    end
-                end
-                if character then
-                    consider(character:FindFirstChild("CandyCane"))
-                end
-                local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-                if backpack then
-                    for _, t in ipairs(backpack:GetChildren()) do
-                        if t.Name == "CandyCane" then
-                            consider(t)
-                        end
-                    end
-                end
-                key = "CandyCane"
-                if not tool then
-                    for _, name in ipairs({"GoldenPan", "VIPPan", "DevPan", "GoldenSpatula", "Pan", "Spatula"}) do
-                        local t = findToolAnywhere(name)
-                        if t then tool, key = t, name; break end
-                    end
-                end
-            else
-                tool = equipToolByName(character, humanoid, selected)
-                key = selected
+        end
+        if character then
+            for _, t in ipairs(character:GetChildren()) do
+                consider(t)
             end
-            if not tool then
-                return nil
+        end
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if backpack then
+            for _, t in ipairs(backpack:GetChildren()) do
+                consider(t)
             end
-            if tool.Parent ~= character then
-                humanoid:EquipTool(tool)
-                task.wait(0.4)
+        end
+        if not tool then
+            for _, name in ipairs({"GoldenPan", "VIPPan", "DevPan", "GoldenSpatula", "Pan", "Spatula"}) do
+                local t = findToolAnywhere(name)
+                if t then tool, key = t, name; break end
+            end
+        end
+        if not tool then
+            return nil
+        end
+        if tool.Parent ~= character then
+            humanoid:EquipTool(tool)
+            task.wait(0.4)
+            local nowHeld = character:FindFirstChild(tool.Name)
+            if nowHeld and nowHeld:IsA("Tool") then
+                tool = nowHeld
             end
         end
         local tier = 0
@@ -10464,7 +10474,7 @@ do
             end
         end
         if seen == 0 then
-            return 
+            return
         end
         task.delay(wait, function()
             if not (xmasRunning and run == xmasRun and not isStale()) then
@@ -10531,7 +10541,7 @@ do
                 if a.w ~= b.w then
                     return a.w > b.w
                 end
-                return (a.hp or 20) < (b.hp or 20) 
+                return (a.hp or 20) < (b.hp or 20)
             end)
             for i = #list, XC.MaxHitsPerSwing + 1, -1 do
                 list[i] = nil
@@ -10611,7 +10621,7 @@ do
         S.path = path
         local ping = pingSeconds()
         if path == "native" then
-            tool:Activate() 
+            tool:Activate()
             S.hitMsgs += #targets
             scheduleVerdict(run, r, targets, 0.45 + ping * 2)
             return
@@ -10619,7 +10629,7 @@ do
         local delayS = XC.HitDelays[delayIndex] or 0
         S.hitDelay = delayS
         local guid = HttpService:GenerateGUID(false)
-        r.swing:FireServer(weaponKey, guid)   
+        r.swing:FireServer(weaponKey, guid)
         local function sendHits()
             if not (xmasRunning and run == xmasRun) then
                 return
@@ -10627,7 +10637,7 @@ do
             for i = 1, #targets do
                 local model = targets[i].model
                 if model.Parent then
-                    r.hit:FireServer(model, "melee", weaponKey, guid)   
+                    r.hit:FireServer(model, "melee", weaponKey, guid)
                     S.hitMsgs += 1
                 end
             end
@@ -10648,28 +10658,23 @@ do
         local haveLock, origin, tool = false, nil, nil
         local emptySince = nil
         local nextSwing, settleUntil = 0, 0
-        local nextShoot = 0 
-        
-        local followTarget = nil        
-        local followDir = nil           
+        local nextShoot = 0
+
+        local followTarget = nil
+        local followDir = nil
         local followSince = 0
         local lastStepAt = os.clock()
-        local planBest, planAt, planAdoptedAt = nil, 0, 0  
+        local planBest, planAt, planAdoptedAt = nil, 0, 0
         local planGunBest, planGunAt = nil, 0
         local laneLeader, laneSince, laneSet = nil, 0, nil
-        local modeKey = nil
-        local gobCache, gobCacheAt = {}, 0 
-        local lastTwirlSent = 0          
-        local lastFollowPos = setmetatable({}, {__mode = "k"}) 
+        local transforming, lastTransformTry = false, 0
+        local gobCache, gobCacheAt = {}, 0
+        local lastTwirlSent = 0
+        local lastFollowPos = setmetatable({}, {__mode = "k"})
 
-        local function finishFight() 
+        local function finishFight()
             if haveLock then
                 local _, humanoid, root = getCharacterParts()
-                if humanoid and XC.WeaponMode ~= "auto" then
-                    pcall(function()
-                        humanoid:UnequipTools()
-                    end)
-                end
                 if XC.ReturnToOrigin and origin and root then
                     stats.calm.Return(root, origin)
                 end
@@ -10688,9 +10693,9 @@ do
                 continue
             end
             if r.folder then
-                stats.eventLock.goblinFolder = r.folder.Name 
+                stats.eventLock.goblinFolder = r.folder.Name
             end
-            
+
             local goblins
             do
                 local scanAt = os.clock()
@@ -10732,7 +10737,7 @@ do
             emptySince = nil
 
             if haveLock and stats.movementYield.shouldYield("xmas") then
-                
+
                 finishFight()
                 S.status = "yielded to a rain"
                 task.wait(0.5)
@@ -10742,7 +10747,7 @@ do
             local character, humanoid, root = getCharacterParts()
             if not character then
                 S.status = "no character"
-                if haveLock then 
+                if haveLock then
                     releaseMovement("xmas")
                     haveLock, origin, tool = false, nil, nil
                 end
@@ -10760,45 +10765,19 @@ do
                 nextSwing, settleUntil, nextShoot = 0, 0, 0
                 followTarget, followDir = nil, nil
                 followSince, lastStepAt = 0, os.clock()
-                planBest, planAt, planAdoptedAt, lastTwirlSent = nil, 0, 0, 0 
-                planGunBest, planGunAt, tool, modeKey = nil, 0, nil, nil
+                planBest, planAt, planAdoptedAt, lastTwirlSent = nil, 0, 0, 0
+                planGunBest, planGunAt, tool = nil, 0, nil
                 laneLeader, laneSince, laneSet = nil, 0, nil
-                gobCache, gobCacheAt = {}, 0 
+                transforming, lastTransformTry = false, 0
+                gobCache, gobCacheAt = {}, 0
                 if not active() then
                     break
-                end
-            end
-            do
-                local key = XC.WeaponMode .. "|" .. tostring(XC.SelectedWeapon or XC.WeaponName)
-                if key ~= modeKey then
-                    modeKey = key
-                    tool = nil
-                    planBest, planGunBest = nil, nil
-                    nextSwing, nextShoot = 0, 0
-                end
-            end
-            if XC.WeaponMode == "auto" then
-                local held = api.Events.Xmas.HeldTool(character)
-                if held and held ~= tool then
-                    tool = held
-                    weaponKey = tool.Name
-                    weaponTier = tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 1) or 0
-                    weaponLabel = api.Events.Xmas.LabelFor(tool, weaponTier)
-                    S.toolName = tool.Name
-                    planBest, planGunBest = nil, nil
-                    nextSwing, nextShoot = 0, 0
-                elseif not held then
-                    tool = nil
                 end
             end
             if not tool or tool.Parent ~= character then
                 tool = api.Events.Xmas.ResolveWeapon(character, humanoid)
                 if not tool then
-                    if XC.WeaponMode == "auto" then
-                        S.status = "equip a weapon (Auto uses the weapon in your hand)"
-                    else
-                        S.status = tostring(XC.SelectedWeapon or XC.WeaponName) .. " not in the Backpack"
-                    end
+                    S.status = "no CandyCane or Pan in the Backpack"
                     task.wait(1)
                     continue
                 end
@@ -10821,6 +10800,22 @@ do
                 end
             end
 
+            -- V3 cane: keep it transformed (gun form). Re-transforms after any
+            -- interference (unequip by another feature/mechanic resets the form on
+            -- re-equip). ensureForm itself never re-presses while Inspecting and
+            -- respects its 10s press cooldown; attempts here are throttled to 2s.
+            if tool.Name == "CandyCane" and weaponTier >= 3 and tool.Parent == character
+                and tool:GetAttribute("Transformed") ~= true and tool:GetAttribute("Inspecting") ~= true
+                and not transforming and os.clock() - lastTransformTry > 2 then
+                transforming = true
+                lastTransformTry = os.clock()
+                local caneTool = tool
+                task.spawn(function()
+                    pcall(RW.ensureForm, caneTool, true)
+                    transforming = false
+                end)
+            end
+
             -- Twirl is OFF by default. The old code fired it every 1-2s whenever TwirlAt
             -- was missing/flickered, re-triggering the transform animation non-stop even
             -- though the cane was already twirled/transformed. When enabled it only fires
@@ -10841,13 +10836,13 @@ do
             local now = os.clock()
             local dt = math.clamp(now - lastStepAt, 0, 0.1)
             lastStepAt = now
-            
+
             local curDirX, curDirZ = 0, 1
             if followDir then
                 curDirX, curDirZ = followDir.X, followDir.Z
             end
             local cur = {x = root.Position.X, y = root.Position.Y, z = root.Position.Z, dx = curDirX, dz = curDirZ}
-            
+
             if ranged then
                 -- Roam lanes: TP to the best lane's shooting spot, shoot that lane's
                 -- group as it walks, rotate to the next lane on the lane timer or
@@ -10890,8 +10885,8 @@ do
                     local delta = stand - root.Position
                     if delta.Magnitude > (XC.FollowTeleportDistance or 40) then
                         teleportTo(root, stand, facePoint)
-                        S.jumps += 1 
-                        settleUntil = now + XC.SettleTime + stats.syncGuard.Extra() 
+                        S.jumps += 1
+                        settleUntil = now + XC.SettleTime + stats.syncGuard.Extra()
                     elseif delta.Magnitude > 0.05 then
                         local stepLen = (XC.FollowSpeed or 60) * math.max(dt, 0.01)
                         local newPos = delta.Magnitude <= stepLen and stand or root.Position + delta.Unit * stepLen
@@ -10924,7 +10919,7 @@ do
                     swingOnce(run, r, tool, targets)
                 end
             end
-            
+
             if ranged and tool.Parent == character and now >= nextShoot and now >= settleUntil then
                 local aim, bestN = api.Events.Xmas.PickShotAim(goblins, root.Position, api.Events.Xmas.ShootRangeFor(kind), kind, tool.Name, laneSet)
                 if aim then
@@ -10976,12 +10971,12 @@ do
                     end
                 end
             end
-            if now - (S._statusAt or 0) >= 0.25 then   
+            if now - (S._statusAt or 0) >= 0.25 then
                 S._statusAt = now
                 if ranged then
                     S.status = string.format("fighting (%s, %s): %d goblins, best shot hits %d, %d in range | shots %d aimed %d", weaponLabel, kind, S.alive, S.gunShot or 0, S.gunInRange or 0, S.shots or 0, S.aimed or 0)
                 else
-                    S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)   
+                    S.status = string.format("fighting (%s): %d goblins, %d in reach, %s swing every %.2fs | shots %d", weaponLabel, S.alive, S.boxNow, S.path, S.interval, S.shots or 0)
                 end
             end
             task.wait(0.03)
@@ -11013,33 +11008,13 @@ do
         return names
     end
 
-    function api.Events.Xmas.GetWeaponMode()
-        return XC.WeaponMode == "choose" and tostring(XC.SelectedWeapon or XC.WeaponName) or "auto"
-    end
-
-    function api.Events.Xmas.SetWeaponMode(mode, name)
-        if mode == "auto" then
-            XC.WeaponMode = "auto"
-            log("Events: goblin weapon = Auto (weapon in hand)")
-            return true
-        end
-        if type(name) ~= "string" or name == "" then
-            return false
-        end
-        XC.WeaponMode = "choose"
-        XC.SelectedWeapon = name
-        XC.WeaponName = name
-        log("Events: goblin weapon = " .. name)
-        return true
-    end
-
     function api.Events.Xmas.Start()
         if xmasRunning then
             return
         end
         xmasRunning = true
         xmasRun += 1
-        stats.eventLock.xmasOn = true 
+        stats.eventLock.xmasOn = true
         forcedNative = false
         delayIndex = bestDelayIndex(gameCfg and tonumber(gameCfg.SwingLandAt) or 0.35)
         tuner = newTuner(math.clamp(XC.SwingInterval, XC.MinInterval, XC.MaxInterval))
@@ -11056,7 +11031,7 @@ do
         xmasRunning = false
         stats.eventLock.xmasOn = false
         stats.xmas.status = "stopping"
-        pcall(function() 
+        pcall(function()
             local camera = Workspace.CurrentCamera
             if camera and camera.CameraType == Enum.CameraType.Scriptable then
                 camera.CameraType = Enum.CameraType.Custom
@@ -11239,7 +11214,7 @@ api.AdminAbuse = (function()
         local S = spec.stats
         local self = {}
         local running, loopAlive, confirmAlive = false, false, false
-        local gifts, giftCount = {}, 0          
+        local gifts, giftCount = {}, 0
         local conns = {}
         local rewardTick = 0
         local remotes = nil
@@ -11288,7 +11263,7 @@ api.AdminAbuse = (function()
             end
             if type(cfg.RunningAttribute) == "string" then
                 runningAttr = cfg.RunningAttribute
-                
+
                 if spec.owner == "adminrain" then
                     stats.eventLock.rainAttr = runningAttr
                 elseif spec.owner == "admingift" then
@@ -11299,9 +11274,9 @@ api.AdminAbuse = (function()
                 rollSeconds = cfg.RollSeconds
             end
             if type(cfg.PickupRadius) == "number" then
-                
+
                 local reach = cfg.PickupRadius + (type(cfg.ServerPickupSlack) == "number" and cfg.ServerPickupSlack or 0)
-                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 2)) 
+                clusterRadius = math.max(cfg.PickupRadius - 1, math.min(C.ClusterRadius, reach - 2))
             end
         end
 
@@ -11485,7 +11460,7 @@ api.AdminAbuse = (function()
             while present > 0 and running and not isStale() and root.Parent and os.clock() < deadline do
                 if os.clock() - lastProgress >= stall then
                     stalled = true
-                    break 
+                    break
                 end
                 local tickBefore = rewardTick
                 local sentAt = os.clock()
@@ -11506,10 +11481,10 @@ api.AdminAbuse = (function()
                     end
                     if rewardTick > tickBefore then
                         paid = true
-                        break 
+                        break
                     end
                     if recount() < present then
-                        break 
+                        break
                     end
                     task.wait()
                 end
@@ -11518,14 +11493,14 @@ api.AdminAbuse = (function()
                     present = nowPresent
                     lastProgress = os.clock()
                 elseif paid then
-                    lastProgress = os.clock() 
+                    lastProgress = os.clock()
                 end
                 if present == 0 then
                     break
                 end
                 if rejected or guard.RejectedSince(sentAt) then
                     S.rejected = (S.rejected or 0) + 1
-                    task.wait(0.05) 
+                    task.wait(0.05)
                 end
             end
             local consumed, leftover = 0, {}
@@ -11536,7 +11511,7 @@ api.AdminAbuse = (function()
                     consumed += 1
                 end
             end
-            S.standConsumed = (S.standConsumed or 0) + consumed 
+            S.standConsumed = (S.standConsumed or 0) + consumed
             if stalled then
                 S.stallExits = (S.stallExits or 0) + 1
             end
@@ -11552,16 +11527,16 @@ api.AdminAbuse = (function()
             local startedAt = os.clock()
             local collected, failed = 0, 0
             while running and not isStale() do
-                
+
                 local cap = eventLive() and (C.ActiveSessionSeconds or C.MaxSessionSeconds) or C.MaxSessionSeconds
                 if collected + failed > 0 and os.clock() - startedAt >= cap then
                     break
                 end
                 local _, _, nowRoot = getCharacterParts()
                 if nowRoot ~= root then
-                    return collected, failed  
+                    return collected, failed
                 end
-                
+
                 local centerPos, covered = bestStand(root.Position)
                 if not centerPos then
                     break
@@ -11625,7 +11600,7 @@ api.AdminAbuse = (function()
                         task.wait(C.SessionGap)
                     end
                 else
-                    task.wait(0.05) 
+                    task.wait(0.05)
                 end
             end
             loopAlive = false
@@ -11695,7 +11670,7 @@ api.AdminAbuse = (function()
             remotes = found
             readGameConfig()
             running = true
-            
+
             if spec.owner == "adminrain" then
                 stats.eventLock.rainOn = true
             elseif spec.owner == "admingift" then
@@ -11929,7 +11904,7 @@ api.AdminAbuse = (function()
                     local _, failed = buyPass(r, stock, failures, shouldStop)
                     PS.status = "watching"
                     if failed > 0 then
-                        failures = {}  
+                        failures = {}
                     else
                         waitFor = math.clamp((tonumber(stock.TimeRemaining) or 0) + 1, 1, PC.MaxWait)
                     end
@@ -11937,7 +11912,7 @@ api.AdminAbuse = (function()
             end
             pisoSleep(waitFor)
             if pisoRestocked then
-                task.wait(0.3)  
+                task.wait(0.3)
             end
         end
         pisoLoopAlive = false
@@ -12187,7 +12162,7 @@ api.AdminAbuse = (function()
             end
             shopSleep(waitFor)
             if shopRestocked then
-                task.wait(0.3)  
+                task.wait(0.3)
             end
         end
         shopLoopAlive = false
@@ -12389,7 +12364,7 @@ api.AdminAbuse = (function()
             end
             merchantSleep(waitFor)
             if merchantUpdated then
-                task.wait(0.3)  
+                task.wait(0.3)
             end
         end
         merchantLoopAlive = false
@@ -12479,35 +12454,35 @@ api.AdminAbuse = (function()
 end)()
 
 CONFIG.AutoQuest = {
-    Enabled = false,           
-    ClaimQuests = false,       
-    ClaimChests = false,       
-    DoQuests = false,          
-    CollectTrash = false,      
-    UseGrocery = false,        
-    PollSeconds = 20,          
-    Tick = 1,                  
-    InvokeTimeout = 8,         
-    ReadRetrySeconds = 5,      
-    ClaimRetrySeconds = 6,     
-    ClaimMaxFailures = 4,      
+    Enabled = false,
+    ClaimQuests = false,
+    ClaimChests = false,
+    DoQuests = false,
+    CollectTrash = false,
+    UseGrocery = false,
+    PollSeconds = 20,
+    Tick = 1,
+    InvokeTimeout = 8,
+    ReadRetrySeconds = 5,
+    ClaimRetrySeconds = 6,
+    ClaimMaxFailures = 4,
     ClaimSlowRetry = 60,
-    ClaimGap = 0.6,            
-    ClaimDebounceRetry = 1,    
+    ClaimGap = 0.6,
+    ClaimDebounceRetry = 1,
     Trash = {
         SpawnerName = "GlobalTrashSpawner",
         PromptAttribute = "IsTrash",
-        CounterAttribute = "Permit_TrashCollected", 
-        StandOffset = Vector3.new(0, 3, 2),        
+        CounterAttribute = "Permit_TrashCollected",
+        StandOffset = Vector3.new(0, 3, 2),
         CameraOffsets = {Vector3.new(0, 4, 6), Vector3.new(6, 4, 0), Vector3.new(0, 4, -6), Vector3.new(-6, 4, 0)},
-        SettleTime = 0.2,          
-        AimSettle = 0.2,           
-        BeginConfirm = 0.6,        
-        HoldPadding = 0.3,         
+        SettleTime = 0.2,
+        AimSettle = 0.2,
+        BeginConfirm = 0.6,
+        HoldPadding = 0.3,
         TriggerGrace = 0.6,
-        MaxPerTrip = 5,            
+        MaxPerTrip = 5,
         MaxFailuresPerTrip = 2,
-        SkipSeconds = 20,          
+        SkipSeconds = 20,
         MovementTimeout = 15,
         RetryDelay = 3,
         Poll = 0.5,
@@ -12523,8 +12498,8 @@ api.AutoQuest = (function()
 
     local running = false
     local runId = 0
-    local started = {}      
-    local suppressed = {}   
+    local started = {}
+    local suppressed = {}
     local trashWanted = false
     local savedCamera = nil
     local trashSkip = setmetatable({}, {__mode = "k"})
@@ -12678,7 +12653,7 @@ api.AutoQuest = (function()
             return true, true
         end
         if called and type(message) == "string" and string.find(string.lower(message), "wait a moment", 1, true) then
-            
+
             rt.retryAt[key] = now + Q.ClaimDebounceRetry
             return false, true
         end
@@ -12843,7 +12818,7 @@ api.AutoQuest = (function()
             return
         end
         if not savedCamera then
-            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame} 
+            savedCamera = {type = camera.CameraType == Enum.CameraType.Scriptable and Enum.CameraType.Custom or camera.CameraType, cframe = camera.CFrame}
         end
         camera.CameraType = Enum.CameraType.Scriptable
         camera.CFrame = CFrame.lookAt(from, to)
@@ -12932,7 +12907,7 @@ api.AutoQuest = (function()
                     result = triggered and "ok" or "gone"
                     return
                 end
-                
+
                 if (current.Position - part.Position).Magnitude > prompt.MaxActivationDistance - 1 then
                     placeKeepingRotation(current, stats.calm.Land(part.Position + T.StandOffset, current.Parent, part.Position, prompt.MaxActivationDistance - 1.5))
                     task.wait(T.SettleTime + stats.syncGuard.Extra())
@@ -12968,7 +12943,7 @@ api.AutoQuest = (function()
             error(err, 0)
         end
         if result == "ok" then
-            
+
             local after = tonumber(LocalPlayer:GetAttribute(T.CounterAttribute))
             if not triggered and before and after and after <= before then
                 result = "gone"
@@ -13015,7 +12990,7 @@ api.AutoQuest = (function()
                     end
                 end
                 if movementHasWaiters("quest-trash") then
-                    break 
+                    break
                 end
             end
         end)
@@ -13180,14 +13155,14 @@ end)()
 CONFIG.Layout = {
     Folder = "Karinderya_AutoQuest/layout",
     StandOffset = Vector3.new(0, 4, 4),
-    
-    SendGap = 0.2,            
-    VerifySeconds = 0.8,      
-    Retries = 6,              
+
+    SendGap = 0.2,
+    VerifySeconds = 0.8,
+    Retries = 6,
     Poll = 0.05,
-    OccupiedWait = 300,       
-                              
-    HoldAssign = true,        
+    OccupiedWait = 300,
+
+    HoldAssign = true,
 }
 
 api.Layout = (function()
@@ -13292,7 +13267,7 @@ api.Layout = (function()
         end
         return false
     end
-    
+
     local function assign(dining, cat, ascending)
         local pool, prefix = {}, cat .. "_"
         local inv = LP:FindFirstChild("FurnitureInventory")
@@ -13304,7 +13279,7 @@ api.Layout = (function()
         local folderName = cat == "Tables" and "CurrentTable" or "CurrentChair"
         local tables = tableList(dining)
         for _, tbl in ipairs(tables) do
-            local placed = itemsIn(tbl, folderName)[1] 
+            local placed = itemsIn(tbl, folderName)[1]
             if placed then pool[placed] = (pool[placed] or 0) + 1 end
         end
         local ranked = {}
@@ -13463,7 +13438,7 @@ api.Layout = (function()
                     sendable.tries += 1
                     sendable.sentAt, lastSend = now, now
                 elseif not sendable and inFlight == 0 then
-                    
+
                     if seated == 0 and now - lastProgress > L.VerifySeconds + 1 then return end
                     if now > deadline then return end
                 end
@@ -13685,7 +13660,7 @@ api.Plot = (function()
         while run == schedulerRun and P.Mode == "both" and not isStale() do
             if os.clock() - lastFlip >= P.SliceSeconds then
                 if not flip() then
-                    lastFlip = os.clock() - math.max(0, P.SliceSeconds - 2)  
+                    lastFlip = os.clock() - math.max(0, P.SliceSeconds - 2)
                 end
             end
             task.wait(0.25)
@@ -13945,7 +13920,7 @@ do
                     task.wait(0.2)
                 end
                 if active(myRun) and restockSeq ~= seenRestock then
-                    task.wait(0.5) 
+                    task.wait(0.5)
                 end
             end
         end
@@ -14079,8 +14054,8 @@ end
 api.Calm = stats.calm
 
 function api.StopAll()
-    api.Layout.Stop() 
-    api.AutoQuest.Stop() 
+    api.Layout.Stop()
+    api.AutoQuest.Stop()
     api.Reroll.Stop()
     api.WakeBot.Stop()
     api.Angpao.Stop()
@@ -14097,13 +14072,13 @@ function api.StopAll()
     api.Carol.Stop()
     api.Events.Xmas.Stop()
     api.AdminAbuse.StopAll()
-    pcall(function() 
+    pcall(function()
         local c = Workspace.CurrentCamera
         if c and c.CameraType == Enum.CameraType.Scriptable then
             c.CameraType = Enum.CameraType.Custom
         end
     end)
-    task.spawn(stats.calm.Flush, true) 
+    task.spawn(stats.calm.Flush, true)
 end
 
 local UserInputService = game:GetService("UserInputService")
@@ -14182,8 +14157,8 @@ function api.Softdrink.IsRunning()
 end
 
 local uiGui = nil
-local windWindow = nil   
-local floatGui = nil     
+local windWindow = nil
+local floatGui = nil
 local uiConnections = {}
 local uiAlive = false
 
@@ -14211,16 +14186,16 @@ local function destroyUi()
         end)
         uiGui = nil
     end
-    if windWindow then   
+    if windWindow then
         pcall(function()
-            windWindow:Toggle(true)   
+            windWindow:Toggle(true)
         end)
         pcall(function()
             windWindow:Destroy()
         end)
         windWindow = nil
     end
-    if floatGui then   
+    if floatGui then
         pcall(function()
             floatGui:Destroy()
         end)
@@ -14252,7 +14227,7 @@ end
 local function buildUi()
     local U = CONFIG.UI
     local TextService = game:GetService("TextService")
-    
+
     local C = {
         BG = Color3.fromRGB(16, 19, 26),
         BAR = Color3.fromRGB(24, 28, 38),
@@ -14268,9 +14243,9 @@ local function buildUi()
     }
     local WIDTH, HEIGHT = 470, 600
     local TITLE_H, TAB_H, FOOTER_H = 40, 30, 24
-    local SEARCH_H = 30 
+    local SEARCH_H = 30
     local BODY_TOP = TITLE_H + TAB_H + SEARCH_H + 16
-    local STATUS_WIDTH = WIDTH - 16 - 6 - 76 
+    local STATUS_WIDTH = WIDTH - 16 - 6 - 76
     local STATUS_TEXT_SIZE = 11
     local PILL_ON = UDim2.new(1, -20, 0.5, -9)
     local PILL_OFF = UDim2.new(0, 2, 0.5, -9)
@@ -14291,8 +14266,8 @@ local function buildUi()
     gui.Name = "KarinderyaWorkersUI"
     gui.ResetOnSpawn = false
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Enabled = U.StartVisible and U.Library ~= "windui"   
-    gui.IgnoreGuiInset = true 
+    gui.Enabled = U.StartVisible and U.Library ~= "windui"
+    gui.IgnoreGuiInset = true
     local okSet = pcall(function()
         gui.Parent = parent
     end)
@@ -14327,14 +14302,14 @@ local function buildUi()
     titleBar.BorderSizePixel = 0
     titleBar.Parent = frame
     addCorner(titleBar, 12)
-    local titleAccent = Instance.new("Frame") 
+    local titleAccent = Instance.new("Frame")
     titleAccent.Name = "TitleAccent"
     titleAccent.Size = UDim2.new(1, 0, 0, 2)
     titleAccent.Position = UDim2.new(0, 0, 1, -2)
     titleAccent.BackgroundColor3 = C.ACCENT2
     titleAccent.BorderSizePixel = 0
     titleAccent.Parent = titleBar
-    makeLabel(titleBar, "Karinderya v105", UDim2.new(0, 210, 1, 0), UDim2.new(0, 14, 0, 0), Enum.Font.GothamBold, 15, C.TEXT)   
+    makeLabel(titleBar, "Karinderya v105", UDim2.new(0, 210, 1, 0), UDim2.new(0, 14, 0, 0), Enum.Font.GothamBold, 15, C.TEXT)
     local badge = makeLabel(titleBar, "", UDim2.new(0, 84, 1, 0), UDim2.new(1, -164, 0, 0), Enum.Font.GothamMedium, 11, C.SUB)
     badge.TextXAlignment = Enum.TextXAlignment.Right
 
@@ -14357,7 +14332,7 @@ local function buildUi()
     local closeButton = makeSmallButton("X", -34, C.DANGER)
     closeButton.Name = "Close"
     table.insert(uiConnections, closeButton.MouseButton1Click:Connect(function()
-        gui.Enabled = false 
+        gui.Enabled = false
     end))
 
     local function viewSize()
@@ -14398,7 +14373,7 @@ local function buildUi()
         if dragging then
             dragging = false
             local x, y = windowTopLeft()
-            env.KarinderyaWorkersUiPos = {x = x, y = y} 
+            env.KarinderyaWorkersUiPos = {x = x, y = y}
         end
     end
     table.insert(uiConnections, titleBar.InputBegan:Connect(beginDrag))
@@ -14413,7 +14388,7 @@ local function buildUi()
         end
         if input.UserInputType == Enum.UserInputType.MouseMovement or input == dragInput then
             if dragInput.UserInputType == Enum.UserInputType.MouseButton1 and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
-                endDrag() 
+                endDrag()
                 return
             end
             local delta = input.Position - dragStart
@@ -14434,11 +14409,11 @@ local function buildUi()
             end
         end)
     end
-    table.insert(uiConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon)) 
-    table.insert(uiConnections, frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon)) 
+    table.insert(uiConnections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon))
+    table.insert(uiConnections, frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreenSoon))
 
     local TAB_NAMES = {"Home", "Karinderya", "Simple Mode", "Manual Mode", "Quests", "Workers", "Outdoors", "Events", "Shop", "Admin Abuse", "Tools"}
-    local TAB_LABELS = {Karinderya = "Spot", Outdoors = "Out", ["Admin Abuse"] = "Admin"}   
+    local TAB_LABELS = {Karinderya = "Spot", Outdoors = "Out", ["Admin Abuse"] = "Admin"}
 
     local tabBar = Instance.new("Frame")
     tabBar.Name = "Tabs"
@@ -14532,7 +14507,7 @@ local function buildUi()
             local on = tabName == name
             button.BackgroundColor3 = on and C.TAB_ON or C.BAR
             button.TextColor3 = on and C.TEXT or C.SUB
-            local ul = button:FindFirstChild("Underline")   
+            local ul = button:FindFirstChild("Underline")
             if ul then ul.Visible = on end
         end
         for _, refresh in ipairs(pageRefreshers[name]) do
@@ -14586,7 +14561,7 @@ local function buildUi()
     local function applySearch(jump)
         local q = searchBox.Text:lower()
         local firstMatch = nil
-        for _, pageName in ipairs(TAB_NAMES) do   
+        for _, pageName in ipairs(TAB_NAMES) do
             refreshPageVisibility(pageName)
             if q ~= "" and not firstMatch then
                 for _, child in ipairs(pages[pageName]:GetChildren()) do
@@ -14619,7 +14594,7 @@ local function buildUi()
     do
         local weights, total = {}, 0
         for _, name in ipairs(TAB_NAMES) do
-            local okSize, bounds = pcall(TextService.GetTextSize, TextService, TAB_LABELS[name] or name, TAB_TEXT_SIZE, Enum.Font.GothamMedium, Vector2.new(1000, 100))   
+            local okSize, bounds = pcall(TextService.GetTextSize, TextService, TAB_LABELS[name] or name, TAB_TEXT_SIZE, Enum.Font.GothamMedium, Vector2.new(1000, 100))
             weights[name] = (okSize and bounds.X or #name * 6) + 16
             total += weights[name]
         end
@@ -14638,13 +14613,13 @@ local function buildUi()
         button.BackgroundColor3 = C.BAR
         button.BorderSizePixel = 0
         button.AutoButtonColor = false
-        button.Text = TAB_LABELS[name] or name   
+        button.Text = TAB_LABELS[name] or name
         button.Font = Enum.Font.GothamMedium
         button.TextSize = TAB_TEXT_SIZE
         button.TextColor3 = C.SUB
         button.Parent = tabBar
         addCorner(button, 8)
-        local underline = Instance.new("Frame")   
+        local underline = Instance.new("Frame")
         underline.Name = "Underline"
         underline.Size = UDim2.new(1, -12, 0, 2)
         underline.Position = UDim2.new(0, 6, 1, -3)
@@ -14662,7 +14637,7 @@ local function buildUi()
     table.insert(uiConnections, minButton.MouseButton1Click:Connect(function()
         minimized = not minimized
         tabBar.Visible = not minimized
-        searchBox.Visible = not minimized   
+        searchBox.Visible = not minimized
         body.Visible = not minimized
         footer.Visible = not minimized
         frame.Size = UDim2.fromOffset(WIDTH, minimized and TITLE_H or HEIGHT)
@@ -14671,7 +14646,7 @@ local function buildUi()
 
     local function makeSection(page, text)
         local label = makeLabel(page, string.upper(text), UDim2.new(1, 0, 0, 22), UDim2.new(), Enum.Font.GothamBold, 11, C.SUB)
-        label.Name = "SectionHeader"   
+        label.Name = "SectionHeader"
         label.TextYAlignment = Enum.TextYAlignment.Bottom
         label.LayoutOrder = nextOrder(page)
         return label
@@ -14701,7 +14676,7 @@ local function buildUi()
         row.LayoutOrder = nextOrder(page)
         row.Parent = page
         addCorner(row, 8)
-        local rowStroke = Instance.new("UIStroke")   
+        local rowStroke = Instance.new("UIStroke")
         rowStroke.Color = C.STROKE
         rowStroke.Thickness = 1
         rowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -14802,7 +14777,7 @@ local function buildUi()
         row.LayoutOrder = nextOrder(page)
         row.Parent = page
         addCorner(row, 8)
-        local rowStroke = Instance.new("UIStroke")   
+        local rowStroke = Instance.new("UIStroke")
         rowStroke.Color = C.STROKE
         rowStroke.Thickness = 1
         rowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -15112,9 +15087,9 @@ local function buildUi()
             end,
         },
         simpleall = {
-            id = "simpleall", 
+            id = "simpleall",
             title = "Auto all (Simple mode)",
-            isOn = function() 
+            isOn = function()
                 return (api.Assign.IsRunning and api.Assign.IsRunning())
                     or (api.Serve.IsRunning and api.Serve.IsRunning())
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
@@ -15123,12 +15098,12 @@ local function buildUi()
             setOn = function(on)
                 log("Auto all (Simple mode) clicked -> " .. (on and "ON" or "OFF"))
                 if on then
-                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
+                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                     pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Ihaw.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start)
                 else
-                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
-                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop) 
-                    task.delay(0.8, function() 
+                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
+                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop)
+                    task.delay(0.8, function()
                         if not (api.Assign.IsRunning and api.Assign.IsRunning()) and not (api.Serve.IsRunning and api.Serve.IsRunning()) and not (api.Softdrink.IsRunning and api.Softdrink.IsRunning()) and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
@@ -15145,25 +15120,25 @@ local function buildUi()
             end,
         },
         manualall = {
-            id = "manualall", 
+            id = "manualall",
             title = "Auto all (Manual mode)",
-            isOn = function() 
+            isOn = function()
                 local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
                 return mc or (CONFIG.ManualCook.Scoop and mc) or (CONFIG.ManualCook.Bussing and mc) or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Manual mode) clicked -> " .. (on and "ON" or "OFF"))
                 if on then
-                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
+                    CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                     CONFIG.ManualCook.Scoop = true
                     CONFIG.ManualCook.Bussing = true
                     pcall(api.ManualCook.Start); pcall(api.Serve.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start)
                 else
                     CONFIG.ManualCook.Scoop = false
                     CONFIG.ManualCook.Bussing = false
-                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
-                    pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop) 
-                    task.delay(0.8, function() 
+                    CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
+                    pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop)
+                    task.delay(0.8, function()
                         local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
                         if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
                             pcall(api.Wash.Stop)
@@ -15181,7 +15156,7 @@ local function buildUi()
                 return n .. " of 4 running"
             end,
         },
-        _simple = {assign = true, serve = true, softdrink = true, ihaw = true}, 
+        _simple = {assign = true, serve = true, softdrink = true, ihaw = true},
         _manual = {manualcook = true, servedish = true, pickupdirty = true},
         serve = {
             title = "Auto serve dishes",
@@ -15487,9 +15462,9 @@ local function buildUi()
     for _, id in ipairs(FEATURE_ORDER) do
         FEATURES[id].id = id
     end
-    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true} 
-    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true} 
-    FEATURES._npcTemplates = function() 
+    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true}
+    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true}
+    FEATURES._npcTemplates = function()
         local templates = {}
         local okNC, NC = pcall(function()
             return require(ReplicatedStorage.Modules.NPCConfig)
@@ -15507,14 +15482,14 @@ local function buildUi()
         if type(F.Templates) ~= "table" then
             F.Templates = {}
         end
-        for _, tn in ipairs(templates) do 
+        for _, tn in ipairs(templates) do
             if F.Templates[tn] == nil then
                 F.Templates[tn] = false
             end
         end
         return templates
     end
-    FEATURES._addNpcFilterWind = function(sec, addToggle, shopSync) 
+    FEATURES._addNpcFilterWind = function(sec, addToggle, shopSync)
         local templates = FEATURES._npcTemplates()
         addToggle({
             id = "npcassignall",
@@ -15523,8 +15498,8 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.AssignAll = on and true or false
                 if on then
-                    CONFIG.AssignFilter.SelectedOnly = false 
-                    pcall(api.Assign.Start) 
+                    CONFIG.AssignFilter.SelectedOnly = false
+                    pcall(api.Assign.Start)
                 end
             end,
             getText = function()
@@ -15543,31 +15518,31 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.SelectedOnly = on and true or false
                 if on then
-                    CONFIG.AssignFilter.AssignAll = false 
-                    pcall(api.Assign.Start) 
+                    CONFIG.AssignFilter.AssignAll = false
+                    pcall(api.Assign.Start)
                 end
             end,
             getText = function()
                 return CONFIG.AssignFilter.SelectedOnly == true and "only checked NPCs assigned, others rejected" or "off"
             end,
         })
-        local dropValues = templates 
-        local populating = true 
+        local dropValues = templates
+        local populating = true
         local dd = sec:Dropdown({
             Title = "NPCs to assign",
             Desc = "Selected = assign; unselected = rejected (when Assign all is off)",
             Values = dropValues,
-            Multi = true, 
-            AllowNone = true, 
+            Multi = true,
+            AllowNone = true,
             Callback = function(selected)
                 if type(selected) ~= "table" then
-                    return 
+                    return
                 end
                 local F = CONFIG.AssignFilter
                 if type(F.Templates) ~= "table" then
                     F.Templates = {}
                 end
-                if populating then 
+                if populating then
                     for _, tn in ipairs(templates) do
                         F.Templates[tn] = false
                     end
@@ -15584,18 +15559,18 @@ local function buildUi()
                 for _, tn in ipairs(selected) do
                     F.Templates[tn] = true
                 end
-                log("NPC filter select: n=" .. #selected) 
-                if dd and type(dd.Close) == "function" then 
+                log("NPC filter select: n=" .. #selected)
+                if dd and type(dd.Close) == "function" then
                     pcall(function() dd:Close() end)
                     task.delay(0.35, function() pcall(function() dd:Close() end) end)
                 end
                 if CONFIG.AssignFilter.SelectedOnly == true then
-                    pcall(api.Assign.Start) 
+                    pcall(api.Assign.Start)
                 end
             end,
         })
-        
-        if dd then 
+
+        if dd then
             local checkedNow = {}
             for _, tn in ipairs(templates) do
                 if CONFIG.AssignFilter.Templates[tn] then
@@ -15605,7 +15580,7 @@ local function buildUi()
             pcall(function() dd:Select(checkedNow) end)
             populating = false
         end
-        
+
         if shopSync and dd then
             local items = {}
             for _, tn in ipairs(templates) do
@@ -15614,7 +15589,7 @@ local function buildUi()
             shopSync[#shopSync + 1] = {items = items, module = {IsItem = function(k) return CONFIG.AssignFilter.Templates[k] == true end}, el = dd, lastKey = ""}
         end
     end
-    FEATURES._addNpcFilter = function(addToggle) 
+    FEATURES._addNpcFilter = function(addToggle)
         local templates = FEATURES._npcTemplates()
         addToggle({
             id = "npcassignall",
@@ -15623,8 +15598,8 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.AssignAll = on and true or false
                 if on then
-                    CONFIG.AssignFilter.SelectedOnly = false 
-                    pcall(api.Assign.Start) 
+                    CONFIG.AssignFilter.SelectedOnly = false
+                    pcall(api.Assign.Start)
                 end
             end,
             getText = function()
@@ -15643,8 +15618,8 @@ local function buildUi()
             setOn = function(on)
                 CONFIG.AssignFilter.SelectedOnly = on and true or false
                 if on then
-                    CONFIG.AssignFilter.AssignAll = false 
-                    pcall(api.Assign.Start) 
+                    CONFIG.AssignFilter.AssignAll = false
+                    pcall(api.Assign.Start)
                 end
             end,
             getText = function()
@@ -15680,13 +15655,13 @@ local function buildUi()
     end)
 
     local LAYOUT = {
-        Quests = {}, 
+        Quests = {},
         Karinderya = {
             {"Cleanup", {"garbage"}},
             {"Gifts", {"santagift"}},
         },
         ["Simple Mode"] = {
-            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "wash"}}, 
+            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "wash"}},
         },
         ["Manual Mode"] = {
             {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "ihaw", "wash"}},
@@ -15713,7 +15688,7 @@ local function buildUi()
             for _, id in ipairs(section[2]) do
                 makeRow(page, FEATURES[id])
                 if id == "simpleall" or id == "manualall" then
-                    FEATURES._addNpcFilter(function(spec) makeRow(page, spec) end) 
+                    FEATURES._addNpcFilter(function(spec) makeRow(page, spec) end)
                 end
             end
         end
@@ -15722,7 +15697,7 @@ local function buildUi()
     if U.Library == "windui" then
         local okWind, windErr = pcall(function()
             local WindUI = nil
-            for attempt = 1, 2 do   
+            for attempt = 1, 2 do
                 local okW, resW = pcall(function()
                     return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
                 end)
@@ -15731,7 +15706,7 @@ local function buildUi()
             end
             if not WindUI then error("WindUI loadstring returned nil after 2 attempts") end
             windWindow = WindUI:CreateWindow({
-                Title = "Karinderya",   
+                Title = "Karinderya",
                 Icon = "utensils",
                 Folder = "KarinderyaWorkersWindUI",
                 Size = UDim2.fromOffset(600, 540),
@@ -15753,8 +15728,8 @@ local function buildUi()
                 end
                 return windTabs[pageName]
             end
-            for _, n in ipairs(TAB_NAMES) do getTab(n) end   
-            local liveParas, toggleSync, roleSync, shopSync, sliderSync = {}, {}, {}, {}, {}   
+            for _, n in ipairs(TAB_NAMES) do getTab(n) end
+            local liveParas, toggleSync, roleSync, shopSync, sliderSync = {}, {}, {}, {}, {}
             local function setPara(el, txt)
                 if not el then return end
                 if type(el.SetDesc) == "function" and pcall(function() el:SetDesc(txt) end) then return end
@@ -15771,7 +15746,7 @@ local function buildUi()
                     Title = spec.title,
                     Desc = spec.getText(),
                     Value = spec.isOn() and true or false,
-                    Callback = function(state) if not toggleSync._lock then pcall(spec.setOn, state) end end, 
+                    Callback = function(state) if not toggleSync._lock then pcall(spec.setOn, state) end end,
                 })
                 toggleSync[#toggleSync + 1] = {el = el, spec = spec}
                 return el
@@ -15805,16 +15780,16 @@ local function buildUi()
                     isOn = function() return runningCount() > 0 end,
                     setOn = function(on)
                         if on then
-                            CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
+                            CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                             for _, id in ipairs(FEATURE_ORDER) do
                                 if id ~= "reroll" and id ~= "santaonly" then pcall(FEATURES[id].setOn, true) end
                             end
-                            local Q = CONFIG.AutoQuest 
+                            local Q = CONFIG.AutoQuest
                             Q.ClaimQuests = true; Q.ClaimChests = true; Q.DoQuests = true; Q.CollectTrash = true; Q.UseGrocery = true
                             pcall(api.AutoQuest.Start)
                         else
-                            CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
-                            local Qoff = CONFIG.AutoQuest 
+                            CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
+                            local Qoff = CONFIG.AutoQuest
                             Qoff.ClaimQuests = false; Qoff.ClaimChests = false; Qoff.DoQuests = false; Qoff.CollectTrash = false; Qoff.UseGrocery = false
                             api.StopAll()
                         end
@@ -15890,23 +15865,23 @@ local function buildUi()
                     for _, id in ipairs(section[2]) do
                         if id == "simpleall" or id == "manualall" then
                             local spec = FEATURES[id]
-                            sec:Button({ 
+                            sec:Button({
                                 Title = spec.title,
                                 Desc = "Click to toggle the whole set",
                                 Callback = function()
                                     pcall(spec.setOn, not spec.isOn())
                                 end,
                             })
-                            local okNF, errNF = pcall(FEATURES._addNpcFilterWind, sec, function(spec) featureToggle(sec, spec) end, shopSync) 
+                            local okNF, errNF = pcall(FEATURES._addNpcFilterWind, sec, function(spec) featureToggle(sec, spec) end, shopSync)
                             if not okNF then
-                                print("[KarinderyaWorkers] NPC filter build failed: " .. tostring(errNF)) 
+                                print("[KarinderyaWorkers] NPC filter build failed: " .. tostring(errNF))
                             end
                         else
                             featureToggle(sec, FEATURES[id])
                         end
                     end
                     if pageName == "Karinderya" and section[1] == "Cooking and serving" then
-                        featureToggle(sec, FEATURES.serve)   
+                        featureToggle(sec, FEATURES.serve)
                     end
                     local ids = section[2]
                     livePara(sec, "Status", function()
@@ -15973,14 +15948,14 @@ local function buildUi()
             end
 
             do
-                local quests = getTab("Quests") 
+                local quests = getTab("Quests")
                 local optSec = quests:Section({Title = "Options", Opened = true})
                 local function questOption(title, field, hint)
                     featureToggle(optSec, {
                         id = "quest_" .. field,
                         title = title,
                         isOn = function() return CONFIG.AutoQuest[field] == true end,
-                        setOn = function(on) 
+                        setOn = function(on)
                             CONFIG.AutoQuest[field] = on and true or false
                             local Q = CONFIG.AutoQuest
                             if Q.ClaimQuests or Q.ClaimChests or Q.DoQuests or Q.CollectTrash or Q.UseGrocery then
@@ -16183,23 +16158,6 @@ local function buildUi()
                     Callback = function(sel) if methodBack[sel] then X.Method = methodBack[sel]; resetTuner() end end,
                 })
                 sec:Dropdown({
-                    Title = "Goblin weapon",
-                    Desc = "Auto uses the weapon in your hand; choose one to equip it for goblins",
-                    Values = (function()
-                        local opts = {"Auto (weapon in hand)"}
-                        for _, n in ipairs(api.Events.Xmas.ListWeapons()) do opts[#opts + 1] = n end
-                        return opts
-                    end)(),
-                    Value = X.WeaponMode == "choose" and (X.SelectedWeapon or X.WeaponName) or "Auto (weapon in hand)",
-                    Callback = function(sel)
-                        if sel == "Auto (weapon in hand)" then
-                            api.Events.Xmas.SetWeaponMode("auto")
-                        elseif sel then
-                            api.Events.Xmas.SetWeaponMode("choose", sel)
-                        end
-                    end,
-                })
-                sec:Dropdown({
                     Title = "Cane twirl (V2/V3)",
                     Desc = "Off by default (fixes transform/twirl spam)",
                     Values = {"On", "Off"},
@@ -16233,14 +16191,14 @@ local function buildUi()
                     Step = 0.02,
                     Callback = function(v) X.SwingInterval = v; resetTuner() end,
                 })
-                
+
                 local elReach = sec:Slider({
                     Title = "Reach (radius mode)",
                     Value = {Min = 4, Max = 30, Default = X.Reach},
                     Step = 1,
                     Callback = function(v) X.Reach = v end,
                 })
-                
+
                 local elHits = sec:Slider({
                     Title = "Goblins per swing",
                     Desc = "Most useful ones are hit first",
@@ -16248,7 +16206,7 @@ local function buildUi()
                     Step = 5,
                     Callback = function(v) X.MaxHitsPerSwing = v end,
                 })
-                
+
                 livePara(sec, "Fight status", function()
                     local x = stats.xmas
                     return string.format("Path %s | interval %.2fs | Hit delay %.2fs | goblins alive %d | most in one swing %d. "
@@ -16305,7 +16263,7 @@ local function buildUi()
                             end
                         end,
                     })
-                    shopSync[#shopSync + 1] = {el = dd, module = module, items = items}   
+                    shopSync[#shopSync + 1] = {el = dd, module = module, items = items}
                     sec:Button({Title = "Tick all " .. plural, Callback = function()
                         module.SelectAll()
                         if dd and type(dd.Set) == "function" then pcall(function() dd:Set(names) end) end
@@ -16342,7 +16300,7 @@ local function buildUi()
 
             do
                 local tools = getTab("Tools")
-                task.spawn(function()   
+                task.spawn(function()
                     for _try = 1, 240 do
                         local placed = false
                         local roots3 = {}
@@ -16356,7 +16314,7 @@ local function buildUi()
                                     if c3:IsA("TextLabel") and c3.Text == "Tools" then
                                         local anc3 = c3.Parent
                                         while anc3 and not anc3:IsA("ScrollingFrame") do anc3 = anc3.Parent end
-                                        local sideParent3 = anc3 and anc3.Parent   
+                                        local sideParent3 = anc3 and anc3.Parent
                                         if sideParent3 and not sideParent3:FindFirstChild("KarinderyaVersionLabel", true) then
                                             local lbl3 = Instance.new("TextLabel")
                                             lbl3.Name = "KarinderyaVersionLabel"
@@ -16459,7 +16417,7 @@ local function buildUi()
                     end,
                 })
                 local winSec = tools:Section({Title = "Window", Opened = true})
-                
+
                 local winFrameCache = nil
                 local function windMainFrame()
                     if winFrameCache and winFrameCache.Parent then return winFrameCache end
@@ -16499,7 +16457,7 @@ local function buildUi()
                 local tuneSec = tools:Section({Title = "Tuning (applies immediately)", Opened = true})
                 local function tuneSlider(title, desc, get, set, minV, maxV, step)
                     local el = tuneSec:Slider({Title = title, Desc = desc, Value = {Min = minV, Max = maxV, Default = get()}, Step = step, Callback = function(v) set(v) end})
-                    
+
                 end
                 tuneSlider("Restock at (%)", "buy an ingredient when its stock is at or below this", function() return CONFIG.Grocery.BuyAtPercent end, function(v) CONFIG.Grocery.BuyAtPercent = v end, 5, 95, 5)
                 tuneSlider("Serve batch window (s)", "wait for dishes finishing within this time", function() return CONFIG.Kitchen.BatchWindow end, function(v) CONFIG.Kitchen.BatchWindow = v end, 0, 10, 0.5)
@@ -16517,16 +16475,16 @@ local function buildUi()
                     for _, ts in ipairs(toggleSync) do
                         local want = ts.spec.isOn() and true or false
                         if ts.spec.id == "simpleall" or ts.spec.id == "manualall" then
-                            toggleSync._lock = true 
+                            toggleSync._lock = true
                             if type(ts.el.Set) == "function" then pcall(function() ts.el:Set(want) end) end
                             toggleSync._lock = false
                             ts.last = want
                         elseif ts.last ~= want then
                             ts.last = want
-                            
+
                             if ts.spec.id ~= "all" and type(ts.el.Set) == "function" then
                                 if ts.spec.id == "simpleall" or ts.spec.id == "manualall" then
-                                    toggleSync._lock = true 
+                                    toggleSync._lock = true
                                     pcall(function() ts.el:Set(want) end)
                                     toggleSync._lock = false
                                 else
@@ -16534,7 +16492,7 @@ local function buildUi()
                                 end
                             end
                         end
-                        
+
                         if type(ts.el.SetDesc) == "function" then
                             local okD, txt = pcall(ts.spec.getText)
                             if okD and txt ~= ts.lastDesc then
@@ -16543,7 +16501,7 @@ local function buildUi()
                             end
                         end
                     end
-                    for _, ss in ipairs(shopSync) do   
+                    for _, ss in ipairs(shopSync) do
                         local want, parts = {}, {}
                         for _, item in ipairs(ss.items) do
                             if ss.module.IsItem(item.Key) then
@@ -16557,7 +16515,7 @@ local function buildUi()
                             if type(ss.el.Set) == "function" then pcall(function() ss.el:Set(want) end) end
                         end
                     end
-                    for _, ss in ipairs(sliderSync) do   
+                    for _, ss in ipairs(sliderSync) do
                         local want = ss.get()
                         if ss.last ~= want then
                             ss.last = want
@@ -16571,7 +16529,7 @@ local function buildUi()
                             if type(rs.el.Set) == "function" then pcall(function() rs.el:Set(want) end) end
                         end
                     end
-                    task.wait(0.75) 
+                    task.wait(0.75)
                 end
             end)
             print("[KarinderyaWorkers] UI: WindUI loaded (full parity build)")
@@ -16580,9 +16538,9 @@ local function buildUi()
             for _, conn in ipairs(uiConnections) do pcall(function() conn:Disconnect() end) end
             uiConnections = {}
             if uiGui then pcall(function() uiGui:Destroy() end); uiGui = nil end
-            
+
             do
-                
+
                 local floatParent = LocalPlayer:FindFirstChildOfClass("PlayerGui")
                 if not floatParent then
                     local okP, huiParent = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
@@ -16646,7 +16604,7 @@ local function buildUi()
                     if not mf then return false end
                     if sg and not sg.Enabled then return false end
                     if mf.Visible then return true end
-                    if pf and pf.Visible then return true end   
+                    if pf and pf.Visible then return true end
                     return false
                 end
                 local function restoreWind()
@@ -16659,7 +16617,7 @@ local function buildUi()
                     if pf then pf.Visible = false end
                 end
                 table.insert(uiConnections, fbtn.MouseButton1Click:Connect(restoreWind))
-                
+
                 local fDrag, fDragInput, fStart, fOriginX, fOriginY = false, nil, nil, 0, 0
                 local function fView()
                     local view = fgui.AbsoluteSize
@@ -16707,7 +16665,7 @@ local function buildUi()
         end
         if windWindow then pcall(function() windWindow:Destroy() end); windWindow = nil end
         if floatGui then pcall(function() floatGui:Destroy() end); floatGui = nil end
-        if uiGui then uiGui.Enabled = U.StartVisible end   
+        if uiGui then uiGui.Enabled = U.StartVisible end
         log("UI: WindUI failed (" .. tostring(windErr) .. "), falling back to built-in UI")
     end
 
@@ -16723,19 +16681,6 @@ local function buildUi()
             X.Method = value
             api.Events.Xmas.ResetTuner()
         end)
-        makeDropdown(events, "Goblin weapon", function()
-            local opts = {"Auto (weapon in hand)"}
-            for _, n in ipairs(api.Events.Xmas.ListWeapons()) do opts[#opts + 1] = n end
-            return opts
-        end, function()
-            return X.WeaponMode == "choose" and (X.SelectedWeapon or X.WeaponName) or "Auto (weapon in hand)"
-        end, function(value)
-            if value == "Auto (weapon in hand)" then
-                api.Events.Xmas.SetWeaponMode("auto")
-            else
-                api.Events.Xmas.SetWeaponMode("choose", tostring(value))
-            end
-        end, "no weapons owned")
         makeSegmented(events, "Cane twirl", {
             {value = true, text = "On"},
             {value = false, text = "Off"},
@@ -16833,7 +16778,7 @@ local function buildUi()
                         addUniqueName(list, seen, key)
                         addUniqueName(list, seen, entryName(entry))
                     elseif not looksLikeConfigField(key) and (entry == true or type(entry) == "number" or type(entry) == "string") then
-                        
+
                         addUniqueName(list, seen, key)
                     end
                 elseif type(entry) == "table" then
@@ -16881,9 +16826,9 @@ local function buildUi()
                 end
             end
             for role in pairs(CONFIG.Reroll.Roles) do
-                addUniqueName(list, seen, role) 
+                addUniqueName(list, seen, role)
             end
-            
+
             local roleRank = {}
             if type(WorkerConfig.RoleOrder) == "table" then
                 for index, role in ipairs(WorkerConfig.RoleOrder) do
@@ -16944,7 +16889,7 @@ local function buildUi()
             for rarity in pairs(stats.reroll.seenRarities) do
                 addUniqueName(list, seen, rarity)
             end
-            
+
             for index = #list, 1, -1 do
                 if not isRollable(list[index]) then
                     table.remove(list, index)
@@ -16956,7 +16901,7 @@ local function buildUi()
                 end
             end
             if not isRollable(CONFIG.Reroll.Rarity) then
-                CONFIG.Reroll.Rarity = "Mythical" 
+                CONFIG.Reroll.Rarity = "Mythical"
             end
             addUniqueName(list, seen, CONFIG.Reroll.Rarity)
             local function rank(name)
@@ -16982,7 +16927,7 @@ local function buildUi()
         makeRow(workersPage, FEATURES.reroll)
         makeDropdown(workersPage, "Rarity to roll and hire", function()
             task.spawn(function()
-                pcall(fetchPool) 
+                pcall(fetchPool)
             end)
             return rarityOptions()
         end, function()
@@ -17085,7 +17030,7 @@ local function buildUi()
             end
             rolePainters = {}
             roleNames = roleOptions()
-            
+
             for _, role in ipairs(roleNames) do
                 local wanted = string.lower(role)
                 for key in pairs(CONFIG.Reroll.Roles) do
@@ -17157,7 +17102,7 @@ local function buildUi()
             end
         end)
         roleAction("Refresh roles", 3, function()
-            pcall(fetchPool) 
+            pcall(fetchPool)
             rebuildRoleRows()
         end)
 
@@ -17175,7 +17120,7 @@ local function buildUi()
     end
 
     local home = pages.Home
-    
+
     makeSection(home, "Live status")
     makeNote(home, function()
         local lp = LocalPlayer
@@ -17200,18 +17145,18 @@ local function buildUi()
         isOn = function() return runningCount() > 0 end,
         setOn = function(on)
             if on then
-                CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false 
+                CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                 for _, id in ipairs(FEATURE_ORDER) do
-                    if id ~= "reroll" and id ~= "santaonly" then 
+                    if id ~= "reroll" and id ~= "santaonly" then
                         pcall(FEATURES[id].setOn, true)
                     end
                 end
-                local Q = CONFIG.AutoQuest 
+                local Q = CONFIG.AutoQuest
                 Q.ClaimQuests = true; Q.ClaimChests = true; Q.DoQuests = true; Q.CollectTrash = true; Q.UseGrocery = true
                 pcall(api.AutoQuest.Start)
             else
-                CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false 
-                local Qoff = CONFIG.AutoQuest 
+                CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
+                local Qoff = CONFIG.AutoQuest
                 Qoff.ClaimQuests = false; Qoff.ClaimChests = false; Qoff.DoQuests = false; Qoff.CollectTrash = false; Qoff.UseGrocery = false
                 api.StopAll()
             end
@@ -17536,14 +17481,14 @@ local function buildUi()
         end)
     end)
 
-    local questsPage = pages.Quests 
+    local questsPage = pages.Quests
     makeSection(questsPage, "Options")
     local function questOption(id, title, field, hint)
         makeRow(questsPage, {
             id = id,
             title = title,
             isOn = function() return CONFIG.AutoQuest[field] == true end,
-            setOn = function(on) 
+            setOn = function(on)
                 CONFIG.AutoQuest[field] = on and true or false
                 local Q = CONFIG.AutoQuest
                 if Q.ClaimQuests or Q.ClaimChests or Q.DoQuests or Q.CollectTrash or Q.UseGrocery then
@@ -17616,7 +17561,7 @@ local function buildUi()
             end)
         end
         local chosenTableC, chosenChairC = "", ""
-        local function layoutDropdownC(title, cat, getChosen, setChosen) 
+        local function layoutDropdownC(title, cat, getChosen, setChosen)
             local byDisplay = {}
             makeDropdown(layoutPage, title, function()
                 local entries = api.Layout.Catalog(cat)
@@ -17785,7 +17730,7 @@ local function buildUi()
         for pageName, page in pairs(pages) do
             local kids = {}
             for _, c in ipairs(page:GetChildren()) do
-                if c:IsA("GuiObject") then kids[#kids + 1] = c end   
+                if c:IsA("GuiObject") then kids[#kids + 1] = c end
             end
             table.sort(kids, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
             local groups = {list = {}, preRows = {}}
@@ -17828,7 +17773,7 @@ local function buildUi()
                     pcall(refresh)
                 end
             end
-            task.wait(0.4) 
+            task.wait(0.4)
         end
     end)
 end
@@ -17880,8 +17825,8 @@ task.spawn(function()
     if isStale() then
         return
     end
-    log("Entry verified: in game - starting features (AutoStart=" .. tostring(CONFIG.AutoStart) .. ")") 
-    
+    log("Entry verified: in game - starting features (AutoStart=" .. tostring(CONFIG.AutoStart) .. ")")
+
     if CONFIG.AntiAFK.Enabled ~= false then
         api.AntiAFK.Start()
     end
@@ -17952,8 +17897,8 @@ task.spawn(function()
     if CONFIG.Events.Xmas.Enabled then
         api.Events.Xmas.Start()
     end
-    
-    end 
-end) 
+
+    end
+end)
 
 return api
