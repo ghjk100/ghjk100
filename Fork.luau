@@ -1,7 +1,7 @@
 -- Lightning Fork (client-side only), derived from Weapon Preview v6.42 (Karinderya, place 116497287371701).
 -- Each run clones the fork from ReplicatedStorage.Models.Weapons into your backpack (and again after a respawn). It is not equipped for you; there is no menu.
 -- The fork keeps its inspect/transform, colour cycle, throw thunder, T travel and triple-jump flight (G toggles), synced to other script users. The server never gets this tool.
--- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated).
+-- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated). Hitting a runaway NPC (IsRunaway in ClientNPCs, same box the game uses) with the bat plays rbxassetid://122606974402688 at the NPC and flings it far with a ragdoll tumble -- every script user sees and hears it (each client replays it itself), see the "runaway fling" block at the bat swing code; knobs on BatSwing.Fling*.
 -- Re-running destroys the previous copy first. getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
 local env = getgenv()
 if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
@@ -6688,6 +6688,20 @@ local BatSwing = {
 	InnerResolved = false,
 	LastSwingAt = 0, -- os.clock() of the last local swing (future local FX/SFX hook)
 	LastRemoteSwing = setmetatable({}, { __mode = "k" }), -- Player -> os.clock() (future script-users-only FX/SFX hook)
+	-- runaway fling (local, script users only): a bat Hit-marker box hit on an IsRunaway ClientNPCs model (the game's own check in MeleeWeapon.onSwingHit)
+	FlingEnabled = true,
+	FlingHitSoundId = "rbxassetid://122606974402688", -- bonk on connect (0.47s, measured live)
+	FlingHitSoundVolume = 1,
+	FlingMuteStockHit = true, -- stop the bat's stock Hit sound (MeleeWeapon.playHitFeedback) on a runaway connect, so only the bonk above plays; worker/boss hits keep it
+	FlingSpeed = 95, -- horizontal launch speed, studs/s (far + silly; airtime ~1s at FlingGravity -> ~90 studs)
+	FlingUp = 54, -- vertical launch speed, studs/s
+	FlingGravity = 118, -- ballistic gravity while flung, studs/s^2 (below Workspace.Gravity 196.2 for a floatier, farther arc)
+	FlingSpin = 540, -- tumble, degrees/s about the side axis at launch
+	FlingMaxTime = 1.8, -- airborne cap before settling in place (no ground found)
+	FlingSettleTime = 0.5, -- lying-still hold after landing/bounce, before returning
+	FlingReturnTime = 0.5, -- blend back onto the server route after settling (original model only)
+	FlingGhostOnDestroy = true, -- if the server despawns the runaway mid-flight (caught), a local ghost clone finishes the arc and fades
+	FlingStats = { hits = 0, ghosts = 0, returns = 0 },
 }
 flight.BatSwing = BatSwing -- also reachable as getgenv().WeaponPreview.Flight.BatSwing
 local batTracks = setmetatable({}, { __mode = "k" }) -- Animator -> { track, token, watched }
@@ -6735,7 +6749,9 @@ local function restoreBatGrips()
 	end
 end
 local batGoldRecords = setmetatable({}, { __mode = "k" }) -- Tool -> { parts={overlay clones}, emitter, light, phase, nextGlint } (local clones only, never replicated)
+local stopAllFlings -- assigned by the runaway-fling block below (after BatSwing.StopAll in file order); StopAll calls it when present
 function BatSwing.StopAll()
+	if stopAllFlings then pcall(stopAllFlings) end
 	restoreBatGrips()
 	for tool, rec in pairs(batGoldRecords) do
 		batGoldRecords[tool] = nil
@@ -7012,6 +7028,404 @@ local function playBatSwing(animator)
 	applyBatGrip(r.char, "Swing")
 	return true
 end
+-- ===== Top1Bat runaway hit: bonk sound + far fling + ragdoll tumble (script users only) =====
+-- Trigger: the stock swing track's "Hit" marker (kept firing at weight 0.001, see above), with the game's own
+-- hit test replicated from MeleeWeapon.onSwingHit: box 8x6x10 at HRP*CFrame.new(0,0,-4) over workspace.ClientNPCs,
+-- Model with IsRunaway == true (set by NPCClientController.beginRunaway). Only a real (or WP_BatGive clone) Top1Bat swing counts.
+-- Why kinematic: a runaway is a client clone whose HumanoidRootPart beginRunaway Anchored, and NPCClientController's
+-- Heartbeat PivotToRoots it onto the server route (NPCRoute.Sample) EVERY frame -- a physics impulse would be snapped
+-- straight back. So the fling integrates its own ballistic arc and, in a BindToRenderStep (after that Heartbeat pivot,
+-- before the frame draws), PivotToRoots the model onto the fling pose instead (same formula as NPCRoute.PivotToRoot).
+-- Ragdoll read: all animator weights are held at 0 during the flight (their run/sit tracks restored on return), skinned
+-- limb Bones get a flailing pose, R15 AnimationConstraints are released so the ball-socket limbs flop, and the whole
+-- model tumbles. Landing is a ground raycast (one small bounce), then a lying settle, then a smooth blend back onto
+-- wherever the route pivot put it this frame. If the server despawns the model mid-flight (caught), a ghost clone made
+-- at launch finishes the same arc and fades out -- the far flight is never cut short. A ghost whose original despawns after
+-- landing fades immediately (no visible corpse lingering at the landing spot), and ghost billboards/decals are stripped.
+-- The stock bat Hit sound is stopped on a runaway connect (same marker, right after the game's handler plays it). Nothing replicates; other script users replay it (see BatSwing.RemoteSwing).
+local batFlingActive = {} -- original Model -> rec (rec.subject switches to the ghost clone if the original is destroyed)
+BatSwing.FlingActive = batFlingActive -- live introspection/debug: Model -> rec (pos/vel/phase/cf while a fling runs)
+do -- sweep Workspace-rooted leftovers from a previous copy that died mid-fling (its StopAll normally gets these first)
+	for _, d in ipairs(Workspace:GetChildren()) do
+		if d.Name == "WP_BatFlingGhost" or d.Name == "WP_BatHitSndHost" then d:Destroy() end
+	end
+end
+local batMarkerHooked = setmetatable({}, { __mode = "k" }) -- stock swing AnimationTrack -> true (Hit marker hooked once per track)
+local batHitSndTemplate -- lazy Sound template (SoundService), cloned per hit like WP_BatSwingSfx below
+local batFlingBound = false
+local BAT_FLING_BIND = "WP_BatRunawayFling"
+local batR15LimbNames = { Head = true, RightUpperArm = true, RightLowerArm = true, RightHand = true, LeftUpperArm = true, LeftLowerArm = true, LeftHand = true, RightUpperLeg = true, RightLowerLeg = true, RightFoot = true, LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true }
+local batBoneFlailNames = { Head = 0.35, RightUpperArm = 0.55, LeftUpperArm = 0.55, RightLowerArm = 0.85, LeftLowerArm = 0.85, RightHand = 0.7, LeftHand = 0.7, RightUpperLeg = 0.5, LeftUpperLeg = 0.5, RightLowerLeg = 0.8, LeftLowerLeg = 0.8, RightFoot = 0.6, LeftFoot = 0.6 }
+local function batFlingSubjectHRP(rec)
+	local m = rec.subject
+	return m and (m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart) or nil
+end
+local function batPivotToRoot(model, rootCF) -- NPCRoute.PivotToRoot replicated (require would also work; inline keeps load order simple)
+	local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	if not hrp then return end
+	pcall(function() model:PivotTo(rootCF * (hrp.CFrame:ToObjectSpace(model:GetPivot()))) end)
+end
+local function batFlingRestoreTracks(rec)
+	if rec.tracksRestored then return end
+	rec.tracksRestored = true
+	for _, e in ipairs(rec.tracks or {}) do
+		if e.tr then pcall(function() e.tr:AdjustWeight(e.w, 0) end) end
+	end
+end
+local function batFlingCleanup(rec, restore)
+	if batFlingActive[rec.model] == rec then batFlingActive[rec.model] = nil end
+	if rec.destroyConn then pcall(function() rec.destroyConn:Disconnect() end) rec.destroyConn = nil end
+	if restore then batFlingRestoreTracks(rec) end
+	for part, canCollide in pairs(rec.collideOrig or {}) do
+		if part.Parent then pcall(function() part.CanCollide = canCollide end) end
+	end
+	for constraint, enabled in pairs(rec.constraintOrig or {}) do
+		if constraint.Parent then pcall(function() constraint.Enabled = enabled end) end
+	end
+	for bone, cf in pairs(rec.boneBase or {}) do
+		if bone.Parent then pcall(function() bone.Transform = cf end) end
+	end
+	if rec.anchoredOrig ~= nil and rec.hrpsubject and rec.hrpsubject.Parent then
+		pcall(function() rec.hrpsubject.Anchored = rec.anchoredOrig end) -- hand physics ownership back (runaways were anchored all along)
+	end
+	if rec.ghost then pcall(function() rec.ghost:Destroy() end) end -- also destroys a never-parented snapshot clone
+	rec.ghost = nil
+	if rec.isGhost and rec.subject then pcall(function() rec.subject:Destroy() end) rec.subject = nil end -- the swapped-in ghost itself (fade end / StopAll)
+	if rec.host and rec.host.Parent then rec.host:Destroy() end
+	rec.host = nil
+	if not next(batFlingActive) and batFlingBound then
+		batFlingBound = false
+		pcall(function() RunService:UnbindFromRenderStep(BAT_FLING_BIND) end)
+	end
+end
+stopAllFlings = function()
+	local recs = {} -- snapshot first: cleanup deletes from batFlingActive, which must not disturb the traversal
+	for _, rec in pairs(batFlingActive) do recs[#recs + 1] = rec end
+	for _, rec in ipairs(recs) do batFlingCleanup(rec, true) end
+	table.clear(batFlingActive)
+	if batFlingBound then
+		batFlingBound = false
+		pcall(function() RunService:UnbindFromRenderStep(BAT_FLING_BIND) end)
+	end
+end
+local function batHitSndPlayOn(host, pitch, volScale)
+	if not host then return end
+	if not batHitSndTemplate then
+		local okT, tpl = pcall(function()
+			local t = Instance.new("Sound")
+			t.Name = "WP_BatHitSfx"
+			t.SoundId = BatSwing.FlingHitSoundId or "rbxassetid://122606974402688"
+			t.RollOffMode = Enum.RollOffMode.Inverse
+			t.RollOffMinDistance = 8
+			t.RollOffMaxDistance = 160
+			t.Parent = game:GetService("SoundService")
+			return t
+		end)
+		batHitSndTemplate = okT and tpl or nil
+	end
+	if not batHitSndTemplate then return end
+	local s = batHitSndTemplate:Clone()
+	s.Volume = (tonumber(BatSwing.FlingHitSoundVolume) or 1) * (volScale or 1)
+	s.PlaybackSpeed = pitch or 1
+	s.Parent = host
+	s:Play()
+	Debris:AddItem(s, 2)
+end
+local function batFlingCollectRagdoll(rec, model)
+	rec.tracks, rec.tracksRestored = {}, false
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if animator then
+		rec.animator = animator
+		for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+			local okW, w = pcall(function() return tr.Weight end)
+			rec.tracks[#rec.tracks + 1] = { tr = tr, w = okW and type(w) == "number" and w or 1 }
+		end
+	end
+	rec.constraintOrig, rec.collideOrig, rec.boneBase, rec.bones = {}, {}, {}, {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("AnimationConstraint") then
+			rec.constraintOrig[d] = d.Enabled
+			pcall(function() d.Enabled = false end) -- release the ball sockets: limbs flop under the tumble
+		elseif d:IsA("Bone") then
+			rec.boneBase[d] = d.Transform
+			local amp = batBoneFlailNames[d.Name]
+			if amp then rec.bones[#rec.bones + 1] = { bone = d, base = d.Transform, amp = amp, phase = math.random() * 6.283 } end
+		elseif d:IsA("BasePart") and batR15LimbNames[d.Name] and not d.CanCollide then
+			rec.collideOrig[d] = false
+			pcall(function() d.CanCollide = true end) -- limbs are collision-off on NPC templates (removeCollisions); on for the landing thud
+		end
+	end
+end
+local batFlingStep -- forward (defined below; bound by name at launch)
+local function batFlingEnsureBound()
+	if batFlingBound then return end
+	pcall(function()
+		RunService:BindToRenderStep(BAT_FLING_BIND, Enum.RenderPriority.Last.Value, function(dt) batFlingStep(dt) end)
+		batFlingBound = true
+	end)
+end
+batFlingStep = function(dt)
+	if destroyed then return end
+	dt = math.min(tonumber(dt) or 0.016, 0.05)
+	local keys = {} -- snapshot: cleanup inside the loop deletes from batFlingActive
+	for model in pairs(batFlingActive) do keys[#keys + 1] = model end
+	for _, model in ipairs(keys) do
+		local rec = batFlingActive[model]
+		if rec then
+			local subject = rec.subject
+			if not subject or not subject.Parent then
+				if rec.ghost then -- original despawned mid-flight: the ghost clone takes over seamlessly
+					rec.subject, rec.ghost = rec.ghost, nil
+					rec.isGhost = true
+					rec.subject.Parent = Workspace
+					pcall(function() rec.subject.Name = "WP_BatFlingGhost" end)
+					BatSwing.FlingStats.ghosts += 1
+					local gh = rec.subject:FindFirstChild("HumanoidRootPart") or rec.subject.PrimaryPart
+					rec.hrpsubject, rec.anchoredOrig = gh, true
+					rec.tracks, rec.bones, rec.boneBase, rec.constraintOrig, rec.collideOrig = {}, {}, {}, {}, {}
+					if gh then
+						for _, d in ipairs(rec.subject:GetDescendants()) do
+							if d:IsA("Bone") then
+								local amp = batBoneFlailNames[d.Name]
+								if amp then rec.bones[#rec.bones + 1] = { bone = d, base = d.Transform, amp = amp, phase = math.random() * 6.283 } end
+							end
+						end
+					end
+					subject = rec.subject
+					if rec.phase == "settle" or rec.phase == "return" then
+						rec.phase, rec.tPhase = "fade", 0 -- already landed when the catch landed: vanish now, no lingering body at the landing spot
+					end
+				else
+					batFlingCleanup(rec, false)
+					subject = nil
+				end
+			end
+			if subject and subject.Parent then
+				local hrp = batFlingSubjectHRP(rec)
+				local routeCF = hrp and hrp.CFrame or nil -- the controller's Heartbeat pivot this frame (our blend-back target; render step runs after Heartbeat)
+				rec.t += dt
+				if rec.phase == "fly" then
+					rec.vel = Vector3.new(rec.vel.X, rec.vel.Y - (BatSwing.FlingGravity or 118) * dt, rec.vel.Z)
+					rec.pos = rec.pos + rec.vel * dt
+					rec.angle += rec.spin * dt
+					local params = RaycastParams.new()
+					params.FilterType = Enum.RaycastFilterType.Exclude
+					local ignore = { lp.Character }
+					local npcFolder = Workspace:FindFirstChild("ClientNPCs")
+					if npcFolder then ignore[#ignore + 1] = npcFolder end
+					if rec.host then ignore[#ignore + 1] = rec.host end
+					if rec.ghost then ignore[#ignore + 1] = rec.ghost end
+					if rec.isGhost then ignore[#ignore + 1] = rec.subject end
+					params.FilterDescendantsInstances = ignore
+					params.RespectCanCollide = true
+					local flatVel = Vector3.new(rec.vel.X, 0, rec.vel.Z)
+					if flatVel.Magnitude > 0.01 then -- wall check: bounce off big structural parts only (furniture within arm's reach must not eat the launch)
+						local wall = Workspace:Raycast(rec.pos, flatVel.Unit * 2, params)
+						local bigWall = false
+						if wall and wall.Instance then
+							local okB, isBig = pcall(function()
+								local p = wall.Instance
+								return p:IsA("BasePart") and (p.Size.X > 6 or p.Size.Y > 6 or p.Size.Z > 6)
+							end)
+							bigWall = okB and isBig or false
+						end
+						if wall and bigWall and wall.Normal.Y < 0.4 and (wall.Position - rec.pos).Magnitude < 1.6 then
+							rec.pos = Vector3.new(wall.Position.X, rec.pos.Y, wall.Position.Z) - flatVel.Unit * 1.5
+							local vn = flatVel.Unit:Dot(wall.Normal)
+							local refl = flatVel - wall.Normal * (2 * vn)
+							rec.vel = Vector3.new(refl.X * 0.35, rec.vel.Y, refl.Z * 0.35)
+							rec.spin *= 0.5
+						end
+					end
+					local ground = Workspace:Raycast(rec.pos + Vector3.new(0, 4, 0), Vector3.new(0, -60, 0), params)
+					if ground and rec.vel.Y <= 0 and ground.Position.Y < rec.pos.Y and rec.pos.Y - rec.landH <= ground.Position.Y + 0.02 then -- descending only: never "land" on a tabletop while rising past it
+						if rec.vel.Y < -28 and rec.bounces < 1 then -- one satisfying bounce
+							rec.bounces += 1
+							rec.pos = Vector3.new(rec.pos.X, ground.Position.Y + rec.landH, rec.pos.Z)
+							rec.vel = Vector3.new(rec.vel.X * 0.5, -rec.vel.Y * 0.32, rec.vel.Z * 0.5)
+							rec.spin *= 0.45
+							if rec.host then batHitSndPlayOn(rec.host, 0.62, 0.55) end
+						else
+							rec.pos = Vector3.new(rec.pos.X, ground.Position.Y + rec.landH, rec.pos.Z)
+							rec.vel = Vector3.zero
+							rec.phase, rec.tPhase = "settle", 0
+						end
+					elseif rec.t >= (BatSwing.FlingMaxTime or 1.8) then
+						rec.vel = Vector3.zero
+						rec.phase, rec.tPhase = "settle", 0
+					end
+					rec.cf = CFrame.new(rec.pos) * CFrame.fromAxisAngle(rec.axis, rec.angle) * rec.baseRot
+				elseif rec.phase == "settle" then
+					rec.tPhase += dt
+					local lying = CFrame.new(rec.pos) * CFrame.lookAt(Vector3.zero, rec.dir).Rotation * CFrame.Angles(-math.pi / 2, 0, 0)
+					rec.cf = rec.cf:Lerp(lying, 1 - math.exp(-7 * dt))
+					local settleDur = rec.isGhost and math.min(BatSwing.FlingSettleTime or 0.5, 0.15) or (BatSwing.FlingSettleTime or 0.5)
+					if rec.tPhase >= settleDur then
+						if rec.isGhost then
+							rec.phase, rec.tPhase = "fade", 0
+						else
+							rec.phase, rec.tPhase = "return", 0
+							rec.fromCF = rec.cf
+							batFlingRestoreTracks(rec) -- run animation resumes for the swoop back
+						end
+					end
+				elseif rec.phase == "return" then
+					rec.tPhase += dt
+					local a = math.clamp(rec.tPhase / math.max(BatSwing.FlingReturnTime or 0.5, 0.01), 0, 1)
+					a = a * a * (3 - 2 * a)
+					if routeCF then rec.cf = rec.fromCF:Lerp(routeCF, a) end
+					if a >= 1 then
+						BatSwing.FlingStats.returns += 1
+						batFlingCleanup(rec, true)
+						subject = nil
+					end
+				elseif rec.phase == "fade" then
+					rec.tPhase += dt
+					local a = math.clamp(rec.tPhase / 0.35, 0, 1)
+					for _, e in ipairs(rec.ghostFade or {}) do
+						if e.part.Parent then pcall(function() e.part.Transparency = math.min(1, e.t0 + (1 - e.t0) * a) end) end
+					end
+					if a >= 1 then batFlingCleanup(rec, false) subject = nil end
+				end
+				if subject and subject.Parent and batFlingActive[model] == rec then
+					batPivotToRoot(subject, rec.cf)
+					if rec.host and hrp then pcall(function() rec.host.CFrame = hrp.CFrame end) end
+					-- ragdoll visuals: hold every animator track at weight 0 (fly/settle) and flail skinned bones
+					if not rec.tracksRestored and rec.animator and rec.animator.Parent then
+						for _, tr in ipairs(rec.animator:GetPlayingAnimationTracks()) do
+							pcall(function() tr:AdjustWeight(0, 0) end)
+						end
+					end
+					local flailAmp = rec.phase == "fly" and 1 or math.exp(-3 * (rec.tPhase or 0))
+					if flailAmp > 0.02 then
+						for _, b in ipairs(rec.bones or {}) do
+							if b.bone.Parent then
+								local s = math.sin(rec.t * 13 + b.phase) * b.amp * flailAmp
+								local c = math.cos(rec.t * 11 + b.phase * 1.7) * b.amp * 0.7 * flailAmp
+								pcall(function() b.bone.Transform = b.base * CFrame.Angles(s, c, s * 0.6) end)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+local function batFlingLaunch(model, dirFlat)
+	if not BatSwing.FlingEnabled or destroyed then return false end
+	if not (model and model:IsA("Model") and model.Parent) then return false end
+	local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	if not hrp or not hrp:IsA("BasePart") then return false end
+	local ch = lp.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	local dir = Vector3.zero
+	if typeof(dirFlat) == "Vector3" then dir = Vector3.new(dirFlat.X, 0, dirFlat.Z) end
+	if dir.Magnitude < 0.01 and root then dir = hrp.Position - root.Position dir = Vector3.new(dir.X, 0, dir.Z) end
+	if dir.Magnitude < 0.01 and root then dir = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z) end
+	if dir.Magnitude < 0.01 then dir = Vector3.new(0, 0, -1) end
+	dir = dir.Unit
+	if batFlingActive[model] then batFlingCleanup(batFlingActive[model], true) end -- re-hit mid-fling: relaunch from the current pose
+	local baseCF = hrp.CFrame
+	local side = Vector3.new(-dir.Z, 0, dir.X)
+	local jitter = (math.random() - 0.5) * 8
+	local speedScale = 0.92 + math.random() * 0.16
+	local vel = dir * ((BatSwing.FlingSpeed or 95) * speedScale) + side * jitter + Vector3.new(0, BatSwing.FlingUp or 54, 0)
+	local landH = 2.2
+	do
+		local okR, route = pcall(function() return require(RS.Modules.NPCRoute) end)
+		if okR and route and route.GetRootGroundOffset then
+			local okO, off = pcall(route.GetRootGroundOffset, model)
+			if okO and type(off) == "number" and off > 0 then landH = math.max(1.2, off * 0.75) end
+		end
+	end
+	local rec = {
+		model = model, subject = model, isGhost = false,
+		pos = baseCF.Position, vel = vel, cf = baseCF, baseRot = baseCF.Rotation,
+		dir = dir, axis = side, angle = 0, spin = math.rad(BatSwing.FlingSpin or 540) * (0.85 + math.random() * 0.3),
+		landH = landH, phase = "fly", t = 0, tPhase = 0, bounces = 0,
+	}
+	rec.anchoredOrig = hrp.Anchored
+	rec.hrpsubject = hrp
+	pcall(function() hrp.Anchored = true end) -- kinematic subject: Humanoid physics must not pull it off the arc between pivots
+	batFlingCollectRagdoll(rec, model)
+	if BatSwing.FlingGhostOnDestroy then -- snapshot now, while the model still exists (swap-in point is its Destroying)
+		local okC, ghost = pcall(function() return model:Clone() end)
+		if okC and ghost then
+			rec.ghost = ghost
+			rec.ghostFade = {}
+			for _, d in ipairs(ghost:GetDescendants()) do
+				if d:IsA("LuaSourceContainer") then d:Destroy()
+				elseif d:IsA("BasePart") then
+					rec.ghostFade[#rec.ghostFade + 1] = { part = d, t0 = d.Transparency }
+					d.Anchored = true
+				elseif d:IsA("BillboardGui") then
+					d.Enabled = false -- a fading part's billboard (name/emoji) would hover on after the body goes
+				elseif d:IsA("Decal") or d:IsA("Texture") then
+					d.Transparency = 1 -- decals/textures render even on a Transparency-1 part (floating face)
+				end
+			end
+		end
+	end
+	do -- bonk sound host: follows the subject through the flight (and survives a model despawn)
+		local host = Instance.new("Part")
+		host.Name = "WP_BatHitSndHost"
+		host.Shape = Enum.PartType.Ball
+		host.Size = Vector3.new(0.2, 0.2, 0.2)
+		host.CFrame = baseCF
+		host.Anchored, host.CanCollide, host.CanTouch, host.CanQuery, host.Massless = true, false, false, false, true
+		host.Transparency = 1
+		host.Parent = Workspace
+		rec.host = host
+		Debris:AddItem(host, 4)
+		batHitSndPlayOn(host, 0.95 + math.random() * 0.13, 1)
+	end
+	rec.destroyConn = connect(model.Destroying, function() end) -- marker only: the step's Parent check swaps in the ghost next frame (one pivot writer per frame)
+	batFlingActive[model] = rec
+	batFlingEnsureBound()
+	BatSwing.FlingStats.hits += 1
+	return true
+end
+BatSwing.FlingModel = batFlingLaunch -- manual/test hook: BatSwing.FlingModel(clientNPCModel [, dirFlat])
+local function batStopStockHitSound(ch)
+	if not BatSwing.FlingMuteStockHit then return end
+	local tool = ch and ch:FindFirstChild(BatSwing.ToolName)
+	local handle = tool and tool:FindFirstChild("Handle")
+	local s = handle and handle:FindFirstChild("Hit") -- the sound MeleeWeapon.playHitFeedback plays on any connect
+	if s and s:IsA("Sound") then
+		pcall(function() s:Stop() end)
+		task.defer(function() if s.Parent then pcall(function() s:Stop() end) end end) -- in case the game's handler ordering flipped and it plays right after us
+	end
+end
+local function onBatHitMarker(ch)
+	if destroyed or not BatSwing.FlingEnabled then return end
+	local tool = ch and ch:FindFirstChild(BatSwing.ToolName)
+	if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end -- real Top1Bat (WP_BatGive clone has no preview attr: also fires, locally only)
+	local root = ch:FindFirstChild("HumanoidRootPart")
+	local folder = Workspace:FindFirstChild("ClientNPCs")
+	if not (root and folder) then return end
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { folder }
+	local seen = {}
+	local launchedAny = false
+	for _, part in ipairs(Workspace:GetPartBoundsInBox(root.CFrame * CFrame.new(0, 0, -4), Vector3.new(8, 6, 10), params)) do
+		local m = part:FindFirstAncestorOfClass("Model")
+		if m and m.Parent == folder and not seen[m] and m:GetAttribute("IsRunaway") == true then
+			seen[m] = true
+			local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+			if batFlingLaunch(m, hrp and (hrp.Position - root.Position) or nil) then launchedAny = true end
+		end
+	end
+	if launchedAny then batStopStockHitSound(ch) end -- only the stock bonk on a runaway connect; boss/worker hits keep theirs
+end
+local function hookBatHitMarker(track, ch)
+	if not track or batMarkerHooked[track] then return end
+	batMarkerHooked[track] = true
+	local okS, sig = pcall(function() return track:GetMarkerReachedSignal("Hit") end)
+	if okS and sig then connect(sig, function() onBatHitMarker(ch) end) end
+end
+
 -- local: the game's own stock swing track starting IS the swing trigger, so this stays 1:1 with
 -- MeleeWeapon's RunawaySwing + 0.5s cooldown (a Tool.Activated hook would also fire during cooldown).
 local function onBatAnimPlayed(animator, ch)
@@ -7023,6 +7437,7 @@ local function onBatAnimPlayed(animator, ch)
 		if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end -- real Top1Bat only
 		if playBatSwing(animator) then -- only hide the stock pose once the bat track is actually playing
 			pcall(function() track:AdjustWeight(0.001, 0) end) -- hide the stock pose, keep its Hit marker (verified live: marker still fires)
+			hookBatHitMarker(track, ch) -- runaway bonk/fling at the same Hit moment the game fires HitRunawayEvent
 		end
 	end
 end
@@ -7334,6 +7749,77 @@ connect(RunService.Heartbeat, function(dt)
 		end
 	end
 end)
+-- ===== runaway fling as seen by the other script users =====
+-- Nothing is sent: runaways are the same ClientNPCs models (Name = NpcId) on every client, and a script user's
+-- bat-swing track replicates, so each viewer runs the fling (bonk + ragdoll) itself. A catch confirmed by the game
+-- (IsRunaway turning false right after the swing) covers the case where replication lag makes the box miss here.
+do
+	local runService = game:GetService("RunService")
+	local HIT_AT = 0.233 -- "Hit" marker time in the stock swing 76610074501575 (read from its KeyframeSequence)
+	local CATCH_UNTIL = HIT_AT + 0.6 -- wait this long for the server's catch (uncalibrated)
+	local flungAt = setmetatable({}, { __mode = "k" })
+	local swingAt = setmetatable({}, { __mode = "k" })
+	BatSwing.RemoteFlingStats = { swings = 0, launches = 0, caught = 0 }
+
+	local function runawaysIn(folder, cf, size)
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { folder }
+		local found = {}
+		for _, part in ipairs(workspace:GetPartBoundsInBox(cf, size, params)) do
+			local m = part:FindFirstAncestorOfClass("Model")
+			if m and m.Parent == folder and m:GetAttribute("IsRunaway") == true then found[m] = true end
+		end
+		return found
+	end
+
+	BatSwing.RemoteSwing = function(p)
+		if not BatSwing.FlingEnabled or os.clock() - (swingAt[p] or 0) < 0.3 then return end
+		swingAt[p] = os.clock()
+		BatSwing.RemoteFlingStats.swings += 1
+		local owner = getgenv().WeaponPreview
+		task.spawn(function()
+			local started = os.clock()
+			local near, hitTested = {}, false
+			local function launch(m, from)
+				near[m] = nil
+				local active = BatSwing.FlingActive
+				if (active and active[m]) or os.clock() - (flungAt[m] or 0) < 1 then return end
+				local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+				if hrp and BatSwing.FlingModel(m, hrp.Position - from) then
+					flungAt[m] = os.clock()
+					BatSwing.RemoteFlingStats.launches += 1
+				end
+			end
+			while getgenv().WeaponPreview == owner and BatSwing.FlingEnabled do
+				local elapsed = os.clock() - started
+				local ch = p.Character
+				local root = ch and ch:FindFirstChild("HumanoidRootPart")
+				local folder = workspace:FindFirstChild("ClientNPCs")
+				if elapsed > CATCH_UNTIL or not (root and folder) then return end
+				if not hitTested then
+					-- wider than the hit box: these only fling if the game then reports them caught
+					for m in pairs(runawaysIn(folder, root.CFrame * CFrame.new(0, 0, -8), Vector3.new(16, 8, 24))) do near[m] = true end
+				end
+				for m in pairs(near) do
+					if m.Parent ~= folder then
+						near[m] = nil
+					elseif m:GetAttribute("IsRunaway") ~= true then
+						BatSwing.RemoteFlingStats.caught += 1
+						launch(m, root.Position)
+					end
+				end
+				if not hitTested and elapsed >= HIT_AT then
+					hitTested = true
+					-- same box as MeleeWeapon.onSwingHit, around the swinger
+					for m in pairs(runawaysIn(folder, root.CFrame * CFrame.new(0, 0, -4), Vector3.new(8, 6, 10))) do launch(m, root.Position) end
+				end
+				runService.Heartbeat:Wait()
+			end
+		end)
+	end
+end
+
 -- remote (future FX/SFX): a script user's bat-swing track replicating onto their character is the ONLY
 -- swing signal a vanilla Top1Bat never produces, so keying future FX off it keeps them script-users only.
 -- For now this only stamps LastRemoteSwing; it spawns nothing.
@@ -7352,7 +7838,11 @@ local function watchBatRemotePlayer(p)
 				end
 			end
 			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do pcall(onTrack, tr) end
-			connect(animator.AnimationPlayed, onTrack)
+			connect(animator.AnimationPlayed, function(track)
+				onTrack(track)
+				local anim = track and track.Animation
+				if not destroyed and anim and anim.AnimationId:find(BatSwing.InnerId, 1, true) then BatSwing.RemoteSwing(p) end
+			end)
 		end)
 	end
 	connect(p.CharacterAdded, watchChar)
