@@ -1,6 +1,7 @@
 -- Lightning Fork (client-side only), derived from Weapon Preview v6.42 (Karinderya, place 116497287371701).
 -- Each run clones the fork from ReplicatedStorage.Models.Weapons into your backpack (and again after a respawn). It is not equipped for you; there is no menu.
 -- The fork keeps its inspect/transform, colour cycle, throw thunder, T travel and triple-jump flight (G toggles), synced to other script users. The server never gets this tool.
+-- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated).
 -- Re-running destroys the previous copy first. getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
 local env = getgenv()
 if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
@@ -917,6 +918,7 @@ do
 		TakeoffGhostInterval = 0.075, -- seconds between afterimages
 		TakeoffGhostLife = 0.45, -- seconds an afterimage takes to fade out
 		TakeoffGhostAlpha = 0.56, -- starting transparency of an afterimage (0 solid, 1 invisible)
+		RemoteGhostDuration = 2.6, -- seconds remote script users keep spawning takeoff afterimages after a flyer enters flight (beacon state 4 entry)
 		WingRootsOnBody = true, -- every frame each wing's root is put back on the live torso's wing attachment, so the wings cannot drift off the body; false = the old single rigid anchor
 		WingFollowAngle = { 4, 20 }, -- degrees: the rigid wing orientation stays still while the live torso is within the first value of it and follows the torso fully at the second (nil = never follow)
 		WingPoseLatch = { 0.3, 0.7 }, -- the hover/glide wing pose switches only when the body's glide amount crosses these (hysteresis), so changes of speed do not move the wings (nil = follow the glide amount continuously)
@@ -3715,10 +3717,10 @@ do
 
 	-- afterimage: a neon copy of the body parts, left where the avatar was and faded out
 	local GHOST_PARTS = { "Head", "UpperTorso", "LowerTorso", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg", "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot" }
-	local function spawnGhost(k)
-		local ch = lp.Character
+	local function spawnGhost(k, srcCh, colOverride)
+		local ch = srcCh or lp.Character
 		if not ch then return end
-		local col = S.wingCol or FK.WingColorFallback
+		local col = colOverride or S.wingCol or FK.WingColorFallback
 		local folder = ensureFolder()
 		local life = FK.TakeoffGhostLife or 0.5
 		for _, n in ipairs(GHOST_PARTS) do
@@ -5148,6 +5150,17 @@ do
 								FORK.zap(root.Position - Vector3.new(0, 3, 0), root.Position + Vector3.new(0, 22, 0), col, 0.35, 0.4, 2)
 								FORK.sfx(root, "thunder", 0.9, 1.1, 1.8)
 								FORK.sfx(root, "zap", 1, 0.8, 0.9)
+								if FK.TakeoffGhosts and prevState ~= 4 then -- takeoff afterimages were local-flyer-only before: recreate them here from this client's beacon state-4 entry (script users only, clones never replicate)
+									local gCh, gCol, gt0 = ch, col, os.clock()
+									local gk = 0
+									task.spawn(function()
+										while not S.dead and gCh.Parent and cur.ch == gCh and cur.state == 4 and os.clock() - gt0 < (FK.RemoteGhostDuration or 2.6) do
+											gk += 1
+											pcall(spawnGhost, gk, gCh, gCol)
+											task.wait(math.max(FK.TakeoffGhostInterval or 0.075, 0.02))
+										end
+									end)
+								end
 								if animator and hum.RigType == Enum.HumanoidRigType.R15 and not hasFlightAnim then
 									local function loadR(id, prio, loop)
 										local a = Instance.new("Animation")
@@ -6557,14 +6570,805 @@ end
 
 watchShootSound()
 
+-- ===== Top1Bat swing animation (replicated to everyone; FX/SFX later = script users only) =====
+-- When the real Top1Bat swings, the stock swing pose is replaced by emote 75981039646929, tuned below.
+-- Measured live (2026-12-21, R15): the supplied id is an emote wrapper -- LoadAnimation(wrapper) gives
+-- Length 0 and plays nothing; game:GetObjects(wrapper) resolves the playable inner AnimationId (fallback
+-- literal below, re-resolved here at load). The inner clip is 4.00s, looped, with NO "Hit" marker.
+-- Stock Top1Bat swing (Tool.Animation 76610074501575): 0.40s, Action2, "Hit" marker at TimePosition 0.25
+-- (~0.19s after the press); MeleeWeapon's Activated handler fires RunawaySwing, plays it, and locks 0.5s.
+-- SPEED TUNING: whip segment Start..Stop below is 0.80 clip-seconds; at Speed 2.0 it lasts 0.40s real time
+-- = the stock Length. Clip contact (~1.20, hand-velocity peak 1.0..1.45) lands (1.20-Start)/Speed ~= 0.18s
+-- after the press ~= the stock Hit elapsed, so the visible contact matches the game's hit moment, and the
+-- 0.5s cooldown (unchanged) leaves the same 0.1s recovery gap as stock. Live-tune via
+-- getgenv().WeaponPreview.Flight.BatSwing (Start/Stop/Speed/FadeIn/FadeOut/Priority).
+-- REPLICATION: the new track is played on YOUR OWN Animator, so the server replicates it to every player,
+-- script user or not -- that is how stock swings (and this script's fork inspect/flight poses) already show
+-- to everyone. The stock track is NOT stopped: it is dropped to weight 0.001 (invisible) the instant it
+-- starts, which keeps its "Hit" marker firing onSwingHit (worker-wake / boss / runaway logic unchanged).
+-- FX/SFX (later, script-users only): effects and sounds do NOT replicate through the Animator, so they must
+-- be recreated locally on each script user's client. The hooks are ready: local swings stamp
+-- BatSwing.LastSwingAt, and the remote watcher below stamps BatSwing.LastRemoteSwing[player] when this
+-- inner track replicates onto another player (only script users ever produce that track). Add the FX/SFX
+-- spawns at those two stamps; nothing spawns any FX/SFX yet, and the stock Swing sound is left untouched.
+-- DEFAULT STANDING IDLE (stance layer, re-enabled) + RANDOM IDLE: bundle 31261514737780
+-- "Sword Animation Pack" (AssetService:GetBundleDetailsAsync -> IdleAnimation item -> R15Anim folder;
+-- fallback inner literal below measured live). Its Animation1 "Swordsman Idle" (2.00s authored loop,
+-- upright, sword hand held up/out, poses match at loop ends) is the default while "just standing"
+-- (real Top1Bat held, grounded (FloorMaterial ~= Air, Running/Landed state), no move input, near-zero
+-- horizontal velocity, no swing in progress/recovery): the watcher loops the full clip segment
+-- [StanceLoopStart, StanceLoopStop]. (The bundle's Animation2 "Swordsman Special Idle" 6s sequence is
+-- NOT used.) The kneel clip 124086078507690 (inner 9.96s looped static kneel) plays
+-- RANDOMLY on top: a countdown in [IdleMinDelay, IdleMaxDelay] seconds of standing runs, on expiry the
+-- stance fades out and the kneel loops for a random hold in [IdleMinHold, IdleMaxHold], then fades back
+-- to the stance with a fresh countdown. Moving, jumping, unequipping or swinging cancels both instantly
+-- (and resets the countdown). All on your own Animator -- everyone sees them, like the swing. Knobs on BatSwing.
+-- LOCO (Top1Bat only): bundle 153765526151 "Heavy Sword Animation Pack" (via AssetService
+-- :GetBundleDetailsAsync, re-resolved at load; fallback inner ids below measured live -- Walk 1.00s /
+-- Run 0.92s / Jump 0.667s / Fall 0.667s / Climb 2.00s, all authored looped Action). Only Walk/Run/Climb/
+-- Jump/Fall are used (bundle Idle/Swim deliberately ignored). While the real Top1Bat is held: grounded +
+-- moving blends Walk<->Run by horizontal speed (speed-scaled by LocoWalkRefSpeed/LocoRunRefSpeed),
+-- Jumping plays Jump, Freefall plays Fall, Climbing plays Climb (speed by |vy|/LocoClimbRefSpeed). All
+-- on your own Animator at LocoPriority (above default Animate locomotion), so everyone sees them; swings
+-- stop them instantly and unequipping Top1Bat restores the stock Animate locomotion.
+-- GRIP (bat vs head): the Heavy Sword clips raise the sword hand beside the head; at the authored grip
+-- the 4.1-stud bat shaft passed through the head box in stance/walk/run/jump/fall/climb on a dummy
+-- (kneel cleared). GripMainOffset (rotZ-45 + Tx0.4, post-multiplied on the grip weld C0) clears all of
+-- those (dummy worst-case +0.28..+0.49 outside the head box; Swing still grazes head briefly either
+-- way); GripKneelOffset is identity because the kneel pose clears at authored grip. Avatar-dependent:
+-- narrower torso = hand closer to head = worse piercing -- tune BatSwing.Grip*Offset CFrames live.
+-- Authored grip is restored on Destroy.
+-- GOLD SHINE (script users only, NEVER replicated): golden overlay clones of the bat parts (Foil gold,
+-- shimmering transparency) + a gold PointLight + BlinkSpark sparkles with periodic glint bursts, all
+-- created locally on each script user's client (star sparkles from the CrownStars template retinted
+-- gold -- NOT BlinkSpark, whose sprite is a lightning bolt). Your own real Top1Bat gets it whenever held; another
+-- player gets it on their Top1Bat only after this client sees one of this script's replicated tracks on
+-- them (default idle / loco / swing / kneel inners -- a vanilla swing never produces those), so
+-- non-script players never see it and your bat's real Color/Material are never touched (client-created
+-- clones do not replicate). Knobs: BatSwing.Gold*.
+local BatSwing = {
+	ToolName = "Top1Bat",
+	WrapperId = "75981039646929", -- supplied emote asset id
+	InnerId = "99194621595763", -- playable inner AnimationId (GetObjects(wrapper).AnimationId), re-resolved at load
+	OrigSwingId = "76610074501575", -- Top1Bat's stock Tool.Animation (its Hit marker/cooldown stay with the game)
+	Start = 0.85, -- whip segment of the 4.00s inner clip: hand velocity <3 studs/s before 0.85, peaks 1.0..1.45, settles by ~1.65
+	Stop = 1.65,
+	Speed = 2.0, -- (Stop-Start)/Speed = 0.40s = stock swing Length (see tuning note above)
+	FadeIn = 0.05,
+	FadeOut = 0.10,
+	Priority = Enum.AnimationPriority.Action2, -- stock swing's authored priority
+	StanceWrapperId = "31261514737780", -- Sword Animation Pack bundle id (its IdleAnimation item supplies the default standing idle)
+	StanceInnerId = "137746879738843", -- playable inner AnimationId (bundle Idle item Animation1 "Swordsman Idle"), re-resolved at load
+	StanceSpeed = 1,
+	StanceFadeIn = 0.25,
+	StanceFadeOut = 0.15,
+	StancePriority = Enum.AnimationPriority.Action2,
+	StanceLoopStart = 0, -- full 2.00s Swordsman Idle clip (poses match at loop ends, seamless)
+	StanceLoopStop = 1.9, -- watcher loops TimePosition back to StanceLoopStart here
+	StanceResolved = false,
+	StanceEnabled = true, -- default standing idle layer on (was the removed 118358952881306 stance; set false for stock idle)
+	GripAuthoredC0 = CFrame.new(-0.090, -0.222, -0.016) * CFrame.Angles(-math.pi / 2, 0, 0), -- measured authored RightGrip C0 (capture validation: a captured C0 far from this was already rewritten, trust this instead)
+	GripMainOffset = CFrame.new(), -- REVERTED to authored grip (offset bat looked wrong in-hand); Angles(0,0,rad(-45))*CFrame.new(0.4,0,0) was the head-clearance offset
+	GripKneelOffset = CFrame.new(), -- identity: authored grip
+	GripSwingOffset = CFrame.new(), -- identity: authored grip (reverted)
+	GoldEnabled = true,
+	GoldColor = Color3.fromRGB(255, 183, 24),
+	GoldTransparency = 0.18, -- overlay clone transparency baseline (shimmer swings +-GoldShimmer around it; lower = more solid shiny gold)
+	GoldShimmer = 0.12,
+	GoldSparkleRate = 10,
+	GoldLightRange = 13,
+	GoldLightBrightness = 1.4,
+	LocoBundleId = "153765526151", -- Heavy Sword Animation Pack (Walk/Run/Jump/Fall/Climb only; Idle/Swim ignored)
+	LocoIds = { Walk = "106444485147891", Run = "92497014011625", Jump = "76710259819467", Fall = "89591221590550", Climb = "89627916397767" }, -- playable inners, re-resolved from the bundle at load
+	LocoItems = { Walk = "81475764284764", Run = "108967948123867", Jump = "104045264415449", Fall = "102096211470705", Climb = "76054266483347" }, -- bundle catalog items (fallback)
+	LocoPriority = Enum.AnimationPriority.Action2,
+	LocoFadeIn = 0.12,
+	LocoFadeOut = 0.12,
+	LocoMoveSpeed = 1.5, -- grounded horizontal speed above this counts as moving (Walk/Run instead of stance)
+	LocoWalkMaxSpeed = 8, -- at/below: Walk; blend Walk->Run across LocoWalkMaxSpeed..LocoRunFullSpeed
+	LocoRunFullSpeed = 16,
+	LocoWalkRefSpeed = 8, -- Walk playback speed = horizSpeed / this (clamped 0.4..2.5)
+	LocoRunRefSpeed = 16, -- Run playback speed = horizSpeed / this (clamped 0.4..2.5)
+	LocoClimbRefSpeed = 8, -- Climb playback speed = |verticalSpeed| / this (clamped 0.4..2.5)
+	LocoResolved = false,
+	IdleWrapperId = "124086078507690", -- supplied random-kneel-idle emote asset id
+	IdleInnerId = "108313166344264", -- playable inner AnimationId (GetObjects(wrapper).AnimationId), re-resolved at load
+	IdleSpeed = 1,
+	IdleFadeIn = 0.25, -- blend down into the kneel pose from the default idle
+	IdleFadeOut = 0.15, -- blend back to locomotion on move/jump/unequip
+	IdlePriority = Enum.AnimationPriority.Action2,
+	IdleMoveSpeed = 1.5, -- studs/s horizontal velocity above this counts as not standing still
+	IdleMinDelay = 10, -- random seconds of standing still before the idle plays (next trigger: IdleMinDelay..IdleMaxDelay)
+	IdleMaxDelay = 25,
+	IdleMinHold = 6, -- random seconds the idle keeps playing once triggered (looped)
+	IdleMaxHold = 12,
+	IdleResolved = false,
+	InnerResolved = false,
+	LastSwingAt = 0, -- os.clock() of the last local swing (future local FX/SFX hook)
+	LastRemoteSwing = setmetatable({}, { __mode = "k" }), -- Player -> os.clock() (future script-users-only FX/SFX hook)
+}
+flight.BatSwing = BatSwing -- also reachable as getgenv().WeaponPreview.Flight.BatSwing
+local batTracks = setmetatable({}, { __mode = "k" }) -- Animator -> { track, token, watched }
+local function batRecFor(animator)
+	local r = batTracks[animator]
+	if not r then
+		r = { token = 0 }
+		batTracks[animator] = r
+	end
+	return r
+end
+local batGripOrig = setmetatable({}, { __mode = "k" }) -- grip Weld -> { C0, C1 } authored grip captured on first apply per weld instance
+local function batGripWeld(ch)
+	local rh = ch and (ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm"))
+	if not rh then return nil end
+	for _, d in ipairs(rh:GetChildren()) do
+		if (d:IsA("Motor6D") or d:IsA("Weld")) and d.Part1 and d.Part1.Name == "Handle" then return d end
+	end
+	return nil
+end
+local function applyBatGrip(ch, mode)
+	if not (ch and ch.Parent) then return end
+	local tool = ch:FindFirstChild(BatSwing.ToolName)
+	if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end
+	local weld = batGripWeld(ch)
+	if not weld then return end
+	local orig = batGripOrig[weld]
+	if not orig then
+		local captured = weld.C0
+		local trusted = (captured.Position - BatSwing.GripAuthoredC0.Position).Magnitude < 0.05
+			and math.abs(captured.LookVector:Dot(BatSwing.GripAuthoredC0.LookVector)) > 0.999
+		orig = { C0 = trusted and captured or BatSwing.GripAuthoredC0, C1 = weld.C1 }
+		batGripOrig[weld] = orig
+	end
+	local off = mode == "Kneel" and BatSwing.GripKneelOffset or (mode == "Swing" and BatSwing.GripSwingOffset or BatSwing.GripMainOffset)
+	if typeof(off) ~= "CFrame" then return end
+	local desired = orig.C0 * off
+	if (weld.C0.Position - desired.Position).Magnitude > 0.001 or weld.C0.LookVector:Dot(desired.LookVector) < 0.9999 then
+		weld.C0 = desired
+	end
+end
+local function restoreBatGrips()
+	for weld, orig in pairs(batGripOrig) do
+		if weld.Parent then pcall(function() weld.C0, weld.C1 = orig.C0, orig.C1 end) end
+	end
+end
+local batGoldRecords = setmetatable({}, { __mode = "k" }) -- Tool -> { parts={overlay clones}, emitter, light, phase, nextGlint } (local clones only, never replicated)
+function BatSwing.StopAll()
+	restoreBatGrips()
+	for tool, rec in pairs(batGoldRecords) do
+		batGoldRecords[tool] = nil
+		for _, ov in ipairs(rec.parts or {}) do if ov.Parent then ov:Destroy() end end
+	end
+	for _, r in pairs(batTracks) do
+		r.token += 1
+		if r.track then pcall(function() r.track:Stop(0) end) end
+		if r.idleTrack then pcall(function() r.idleTrack:Stop(0) end) end
+		if r.stanceTrack then pcall(function() r.stanceTrack:Stop(0) end) end
+		if r.locoTracks then for _, tr in pairs(r.locoTracks) do pcall(function() tr:Stop(0) end) end end
+	end
+end
+local function stopBatStance(animator, fade)
+	local r = animator and batTracks[animator]
+	if not r or not r.stanceTrack then return end
+	local tr = r.stanceTrack
+	local okP, playing = pcall(function() return tr.IsPlaying end)
+	if okP and playing then pcall(function() tr:Stop(fade or BatSwing.StanceFadeOut) end) end
+end
+local function loadBatStanceTrack(animator, r)
+	local tr = r.stanceTrack
+	if tr then
+		local okLen, len = pcall(function() return tr.Length end)
+		if okLen and type(len) == "number" and len > 0 then return tr end
+		pcall(function() tr:Destroy() end)
+		r.stanceTrack = nil
+	end
+	if r.stanceFailAt and os.clock() - r.stanceFailAt < 2 then return nil end -- asset failed moments ago: retry at most every 2s
+	local a = Instance.new("Animation")
+	a.AnimationId = "rbxassetid://" .. BatSwing.StanceInnerId
+	local okL, ntr = pcall(function() return animator:LoadAnimation(a) end)
+	a:Destroy()
+	if not okL or not ntr then r.stanceFailAt = os.clock() return nil end
+	local okLen2, len2 = pcall(function() return ntr.Length end)
+	if not okLen2 or len2 == 0 then
+		pcall(function() ntr:Destroy() end)
+		r.stanceFailAt = os.clock()
+		return nil
+	end
+	r.stanceTrack = ntr
+	return ntr
+end
+local function stopBatIdle(animator, fade)
+	local r = animator and batTracks[animator]
+	if not r then return end
+	r.idleNextAt, r.idleUntil = nil, nil -- cancels any pending random trigger / running hold too
+	if not r.idleTrack then return end
+	local tr = r.idleTrack
+	local okP, playing = pcall(function() return tr.IsPlaying end)
+	if okP and playing then pcall(function() tr:Stop(fade or BatSwing.IdleFadeOut) end) end
+end
+local function loadBatIdleTrack(animator, r)
+	local tr = r.idleTrack
+	if tr then
+		local okLen, len = pcall(function() return tr.Length end)
+		if okLen and type(len) == "number" and len > 0 then return tr end
+		pcall(function() tr:Destroy() end)
+		r.idleTrack = nil
+	end
+	if r.idleFailAt and os.clock() - r.idleFailAt < 2 then return nil end -- asset failed moments ago: retry at most every 2s
+	local a = Instance.new("Animation")
+	a.AnimationId = "rbxassetid://" .. BatSwing.IdleInnerId
+	local okL, ntr = pcall(function() return animator:LoadAnimation(a) end)
+	a:Destroy()
+	if not okL or not ntr then r.idleFailAt = os.clock() return nil end
+	local okLen2, len2 = pcall(function() return ntr.Length end)
+	if not okLen2 or len2 == 0 then
+		pcall(function() ntr:Destroy() end)
+		r.idleFailAt = os.clock()
+		return nil
+	end
+	r.idleTrack = ntr
+	return ntr
+end
+local function stopBatLocoExcept(animator, keepA, keepB, fade)
+	local r = animator and batTracks[animator]
+	if not r or not r.locoTracks then return end
+	for slot, tr in pairs(r.locoTracks) do
+		if slot ~= keepA and slot ~= keepB then
+			local okP, playing = pcall(function() return tr.IsPlaying end)
+			if okP and playing then pcall(function() tr:Stop(fade or BatSwing.LocoFadeOut) end) end
+		end
+	end
+end
+local function loadBatLocoTrack(animator, r, slot)
+	if not r.locoTracks then r.locoTracks = {} end
+	local tr = r.locoTracks[slot]
+	if tr then
+		local okLen, len = pcall(function() return tr.Length end)
+		if okLen and type(len) == "number" and len > 0 then return tr end
+		pcall(function() tr:Destroy() end)
+		r.locoTracks[slot] = nil
+	end
+	if not r.locoFailAt then r.locoFailAt = {} end
+	if r.locoFailAt[slot] and os.clock() - r.locoFailAt[slot] < 2 then return nil end -- retry at most every 2s per slot
+	local idNum = BatSwing.LocoIds[slot]
+	if not idNum then return nil end
+	local a = Instance.new("Animation")
+	a.AnimationId = "rbxassetid://" .. idNum
+	local okL, ntr = pcall(function() return animator:LoadAnimation(a) end)
+	a:Destroy()
+	if not okL or not ntr then r.locoFailAt[slot] = os.clock() return nil end
+	local okLen2, len2 = pcall(function() return ntr.Length end)
+	if not okLen2 or len2 == 0 then
+		pcall(function() ntr:Destroy() end)
+		r.locoFailAt[slot] = os.clock()
+		return nil
+	end
+	r.locoTracks[slot] = ntr
+	return ntr
+end
+local function playBatLocoSlot(animator, r, slot, weight, speed)
+	local tr = loadBatLocoTrack(animator, r, slot)
+	if not tr then return nil end
+	local okP, playing = pcall(function() return tr.IsPlaying end)
+	if okP and playing then
+		pcall(function() tr:AdjustWeight(weight, 0.1) end)
+		pcall(function() tr:AdjustSpeed(speed) end)
+	else
+		tr.Priority = BatSwing.LocoPriority
+		tr.Looped = true
+		tr:Play(BatSwing.LocoFadeIn, weight, speed) -- own Animator: replicates to every player
+	end
+	return tr
+end
+task.spawn(function() -- wrapper -> inner, best effort (direct wrapper playback is Length 0)
+	local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. BatSwing.WrapperId) end)
+	if ok and type(objs) == "table" then
+		for _, o in ipairs(objs) do
+			if typeof(o) == "Instance" and o:IsA("Animation") and o.AnimationId ~= "" then
+				local num = o.AnimationId:match("(%d+)%s*$")
+				if num then BatSwing.InnerId = num end
+				break
+			end
+		end
+	end
+	BatSwing.InnerResolved = true
+	local pa = Instance.new("Animation") -- preload once so the first swing's track has its Length immediately
+	pa.AnimationId = "rbxassetid://" .. BatSwing.InnerId
+	pcall(function() game:GetService("ContentProvider"):PreloadAsync({ pa }) end)
+	pa:Destroy()
+end)
+task.spawn(function() -- idle wrapper -> inner, best effort (direct wrapper playback is Length 0)
+	local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. BatSwing.IdleWrapperId) end)
+	if ok and type(objs) == "table" then
+		for _, o in ipairs(objs) do
+			if typeof(o) == "Instance" and o:IsA("Animation") and o.AnimationId ~= "" then
+				local num = o.AnimationId:match("(%d+)%s*$")
+				if num then BatSwing.IdleInnerId = num end
+				break
+			end
+		end
+	end
+	BatSwing.IdleResolved = true
+	local pa = Instance.new("Animation") -- preload once so the first idle start has its Length immediately
+	pa.AnimationId = "rbxassetid://" .. BatSwing.IdleInnerId
+	pcall(function() game:GetService("ContentProvider"):PreloadAsync({ pa }) end)
+	pa:Destroy()
+end)
+task.spawn(function() -- stance bundle -> Idle1 inner, best effort (fallback literal already measured)
+	local foundIdle1 = false
+	local okSvc, svc = pcall(function() return game:GetService("AssetService") end)
+	if okSvc and svc then
+		local okD, details = pcall(function() return svc:GetBundleDetailsAsync(tonumber(BatSwing.StanceWrapperId)) end)
+		if okD and type(details) == "table" and type(details.Items) == "table" then
+			for _, item in ipairs(details.Items) do
+				if item.AssetType == "IdleAnimation" and item.Id then
+					local okO, objs = pcall(function() return game:GetObjects("rbxassetid://" .. tostring(item.Id)) end)
+					if okO and type(objs) == "table" then
+						for _, o in ipairs(objs) do
+							for _, d in ipairs(o:GetDescendants()) do
+								if d:IsA("Animation") and d.AnimationId ~= "" then
+									local num = d.AnimationId:match("(%d+)%s*$")
+									if num and d.Name == "Animation1" then
+										BatSwing.StanceInnerId = num
+										foundIdle1 = true
+									elseif num and not foundIdle1 then
+										BatSwing.StanceInnerId = num -- first descendant as fallback for this item
+									end
+								end
+							end
+							o:Destroy()
+						end
+					end
+				end
+			end
+		end
+	end
+	BatSwing.StanceResolved = true
+	local pa = Instance.new("Animation") -- preload once so the first stance start has its Length immediately
+	pa.AnimationId = "rbxassetid://" .. BatSwing.StanceInnerId
+	pcall(function() game:GetService("ContentProvider"):PreloadAsync({ pa }) end)
+	pa:Destroy()
+end)
+task.spawn(function() -- bundle -> slot inner ids (Heavy Sword Animation Pack), best effort; BatSwing.LocoIds fallbacks already measured
+	local slotByType = { WalkAnimation = "Walk", RunAnimation = "Run", JumpAnimation = "Jump", FallAnimation = "Fall", ClimbAnimation = "Climb" }
+	local preload = {}
+	local function queuePreload(idNum)
+		local pa = Instance.new("Animation")
+		pa.AnimationId = "rbxassetid://" .. idNum
+		preload[#preload + 1] = pa
+	end
+	local okSvc, svc = pcall(function() return game:GetService("AssetService") end)
+	if okSvc and svc then
+		local okD, details = pcall(function() return svc:GetBundleDetailsAsync(tonumber(BatSwing.LocoBundleId)) end)
+		if okD and type(details) == "table" and type(details.Items) == "table" then
+			for _, item in ipairs(details.Items) do
+				local slot = slotByType[item.AssetType]
+				if slot and item.Id then
+					BatSwing.LocoItems[slot] = tostring(item.Id)
+					local okO, objs = pcall(function() return game:GetObjects("rbxassetid://" .. tostring(item.Id)) end)
+					if okO and type(objs) == "table" then
+						for _, o in ipairs(objs) do
+							for _, d in ipairs(o:GetDescendants()) do
+								if d:IsA("Animation") and d.AnimationId ~= "" then
+									local num = d.AnimationId:match("(%d+)%s*$")
+									if num then BatSwing.LocoIds[slot] = num queuePreload(num) end
+								end
+							end
+							o:Destroy()
+						end
+					end
+				end
+			end
+		end
+	end
+	BatSwing.LocoResolved = true
+	if #preload == 0 then for _, idNum in pairs(BatSwing.LocoIds) do queuePreload(idNum) end end
+	if #preload > 0 then
+		pcall(function() game:GetService("ContentProvider"):PreloadAsync(preload) end)
+		for _, pa in ipairs(preload) do pa:Destroy() end
+	end
+end)
+local function playBatSwing(animator)
+	local r = batRecFor(animator)
+	local tr = r.track
+	local usable = false
+	if tr then
+		local okLen, len = pcall(function() return tr.Length end)
+		usable = okLen and type(len) == "number" and len > 0
+	end
+	if not usable then
+		if tr then pcall(function() tr:Destroy() end) r.track = nil end
+		tr = nil
+		local a = Instance.new("Animation")
+		a.AnimationId = "rbxassetid://" .. BatSwing.InnerId
+		local okL, ntr = pcall(function() return animator:LoadAnimation(a) end)
+		a:Destroy()
+		if not okL or not ntr then return false end
+		local okLen2, len2 = pcall(function() return ntr.Length end)
+		if not okLen2 or len2 == 0 then -- asset did not load on this rig/client: give up on this swing (caller keeps the stock pose)
+			pcall(function() ntr:Destroy() end)
+			return false
+		end
+		tr, r.track = ntr, ntr
+	end
+	r.token += 1
+	local token = r.token
+	pcall(function() tr:Stop(0) end)
+	tr.Priority = BatSwing.Priority
+	tr.Looped = false
+	tr:Play(BatSwing.FadeIn, 1, BatSwing.Speed) -- own Animator: replicates to every player
+	tr.TimePosition = BatSwing.Start -- segment entry (Play has no start-time arg; setting it right after works, verified live)
+	BatSwing.LastSwingAt = os.clock()
+	local window = (BatSwing.Stop - BatSwing.Start) / math.max(BatSwing.Speed, 0.01)
+	task.delay(window, function()
+		if destroyed or r.token ~= token then return end
+		pcall(function() if tr.IsPlaying then tr:Stop(BatSwing.FadeOut) end end)
+	end)
+	stopBatIdle(animator, 0.05) -- the swing owns the pose from here; the idle watcher's random countdown restarts after recovery
+	stopBatStance(animator, 0.05)
+	stopBatLocoExcept(animator, nil, nil, 0.05)
+	applyBatGrip(r.char, "Swing")
+	return true
+end
+-- local: the game's own stock swing track starting IS the swing trigger, so this stays 1:1 with
+-- MeleeWeapon's RunawaySwing + 0.5s cooldown (a Tool.Activated hook would also fire during cooldown).
+local function onBatAnimPlayed(animator, ch)
+	return function(track)
+		if destroyed then return end
+		local anim = track and track.Animation
+		if not anim or not anim.AnimationId:find(BatSwing.OrigSwingId, 1, true) then return end
+		local tool = ch:FindFirstChild(BatSwing.ToolName)
+		if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end -- real Top1Bat only
+		if playBatSwing(animator) then -- only hide the stock pose once the bat track is actually playing
+			pcall(function() track:AdjustWeight(0.001, 0) end) -- hide the stock pose, keep its Hit marker (verified live: marker still fires)
+		end
+	end
+end
+local function watchBatAnimator(char)
+	task.spawn(function()
+		local hum = char:WaitForChild("Humanoid", 10)
+		local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+		if not animator or destroyed then return end
+		local r = batRecFor(animator)
+		r.char = char
+		if r.watched then return end
+		r.watched = true
+		connect(animator.AnimationPlayed, onBatAnimPlayed(animator, char))
+	end)
+end
+-- idle watcher: 20Hz scan of the local character only. Wanted = real Top1Bat held + grounded standing
+-- (no move input, ~no horizontal velocity, Running/Landed state) + no swing playing or in recovery.
+-- While wanted, the default standing idle (Swordsman Idle) plays underneath and a random countdown runs to the next kneel trigger; the kneel then loops for a random hold and
+-- fades out (fresh countdown after). Anything else (walking, jumping, unequip, respawn, swing) cancels
+-- the pending trigger/hold and fades back out to the default animations.
+local function batIdleRand(a, b)
+	a, b = tonumber(a) or 0, tonumber(b) or 0
+	if b < a then b = a end
+	return a + math.random() * (b - a)
+end
+local batIdleScanT = 0
+connect(RunService.Heartbeat, function(dt)
+	if destroyed then return end
+	batIdleScanT += dt or 0
+	if batIdleScanT < 0.05 then return end
+	batIdleScanT = 0
+	local ch = lp.Character
+	if not ch then return end
+	local hum = ch:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if not (hum and animator and hum.Health > 0) then return end
+	local r = batRecFor(animator)
+	local tool = ch:FindFirstChild(BatSwing.ToolName)
+	local want = tool ~= nil and not tool:GetAttribute(PREVIEW_ATTR)
+	if want then
+		local root = ch:FindFirstChild("HumanoidRootPart")
+		local st = hum:GetState()
+		local vel = root and root.AssemblyLinearVelocity or Vector3.zero
+		local swingPlaying = false
+		if r.track then
+			local okP, pl = pcall(function() return r.track.IsPlaying end)
+			swingPlaying = okP and pl or false
+		end
+		want = root ~= nil
+			and hum.FloorMaterial ~= Enum.Material.Air
+			and (st == Enum.HumanoidStateType.Running or st == Enum.HumanoidStateType.Landed)
+			and hum.MoveDirection.Magnitude < 0.05
+			and Vector3.new(vel.X, 0, vel.Z).Magnitude < math.max(BatSwing.IdleMoveSpeed or 1.5, 0.01)
+			and not swingPlaying
+			and os.clock() - (BatSwing.LastSwingAt or 0) > 0.55
+	end
+	local idlePlaying = false
+	if r.idleTrack then
+		local okP, pl = pcall(function() return r.idleTrack.IsPlaying end)
+		idlePlaying = okP and pl or false
+	end
+	local stancePlaying = false
+	if r.stanceTrack then
+		local okP, pl = pcall(function() return r.stanceTrack.IsPlaying end)
+		stancePlaying = okP and pl or false
+	end
+	if want then
+		local now = os.clock()
+		applyBatGrip(ch, idlePlaying and "Kneel" or "Main") -- bat head-clearance per pose (kneel pose needs authored grip)
+		if idlePlaying then -- random kneel owns the pose: stance stays off underneath
+			if stancePlaying then stopBatStance(animator, BatSwing.StanceFadeOut) end
+			if r.idleUntil and now >= r.idleUntil then -- random hold finished: fade out, next trigger gets a fresh random countdown
+				stopBatIdle(animator, BatSwing.IdleFadeOut)
+				r.idleNextAt = now + batIdleRand(BatSwing.IdleMinDelay, BatSwing.IdleMaxDelay)
+			end
+		else
+			-- default standing idle underneath (Swordsman Idle full clip looped manually; see StanceLoopStart/Stop).
+			-- The random kneel countdown below still runs and plays on top of it.
+			if stancePlaying and BatSwing.StanceEnabled then
+				local okT, tp = pcall(function() return r.stanceTrack.TimePosition end)
+				if okT and tp >= (BatSwing.StanceLoopStop or 9.85) then
+					pcall(function() r.stanceTrack.TimePosition = BatSwing.StanceLoopStart or 0 end)
+				end
+			elseif BatSwing.StanceEnabled then
+				local str = loadBatStanceTrack(animator, r)
+				if str then
+					str.Priority = BatSwing.StancePriority
+					str.Looped = false -- settled segment is looped manually (TimePosition reset above)
+					str:Play(BatSwing.StanceFadeIn, 1, BatSwing.StanceSpeed) -- own Animator: replicates to every player
+					str.TimePosition = BatSwing.StanceLoopStart or 0
+				end
+			elseif stancePlaying then
+				stopBatStance(animator, BatSwing.StanceFadeOut)
+			end
+			if not r.idleNextAt then r.idleNextAt = now + batIdleRand(BatSwing.IdleMinDelay, BatSwing.IdleMaxDelay) end
+			if now >= r.idleNextAt then
+				local tr = loadBatIdleTrack(animator, r)
+				if tr then
+					stopBatStance(animator, BatSwing.StanceFadeOut) -- kneel takes over from the stance
+					tr.Priority = BatSwing.IdlePriority
+					tr.Looped = true
+					tr:Play(BatSwing.IdleFadeIn, 1, BatSwing.IdleSpeed) -- own Animator: replicates to every player
+					r.idleUntil = now + batIdleRand(BatSwing.IdleMinHold, BatSwing.IdleMaxHold)
+					r.idleNextAt = nil
+				else
+					r.idleNextAt = now + 2 -- asset failed to load: retry in a bit instead of every scan
+				end
+			end
+		end
+	else
+		r.idleNextAt, r.idleUntil = nil, nil -- no longer just standing: cancel pending trigger, running hold and stance
+		if idlePlaying then stopBatIdle(animator, BatSwing.IdleFadeOut) end
+		if stancePlaying then stopBatStance(animator, BatSwing.StanceFadeOut) end
+	end
+end)
+-- loco watcher: 20Hz scan, local character only, real Top1Bat held only. Drives the bundle Walk/Run
+-- blend, Jump, Fall and Climb by Humanoid state/speed; anything else (standing -> stance/idle watcher
+-- above, swinging, swimming, unequip) stops every loco track back to the stock Animate locomotion.
+local batLocoScanT = 0
+local function batLocoSmooth(x)
+	x = math.clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
+end
+connect(RunService.Heartbeat, function(dt)
+	if destroyed then return end
+	batLocoScanT += dt or 0
+	if batLocoScanT < 0.05 then return end
+	batLocoScanT = 0
+	local ch = lp.Character
+	if not ch then return end
+	local hum = ch:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if not (hum and animator and hum.Health > 0) then return end
+	local r = batRecFor(animator)
+	local tool = ch:FindFirstChild(BatSwing.ToolName)
+	if not tool or tool:GetAttribute(PREVIEW_ATTR) then
+		stopBatLocoExcept(animator, nil, nil, BatSwing.LocoFadeOut)
+		return
+	end
+	local root = ch:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	local swingPlaying = false
+	if r.track then
+		local okP, pl = pcall(function() return r.track.IsPlaying end)
+		swingPlaying = okP and pl or false
+	end
+	if swingPlaying or os.clock() - (BatSwing.LastSwingAt or 0) <= 0.55 then
+		stopBatLocoExcept(animator, nil, nil, BatSwing.LocoFadeOut) -- swing owns the pose (also stopped instantly in playBatSwing)
+		return
+	end
+	local st = hum:GetState()
+	local vel = root.AssemblyLinearVelocity
+	local horiz = Vector3.new(vel.X, 0, vel.Z).Magnitude
+	if st == Enum.HumanoidStateType.Climbing then
+		applyBatGrip(ch, "Main")
+		stopBatLocoExcept(animator, "Climb", nil, BatSwing.LocoFadeOut)
+		playBatLocoSlot(animator, r, "Climb", 1, math.clamp(math.abs(vel.Y) / math.max(BatSwing.LocoClimbRefSpeed or 8, 0.01), 0.4, 2.5))
+	elseif st == Enum.HumanoidStateType.Jumping then
+		applyBatGrip(ch, "Main")
+		stopBatLocoExcept(animator, "Jump", nil, BatSwing.LocoFadeOut)
+		playBatLocoSlot(animator, r, "Jump", 1, 1)
+	elseif st == Enum.HumanoidStateType.Freefall or st == Enum.HumanoidStateType.FallingDown then
+		applyBatGrip(ch, "Main")
+		stopBatLocoExcept(animator, "Fall", nil, BatSwing.LocoFadeOut)
+		playBatLocoSlot(animator, r, "Fall", 1, 1)
+	elseif (st == Enum.HumanoidStateType.Running or st == Enum.HumanoidStateType.Landed)
+		and hum.FloorMaterial ~= Enum.Material.Air
+		and horiz > math.max(BatSwing.LocoMoveSpeed or 1.5, 0.01) then
+		applyBatGrip(ch, "Main")
+		stopBatLocoExcept(animator, "Walk", "Run", BatSwing.LocoFadeOut)
+		local runW = batLocoSmooth((horiz - (BatSwing.LocoWalkMaxSpeed or 8)) / math.max((BatSwing.LocoRunFullSpeed or 16) - (BatSwing.LocoWalkMaxSpeed or 8), 0.01))
+		playBatLocoSlot(animator, r, "Walk", math.max(1 - runW, 0.001), math.clamp(horiz / math.max(BatSwing.LocoWalkRefSpeed or 8, 0.01), 0.4, 2.5))
+		playBatLocoSlot(animator, r, "Run", math.max(runW, 0.001), math.clamp(horiz / math.max(BatSwing.LocoRunRefSpeed or 16, 0.01), 0.4, 2.5))
+	else
+		stopBatLocoExcept(animator, nil, nil, BatSwing.LocoFadeOut) -- standing (stance/idle watcher), swimming, seated, etc.
+	end
+end)
+-- gold shine watcher: local clones only (never replicated -- script users only). Local player: attach
+-- whenever the real Top1Bat is held. Other players: attach only after this client sees one of this
+-- script's replicated tracks on them (see GOLD comment above). Shimmer/light/glints update every frame.
+local function batScriptTrackPlaying(animator)
+	if not animator then return false end
+	local ids = { BatSwing.StanceInnerId, BatSwing.IdleInnerId, BatSwing.InnerId }
+	for _, idNum in pairs(BatSwing.LocoIds) do ids[#ids + 1] = idNum end
+	for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+		local anim = tr.Animation
+		if anim then
+			for _, idNum in ipairs(ids) do
+				if idNum and anim.AnimationId:find(tostring(idNum), 1, true) then return true end
+			end
+		end
+	end
+	return false
+end
+local function attachBatGold(tool)
+	if not BatSwing.GoldEnabled or not tool or batGoldRecords[tool] then return end
+	local rec = { parts = {}, phase = math.random() * 6.283, nextGlint = os.clock() + 1 + math.random() * 3 }
+	local mainOv = nil
+	for _, part in ipairs(tool:GetDescendants()) do
+		if part:IsA("BasePart") and (part.Name == "Cylinder" or part.Name == "Cylinder.001" or part.Name == "Handle") then
+			local ov = part:Clone()
+			ov.Name = "WPGoldBat"
+			for _, d in ipairs(ov:GetDescendants()) do
+				if d:IsA("BaseScript") or d:IsA("Sound") then d:Destroy() end
+			end
+			ov.Size = part.Size * 1.05
+			ov.Color = BatSwing.GoldColor
+			ov.Material = Enum.Material.Foil
+			ov.Reflectance = 0.8
+			ov.Transparency = BatSwing.GoldTransparency or 0.38
+			ov.Anchored = false
+			ov.CanCollide, ov.CanTouch, ov.CanQuery, ov.Massless, ov.CastShadow = false, false, false, true, false
+			ov.CFrame = part.CFrame
+			local w = Instance.new("Weld")
+			w.Part0, w.Part1 = part, ov
+			w.C0 = part.CFrame:Inverse() * ov.CFrame
+			w.C1 = CFrame.new()
+			w.Parent = ov
+			ov.Parent = tool
+			rec.parts[#rec.parts + 1] = ov
+			if part.Name == "Cylinder" then mainOv = ov end
+		end
+	end
+	if #rec.parts == 0 then return end
+	mainOv = mainOv or rec.parts[1]
+	do
+		local att = Instance.new("Attachment")
+		att.Parent = mainOv
+		local li = Instance.new("PointLight")
+		li.Color = BatSwing.GoldColor
+		li.Range = BatSwing.GoldLightRange or 9
+		li.Brightness = BatSwing.GoldLightBrightness or 0.6
+		li.Shadows = false
+		li.Parent = att
+		rec.light = li
+	end
+	do
+		-- star sparkles, NOT BlinkSpark (its sprite is a lightning bolt -- retinting it gold still reads as lightning)
+		local fx = RS:FindFirstChild("Effects")
+		local function findEm(parent, name)
+			local e = parent and parent:FindFirstChild(name, true)
+			return (e and e:IsA("ParticleEmitter")) and e or nil
+		end
+		local src = findEm(fx and fx:FindFirstChild("VIPCrown"), "CrownStars")
+			or findEm(fx and fx:FindFirstChild("SailorSpatula"), "Star30")
+			or findEm(fx and fx:FindFirstChild("LightningFork"), "BlinkSpark")
+		if src then
+			local em = src:Clone()
+			em.Color = ColorSequence.new(BatSwing.GoldColor)
+			em.Rate = BatSwing.GoldSparkleRate or 3
+			em.Lifetime = NumberRange.new(0.7, 1.2)
+			em.Speed = NumberRange.new(0.4, 1.2)
+			em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.85), NumberSequenceKeypoint.new(1, 0) })
+			em.Enabled = true
+			em.Parent = mainOv
+			rec.emitter = em
+		end
+	end
+	batGoldRecords[tool] = rec
+end
+local batGoldScanT = 0
+connect(RunService.Heartbeat, function(dt)
+	if destroyed then return end
+	if not BatSwing.GoldEnabled then
+		for tool, rec in pairs(batGoldRecords) do
+			batGoldRecords[tool] = nil
+			for _, ov in ipairs(rec.parts or {}) do if ov.Parent then ov:Destroy() end end
+		end
+		return
+	end
+	local now = os.clock()
+	for tool, rec in pairs(batGoldRecords) do
+		if not tool.Parent then
+			batGoldRecords[tool] = nil
+		else
+			local shimmer = math.clamp((BatSwing.GoldTransparency or 0.38) + (BatSwing.GoldShimmer or 0.22) * math.sin(now * 2.2 + rec.phase), 0.05, 0.9)
+			for _, ov in ipairs(rec.parts) do if ov.Parent then ov.Transparency = shimmer end end
+			if rec.light and rec.light.Parent then rec.light.Brightness = (BatSwing.GoldLightBrightness or 0.6) * (0.75 + 0.25 * math.sin(now * 2.2 + rec.phase + 1)) end
+			if rec.emitter and rec.emitter.Parent and now >= (rec.nextGlint or 0) then
+				rec.nextGlint = now + 1.2 + math.random() * 1.6
+				pcall(function() rec.emitter:Emit(10) end)
+			end
+		end
+	end
+	batGoldScanT += dt or 0
+	if batGoldScanT < 0.15 then return end
+	batGoldScanT = 0
+	local lch = lp.Character
+	if lch then
+		local tl = lch:FindFirstChild(BatSwing.ToolName)
+		if tl and not tl:GetAttribute(PREVIEW_ATTR) then attachBatGold(tl) end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= lp and p.Character then
+			local t = p.Character:FindFirstChild(BatSwing.ToolName)
+			if t and not t:GetAttribute(PREVIEW_ATTR) then
+				if BatSwing.ScriptUsers and BatSwing.ScriptUsers[p] then
+					attachBatGold(t)
+				else
+					local hum = p.Character:FindFirstChildOfClass("Humanoid")
+					local animator = hum and hum:FindFirstChildOfClass("Animator")
+					if animator and batScriptTrackPlaying(animator) then
+						if not BatSwing.ScriptUsers then BatSwing.ScriptUsers = setmetatable({}, { __mode = "k" }) end
+						BatSwing.ScriptUsers[p] = true
+						attachBatGold(t)
+					end
+				end
+			end
+		end
+	end
+end)
+-- remote (future FX/SFX): a script user's bat-swing track replicating onto their character is the ONLY
+-- swing signal a vanilla Top1Bat never produces, so keying future FX off it keeps them script-users only.
+-- For now this only stamps LastRemoteSwing; it spawns nothing.
+local function watchBatRemotePlayer(p)
+	if p == lp then return end
+	local function watchChar(ch)
+		task.spawn(function()
+			local hum = ch:WaitForChild("Humanoid", 10)
+			local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+			if not animator or destroyed then return end
+			local function onTrack(track)
+				if destroyed then return end
+				local anim = track and track.Animation
+				if anim and anim.AnimationId:find(BatSwing.InnerId, 1, true) then
+					BatSwing.LastRemoteSwing[p] = os.clock() -- FUTURE: spawn this swing's FX/SFX here (local to this client only)
+				end
+			end
+			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do pcall(onTrack, tr) end
+			connect(animator.AnimationPlayed, onTrack)
+		end)
+	end
+	connect(p.CharacterAdded, watchChar)
+	if p.Character then watchChar(p.Character) end
+end
+connect(Players.PlayerAdded, watchBatRemotePlayer)
+for _, p in ipairs(Players:GetPlayers()) do watchBatRemotePlayer(p) end
+
 -- ===== start (no GUI) =====
 local function onCharacter(char)
 	watchAnimator(char)
+	watchBatAnimator(char)
 end
 
 local function destroy()
 	if destroyed then return end
 	destroyed = true
+	if flight.BatSwing and flight.BatSwing.StopAll then pcall(flight.BatSwing.StopAll) end
 	if flight.Destroy then pcall(flight.Destroy) end
 	if env.InspectCamera then env.InspectCamera.Stop() end
 	removePreviews(true)
@@ -6607,3 +7411,115 @@ task.spawn(function()
 		task.wait(1)
 	end
 end)
+
+-- ===== Top1Bat swing sound (script users only) =====
+-- Each script user's client creates the sound itself when it sees the bat-swing track (BatSwing.InnerId) on a
+-- player, so players without this script never hear it. The stock Swing sound is muted locally on script users' bats.
+;(function()
+	local env = getgenv()
+	if env.WP_BatSfx then env.WP_BatSfx.Destroy() end
+	local owner = env.WeaponPreview
+	local bat = owner and owner.Flight and owner.Flight.BatSwing
+	if not bat then return end
+
+	local Players = game:GetService("Players")
+	local Debris = game:GetService("Debris")
+	local lp = Players.LocalPlayer
+
+	bat.SwingSoundId = bat.SwingSoundId or "rbxassetid://106174494950802"
+	bat.SwingSoundVolume = bat.SwingSoundVolume or 0.8
+	bat.SwingSoundRange = bat.SwingSoundRange or 80
+	if bat.MuteStockSwing == nil then bat.MuteStockSwing = true end
+	bat.ScriptUsers = bat.ScriptUsers or setmetatable({}, { __mode = "k" })
+
+	local template = Instance.new("Sound")
+	template.Name = "WP_BatSwingSfx"
+	template.SoundId = bat.SwingSoundId
+	template.RollOffMode = Enum.RollOffMode.InverseTapered
+	template.RollOffMinDistance = 10
+	template.Parent = game:GetService("SoundService")
+
+	local conns, watched = {}, setmetatable({}, { __mode = "k" })
+	local muted = setmetatable({}, { __mode = "k" }) -- stock Sound -> volume before muting
+	local lastPlayed = setmetatable({}, { __mode = "k" })
+	local api = { Plays = 0 }
+	local function connect(signal, fn)
+		conns[#conns + 1] = signal:Connect(fn)
+	end
+
+	local function batOf(p)
+		local tool = p.Character and p.Character:FindFirstChild(bat.ToolName)
+		if tool and not tool:GetAttribute("WP_Preview") then return tool end
+		return nil
+	end
+
+	local function muteStock(tool)
+		local s = tool:FindFirstChild("Swing")
+		-- only once the replacement has loaded, so a failed asset never leaves the swing silent
+		if not (bat.MuteStockSwing and template.IsLoaded and s and s:IsA("Sound")) then return end
+		if s.Volume > 0 then
+			muted[s] = s.Volume
+			s.Volume = 0
+		end
+	end
+
+	local function playSwing(p)
+		local tool = batOf(p)
+		local handle = tool and tool:FindFirstChild("Handle")
+		if not handle then return end
+		if os.clock() - (lastPlayed[p] or 0) < 0.2 then return end
+		lastPlayed[p] = os.clock()
+		muteStock(tool)
+		local s = template:Clone()
+		s.Volume = bat.SwingSoundVolume
+		s.RollOffMaxDistance = bat.SwingSoundRange
+		s.Parent = handle
+		s:Play()
+		Debris:AddItem(s, 4)
+		api.Plays += 1
+	end
+
+	local function watchCharacter(p, char)
+		task.spawn(function()
+			local hum = char:WaitForChild("Humanoid", 10)
+			local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+			if not animator or watched[animator] or env.WP_BatSfx ~= api then return end
+			watched[animator] = true
+			connect(animator.AnimationPlayed, function(track)
+				local anim = track.Animation
+				if not (anim and anim.AnimationId:find(bat.InnerId, 1, true)) then return end
+				if p ~= lp then bat.ScriptUsers[p] = true end
+				playSwing(p)
+			end)
+		end)
+	end
+
+	local function watchPlayer(p)
+		connect(p.CharacterAdded, function(char) watchCharacter(p, char) end)
+		if p.Character then watchCharacter(p, p.Character) end
+	end
+
+	function api.Destroy()
+		for _, c in ipairs(conns) do c:Disconnect() end
+		table.clear(conns)
+		for s, volume in pairs(muted) do
+			if s.Parent then s.Volume = volume end
+		end
+		template:Destroy()
+		if env.WP_BatSfx == api then env.WP_BatSfx = nil end
+	end
+	env.WP_BatSfx = api
+
+	connect(Players.PlayerAdded, watchPlayer)
+	for _, p in ipairs(Players:GetPlayers()) do watchPlayer(p) end
+
+	connect(game:GetService("RunService").Heartbeat, function()
+		if env.WeaponPreview ~= owner then api.Destroy() return end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p == lp or bat.ScriptUsers[p] then
+				local tool = batOf(p)
+				if tool then muteStock(tool) end
+			end
+		end
+	end)
+end)()
