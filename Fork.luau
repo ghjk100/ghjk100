@@ -975,6 +975,7 @@ do
 	flight.Config = FK
 	FK.Glow = GLOW -- live knobs: Match, Strength, RefColor, AuraLightScale, AuraRangeScale
 	FK.FxIntensity = 1.0 -- multiplier on emitter rates and bolt frequency in Lightning Fork flight
+	FK.BodyDensity = 1.0 -- density of the ORIGINAL LightningFork body particles (Effects.LightningFork emitters cloned in buildFxOn) + body bolt rate, local and remote flyers alike; live-tunable via Flight.Config.BodyDensity (1 = dense authored look; 2 was too much, especially boosting)
 	FK.ZapBudget = 560 -- max live bolt parts at once (body electricity denser again); extra bolts are skipped while over it
 	FK.TrailWidth = 1.0 -- arc-trail bolt thickness multiplier (flight trails are zap arc segments trailing the limbs, not ribbons)
 	FK.TrailLife = 0.16 -- arc-trail segment lifetime in seconds
@@ -2025,7 +2026,7 @@ do
 		local env = surgeOn and math.sin((surgeCyc / 0.55) * PI) or 0 -- smooth burst envelope, 0 at the edges, 1 mid-surge
 		T.surgeEnv = env
 		T.zapT = (T.zapT or 0) + dt
-		local I = FK.FxIntensity or 1
+		local I = (FK.FxIntensity or 1) * (FK.BodyDensity or 1) -- body bolt frequency scales with the original-particle density, same knob for local and remote flyers
 		local life = FK.FlightBoltLife or 0.18
 		local rate = (isHover and 7 or (T.trick and 24 or (9 + 9 * (speedFrac or 0) + ((T.boost or 0) > 0.2 and 4 or 0)))) * I * (surgeOn and 1.9 or 0.75) -- the surge rhythm: quiet spells, then bursts
 		if T.zapT < 1 / rate then return end
@@ -2125,7 +2126,7 @@ do
 		if A.light and A.light.Parent then
 			A.light.Color = col
 			A.light.Range = (11 + 8 * speedFrac) * GLOW.AuraRangeScale
-			A.light.Brightness = (hovering and 2 or (3.5 + 3 * speedFrac)) * flick * (1 + 0.7 * (T.surgeEnv or 0)) * GLOW.AuraLightScale -- the light surges with the body-electricity burst rhythm (zapStepFor sets T.surgeEnv just before this runs)
+			A.light.Brightness = (hovering and 1.4 or (2.2 + 1.4 * speedFrac)) * flick * (1 + 0.35 * (T.surgeEnv or 0)) * GLOW.AuraLightScale -- tamed at speed/boost (was 3.5+3*speedFrac and +0.7 surge: blown-out glow when boosting); still surges with the body-electricity rhythm (zapStepFor sets T.surgeEnv just before this runs)
 		end
 		local lid = FORK.sfxAsset() or (FK.SfxIds or {}).Loop -- looping aura under the flyer, louder with speed
 		if lid and FK.Sfx ~= false then
@@ -2244,26 +2245,65 @@ do
 			em.Parent = a
 			list[#list + 1] = { em, a, kind = "emitter", hoverRate = hoverRate, flightRate = flightRate }
 		end
+		-- body sparks: small original arc sprites emitted OUTWARD from surface points across the torso/head (not stacked at the part centre, which only made a centre blob), locked to the part so they crawl over the body instead of trailing in space. Grow/shrink size curve so each spark pops and dies instead of hanging as a dot.
+		local function addSpark(part, offset, src, name, hoverRate, flightRate, sizeMax)
+			if not (part and part:IsA("BasePart") and src and src:IsA("ParticleEmitter")) then return end
+			local a = Instance.new("Attachment")
+			a.Name = prefix .. "SparkFx_" .. name
+			a.Position = offset
+			a.Parent = part
+			local em = src:Clone()
+			em.Name = prefix .. "BodySpark" .. name
+			em.Color = ColorSequence.new(col)
+			em.Rate = hoverRate
+			em.Enabled = false
+			em.LockedToPart = true
+			em.Speed = NumberRange.new(6, 12)
+			em.Lifetime = NumberRange.new(0.22, 0.5)
+			em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.3, sizeMax), NumberSequenceKeypoint.new(1, 0) })
+			em.Parent = a
+			list[#list + 1] = { em, a, kind = "emitter", hoverRate = hoverRate, flightRate = flightRate }
+		end
 		local root = ch:FindFirstChild("HumanoidRootPart")
 		local torso = ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or root
 		local rHand = ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")
 		local lHand = ch:FindFirstChild("LeftHand") or ch:FindFirstChild("Left Arm")
-		if fx then
-			if root then -- rates roughly halved -- these are burst emitters (blink/strike) run continuously, so at full rate they were particle soup over the bolts/trails
-				addEmitter(root, fx:FindFirstChild("BlinkArc"), "BlinkArc", 2, 7, 0.55)
-				addEmitter(root, fx:FindFirstChild("BlinkSpark"), "BlinkSpark", 2, 6, 0.55)
+		if fx then -- dense original-particle body set: the game's own LightningFork emitters run continuously on the body, at rates around/above their authored burst rates (the BodyDensity knob in both render loops scales them further, local and remote alike)
+			if root then
+				addEmitter(root, fx:FindFirstChild("BlinkArc"), "BlinkArc", 4, 14, 0.55)
+				addEmitter(root, fx:FindFirstChild("BlinkSpark"), "BlinkSpark", 4, 16, 0.55)
 			end
 			if torso then
-				addEmitter(torso, fx:FindFirstChild("Crackle"), "Crackle", 2, 5, nil)
-				addEmitter(torso, fx:FindFirstChild("Cloak"), "Cloak", 1, 3, nil)
+				addEmitter(torso, fx:FindFirstChild("Crackle", true), "Crackle", 3, 12, nil) -- recursive: Crackle lives under Eyes (the old direct find returned nil, so it never emitted)
+				addEmitter(torso, fx:FindFirstChild("Cloak"), "Cloak", 2, 7, nil)
+				local chargeAtt = fx:FindFirstChild("Charge")
+				addEmitter(torso, chargeAtt and chargeAtt:FindFirstChild("Charge"), "Charge", 3, 12, 0.5) -- original Charge glow, flattened to 0.5 like the other scaled emitters
+				addEmitter(torso, fx:FindFirstChild("Absorb1", true), "Absorb", 3, 10, nil)
 			end
 			local strikeMain = fx:FindFirstChild("StrikeMain")
 			local l1 = strikeMain and strikeMain:FindFirstChild("Lighting1")
 			local strikeBolt = fx:FindFirstChild("StrikeBolt")
 			local l2 = strikeBolt and strikeBolt:FindFirstChild("Lightning")
-			if rHand and l1 then addEmitter(rHand, l1, "HandArcR", 1, 4, 0.35) end
-			if lHand and l1 then addEmitter(lHand, l1, "HandArcL", 1, 4, 0.35) end
-			if torso and l2 then addEmitter(torso, l2, "TorsoBolt", 1, 3, 0.4) end
+			if rHand and l1 then addEmitter(rHand, l1, "HandArcR", 2, 9, 0.35) end
+			if lHand and l1 then addEmitter(lHand, l1, "HandArcL", 2, 9, 0.35) end
+			if torso and l2 then addEmitter(torso, l2, "TorsoBolt", 2, 7, 0.4) end
+			-- spark layer: rotating BlinkSpark/BlinkArc/Crackle sources over surface spots (back, shoulders, chest, waist, head-back)
+			local sparkSrcs = { fx:FindFirstChild("BlinkSpark"), fx:FindFirstChild("BlinkArc"), fx:FindFirstChild("Crackle", true) }
+			if torso then
+				local spots = {
+					Vector3.new(0, 0.6, 0.4), Vector3.new(-0.65, 0.55, 0.3), Vector3.new(0.65, 0.55, 0.3),
+					Vector3.new(0, -0.45, 0.4), Vector3.new(0, 0.25, -0.45),
+					Vector3.new(-0.55, -0.15, -0.4), Vector3.new(0.55, -0.15, -0.4),
+				}
+				for i, off in ipairs(spots) do
+					local si = (i - 1) % 3 + 1
+					addSpark(torso, off, sparkSrcs[si], "T" .. i, 4, 14, si == 3 and 0.7 or 1.15)
+				end
+			end
+			local lowerTorso = ch:FindFirstChild("LowerTorso")
+			if lowerTorso then addSpark(lowerTorso, Vector3.new(0, 0.25, 0.35), sparkSrcs[1], "Waist", 4, 13, 1.15) end
+			local headPart = ch:FindFirstChild("Head")
+			if headPart then addSpark(headPart, Vector3.new(0, 0.2, 0.3), sparkSrcs[3], "Head", 3, 9, 0.6) end
 		elseif torso then
 			local a = Instance.new("Attachment")
 			a.Name = prefix .. "TrailFx_Spark"
@@ -3547,6 +3587,7 @@ do
 	end
 
 	local function cleanupNow()
+		pcall(stopLocalBeacon) -- never leave a beacon announcing flight/colour after landing, death or character removal; updateLocalBeacon recreates it next frame if a fork is still held
 		S.flying, S.mode, S.takeoffPhase = false, nil, nil
 		pcall(applyFeathers, false)
 		pcall(destroyWingPin)
@@ -3953,7 +3994,7 @@ do
 			local trailsOn = S.flying and (S.speedNow > (S.forkFx and 6 or 25) or S.takeoffPhase ~= nil)
 			local fxOn = S.flying and S.forkFx or trailsOn
 			local speedFrac = math.clamp(S.speedNow / math.max(FK.Cruise * FK.BoostMultiplier, 1), 0, 1)
-			local rateMult = 1 + S.boost * 0.9
+			local rateMult = 1 + S.boost * 0.35 -- gentle boost density gain (was 0.9: at full boost that stacked with BodyDensity into soup)
 			local recolor = col ~= nil and col ~= S.trailCol
 			for _, e in ipairs(S.trails) do
 				local obj = e[1]
@@ -3962,7 +4003,7 @@ do
 				elseif e.kind == "emitter" then
 					obj.Enabled = fxOn
 					if fxOn then
-						local r = lerpn(e.hoverRate, e.flightRate, speedFrac) * rateMult * (FK.FxIntensity or 1)
+						local r = lerpn(e.hoverRate, e.flightRate, speedFrac) * rateMult * (FK.FxIntensity or 1) * (FK.BodyDensity or 1)
 						obj.Rate = r
 					end
 				else
@@ -4029,6 +4070,14 @@ do
 			if cur == H.Freefall or cur == H.Jumping then S.airSince = os.clock() end
 			local animator = hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5)
 			if animator and lp.Character == ch and not S.dead then
+				for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do -- kill any beacon/aim track a stacked older copy left playing on this character: it keeps announcing its old state/colour to other script users after unequip, and no live render loop remains to stop it. This copy recreates its own next frame if a fork is held
+					local id0 = tr.Animation and tr.Animation.AnimationId
+					local num0 = id0 and id0:match("(%d+)%s*$")
+					if num0 and (num0 == BEACON_ID_R15 or num0 == BEACON_ID_R6 or num0 == AIM_YAW_R15 or num0 == AIM_PITCH_R15 or num0 == AIM_YAW_R6 or num0 == AIM_PITCH_R6) and tr.WeightCurrent < 0.05 and math.abs(tr.Speed) < 0.5 then
+						pcall(function() tr:Stop(0) end)
+						pcall(function() tr:Destroy() end)
+					end
+				end
 				local lastThrowAnimT, lastZeusLaunchT = 0, 0
 				pcall(FORK.attachInspectWatcher, animator, ch, S.charConns, function(t) return heldPreview() == t end)
 				for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do pcall(captureLiveTrack, ch, tr) end
@@ -4723,6 +4772,7 @@ do
 		clearRemoteAnims(r)
 	end
 	local remoteForkCol = setmetatable({}, { __mode = "k" }) -- last Lightning Fork colour per player, for flights after they unequip it
+	local legacySeen = setmetatable({}, { __mode = "k" }) -- player -> { id, n }: legacy emote-id beacons must persist 3 consecutive scans before they are believed, so a normal wave/laugh/dance fade (which only dips through low weight for a few ms) can never be mistaken for a beacon
 	local function detectRemoteForkState(p)
 		local ch = p.Character
 		if not ch then return 0 end
@@ -4736,12 +4786,13 @@ do
 			end
 		end
 		if otherTool then remoteForkCol[p] = nil end -- another weapon in hand: the fork colour is no longer theirs
-		if tool then remoteForkCol[p] = { col = FORK.color(tool), t = os.clock() } end
+		if tool then remoteForkCol[p] = { col = FORK.color(tool), t = os.clock(), ch = ch } end
 		local latch = remoteForkCol[p]
-		local latchedCol = (latch and os.clock() - latch.t < 45) and latch.col or nil
+		local latchedCol = (latch and latch.ch == ch and os.clock() - latch.t < 6) and latch.col or nil -- short-lived and this character only: a stale latch used to repaint innocent players in some other fork's colour long after unequip/respawn
 		local realTransformed = tool and (tool:GetAttribute("Transformed") == true or tool:FindFirstChild("ZeusGrip") ~= nil)
 		local ps = hum.PlatformStand or hum:GetState() == Enum.HumanoidStateType.PlatformStanding
 		local animMatch, beaconCode, hasFlightAnim, throwAnim, inspectAnim = false, nil, false, false, false
+		local legacyHit, legacyIdx = nil, nil
 		local aimYaw, aimPitch = nil, nil
 		local animator = hum:FindFirstChildOfClass("Animator")
 		if animator then
@@ -4757,8 +4808,8 @@ do
 						aimPitch = math.clamp(((tr.Speed - 0.10) / 0.62) * PI - PI / 2, -PI / 2, PI / 2)
 					else
 						local bIdx = BEACON_LEGACY_DECODE[num]
-						if bIdx and (math.abs(tr.Speed) < 0.25 or tr.WeightCurrent < 0.15) then
-							beaconCode = 21 + bIdx
+						if bIdx and tr.WeightCurrent < 0.02 then -- legacy senders play their colour emote at ~0.005 weight; a real emote is weight ~1 and only passes <0.02 in its last few ms, which the 3-scan confirmation below rejects (the old <0.15-or-slow-speed test fired on every wave/laugh/dance fade)
+							legacyHit, legacyIdx = num, bIdx
 						elseif REMOTE_ANIMS[num] then
 							animMatch = true
 							if tr.Priority == Enum.AnimationPriority.Action4 and tr.WeightCurrent > 0.2 then hasFlightAnim = true end
@@ -4771,6 +4822,13 @@ do
 				end
 			end
 		end
+		if legacyHit then
+			local ls = legacySeen[p]
+			if ls and ls.id == legacyHit then ls.n += 1 else ls = { id = legacyHit, n = 1 } legacySeen[p] = ls end
+			if ls.n >= 3 and not beaconCode then beaconCode = 21 + legacyIdx end
+		else
+			legacySeen[p] = nil
+		end
 		local aimDir = nil
 		if aimYaw and aimPitch then
 			local cp = math.cos(aimPitch)
@@ -4779,16 +4837,16 @@ do
 		if beaconCode then
 			local st = math.floor((beaconCode - 1) / 7) + 1
 			local cIdx = (beaconCode - 1) % 7 + 1
-			local col = (tool and FORK.color(tool)) or latchedCol or glowTone(BEACON_COLORS[cIdx])
+			local col = (tool and FORK.color(tool)) or glowTone(BEACON_COLORS[cIdx]) -- beacon colour is authoritative; the latched colour must never repaint it (that made strikes land in some other colour)
 			return st, ch, hum, root, col, cIdx, tool ~= nil, hasFlightAnim, throwAnim, aimDir
 		end
 		if tool and (tool:GetAttribute("Inspecting") == true or inspectAnim) then
 			return 2, ch, hum, root, FORK.color(tool), 1, true, hasFlightAnim, throwAnim, aimDir
 		end
-		if realTransformed and (ps or animMatch) then
+		if realTransformed and ps then -- PlatformStand only: an ordinary jump (FloorMaterial Air) with a flying-pack bundle anim must not read as flight
 			return 4, ch, hum, root, FORK.color(tool), 1, true, hasFlightAnim, throwAnim, aimDir
 		end
-		if animMatch and (ps or hum.FloorMaterial == Enum.Material.Air) then
+		if hasFlightAnim and ps then -- no-tool fallback now needs BOTH an Action4 flight anim at real weight AND PlatformStand (script/other flyers), never a mere airborne jump with a common flying animation pack equipped
 			return 4, ch, hum, root, latchedCol or Color3.fromRGB(43, 135, 255), 1, false, hasFlightAnim, throwAnim, aimDir
 		end
 		return 0
@@ -5184,7 +5242,7 @@ do
 							FORK.arcTrailStep(e, dt, trailsOn, sp, r.col)
 						elseif e.kind == "emitter" then
 							obj.Enabled = true
-							obj.Rate = lerpn(e.hoverRate, e.flightRate, speedFrac) * (FK.FxIntensity or 1)
+							obj.Rate = lerpn(e.hoverRate, e.flightRate, speedFrac) * (1 + (r.boost or 0) * 0.35) * (FK.FxIntensity or 1) * (FK.BodyDensity or 1) -- same density + boost scaling the local flyer gets, so remote script users see the identical dense body particles
 						end
 					end
 				end
@@ -5928,6 +5986,55 @@ local function caneBeatSound(tool, id, volume, pitch, holdSecs, offsetSecs)
 	Debris:AddItem(s, holdSecs + 0.5)
 end
 
+-- V3 inspect catch flip: the flip launches the moment the cane lands (LandAt) and touches down exactly as the twirled guns are caught (CatchAt), playing the backflip emote's launch->landing segment compressed into the LandAt..CatchAt window. Speed = segment / window (read live from caneInspectTimes), so the landing hits CatchAt exactly instead of drifting. Segment times measured from the inner clip's keyframes (crouch-launch ~0.35s .. touchdown ~6.73s; full clip is a 9.08s slow-mo flip). The track plays on the local Animator at Action3 (non-looped), so it replicates to every other client natively and is never stopped by the remote flight normalizer (which only stops foreign Action4 loops); the catch spin sound at CatchAt is already passive-synced to other script users by caneInspectBurstSound below.
+local CANE_FLIP = { Id = 86617727183442, FallbackInner = "rbxassetid://83263981931146", Start = 0.35, Stop = 6.73 }
+local caneFlipInnerId, caneFlipToken = nil, 0
+local caneFlipCache = setmetatable({}, { __mode = "k" }) -- animator -> preloaded flip track (loaded at TwirlAt detection, long before CatchAt, so it is ready in time)
+task.spawn(function() -- the asset ID is an emote wrapper holding the playable Animation (same pattern as resolveEmote); fall back to the verified inner ID
+	local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. CANE_FLIP.Id) end)
+	local a = ok and type(objs) == "table" and objs[1] or nil
+	if a and typeof(a) == "Instance" and a:IsA("Animation") and a.AnimationId ~= "" then caneFlipInnerId = a.AnimationId end
+	if a and typeof(a) == "Instance" then a:Destroy() end
+	if not caneFlipInnerId then caneFlipInnerId = CANE_FLIP.FallbackInner end
+end)
+local function scheduleCaneFlip(tw)
+	if not caneFlipInnerId then return end
+	caneFlipToken += 1
+	local token = caneFlipToken
+	local landAt, catchAt = caneInspectTimes.LandAt, caneInspectTimes.CatchAt
+	local remain = landAt - (Workspace:GetServerTimeNow() - tw) -- flip launches the moment the cane lands
+	if remain < 0.05 then return end
+	local ch = lp.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if not animator then return end
+	local tr = caneFlipCache[animator]
+	if not tr then
+		local a = Instance.new("Animation")
+		a.AnimationId = caneFlipInnerId
+		local okL, loaded = pcall(function() return animator:LoadAnimation(a) end)
+		a:Destroy()
+		if not (okL and loaded) then return end
+		tr = loaded
+		caneFlipCache[animator] = tr
+	end
+	local window = math.max(catchAt - landAt, 0.1)
+	local speed = math.clamp((CANE_FLIP.Stop - CANE_FLIP.Start) / window, 0.1, 20) -- segment stretched over exactly LandAt..CatchAt: touchdown hits the gun catch
+	task.delay(remain, function()
+		if destroyed or token ~= caneFlipToken then return end
+		local tool = lp.Character and lp.Character:FindFirstChild("CandyCane")
+		if not tool or (tonumber(tool:GetAttribute("CaneTier")) or 0) < 3 or tonumber(tool:GetAttribute("TwirlAt")) ~= tw then return end
+		if not tr or not animator.Parent then return end
+		pcall(function()
+			tr.Looped = false
+			tr.Priority = Enum.AnimationPriority.Action3
+			tr:Play(0.06, 1, speed)
+			tr.TimePosition = CANE_FLIP.Start
+		end)
+		task.delay(window + 0.08, function() pcall(function() if tr.IsPlaying then tr:Stop(0.12) end end) end)
+	end)
+end
+
 -- event-driven (not timeline-scheduled, so it cannot drift from the visuals): fired from onCaneMuzzle when the actual V3Sink/V3Rise bursts spawn during an inspect (a V3Rise outside an inspect is the T-dash burst: mute the default dash sound and play the slide asset instead)
 local caneSlideSound
 
@@ -6031,6 +6138,7 @@ task.spawn(function()
 						if p == lp and env.InspectCamera and not (flight.IsFlying and flight.IsFlying()) then
 							pcall(function() env.InspectCamera.Run(caneInspectTimes.Seconds + 0.5) end)
 						end
+						if p == lp then scheduleCaneFlip(tw) end -- backflip from LandAt (cane landing) to CatchAt on my Animator (replicates to other script users); the catch spin sound is synced separately via the V3Rise burst above
 					end
 				end
 			end
