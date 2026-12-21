@@ -7523,3 +7523,179 @@ end)
 		end
 	end)
 end)()
+
+-- ===== Top1Bat for script users who do not own one =====
+-- The bat is a client clone: the server never gets it, so it cannot hit anything. Other script users cannot receive
+-- that clone, so each viewer builds its own copy on a character that plays this script's bat tracks and has no bat.
+;(function()
+	local env = getgenv()
+	if env.WP_BatGive then env.WP_BatGive.Destroy() end
+	local owner = env.WeaponPreview
+	local bat = owner and owner.Flight and owner.Flight.BatSwing
+	if not bat then return end
+
+	local Players = game:GetService("Players")
+	local RS = game:GetService("ReplicatedStorage")
+	local lp = Players.LocalPlayer
+	local NAME = bat.ToolName
+	local CLONE, GHOST = "WP_BatClone", "WP_BatGhost" -- not WP_Preview: the bat code must treat the clone as a real bat
+
+	local api = { Paused = false }
+	local ghosts = {} -- Player -> { model, char, seen }
+
+	local function template()
+		local folder = RS:FindFirstChild("Tools")
+		local t = folder and folder:FindFirstChild(NAME, true)
+		return (t and t:IsA("Tool")) and t or nil
+	end
+
+	local function strip(inst) -- the game's ClientPanHandler would fire server remotes for a tool the server never gave
+		for _, d in ipairs(inst:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then d:Destroy() end
+		end
+	end
+
+	function api.MakeTool()
+		local src = template()
+		if not src then return nil end
+		local tool = src:Clone()
+		strip(tool)
+		tool:SetAttribute(CLONE, true)
+		local readyAt = 0
+		tool.Activated:Connect(function()
+			local char = tool.Parent
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local animator = hum and hum:FindFirstChildOfClass("Animator")
+			local anim = tool:FindFirstChild("Animation")
+			if not (animator and anim and hum.Health > 0) or os.clock() < readyAt then return end
+			readyAt = os.clock() + 0.5 -- stock cooldown
+			-- playing the stock track is what triggers the script's bat swing, the same as with an owned bat
+			local track = animator:LoadAnimation(anim)
+			track:Play()
+			local sound = tool:FindFirstChild("Swing")
+			if sound and sound:IsA("Sound") then sound:Play() end
+		end)
+		return tool
+	end
+
+	local function sync()
+		local bp = lp:FindFirstChildOfClass("Backpack")
+		local char = lp.Character
+		if not (bp and char) or api.Paused then return end
+		local real, clones = false, {}
+		for _, holder in ipairs({ bp, char }) do
+			for _, t in ipairs(holder:GetChildren()) do
+				if t.Name == NAME and t:IsA("Tool") then
+					if t:GetAttribute(CLONE) then table.insert(clones, t) else real = true end
+				end
+			end
+		end
+		if real then
+			for _, t in ipairs(clones) do t:Destroy() end
+		elseif #clones == 0 then
+			local tool = api.MakeTool()
+			if tool then tool.Parent = bp end
+		end
+	end
+
+	-- Walk/Run/Jump/Fall and the idle clips are public packs, so ids the avatar's own Animate script uses do not count
+	local function playsBatTrack(char, animator)
+		local ids = {}
+		for _, id in ipairs({ bat.InnerId, bat.IdleInnerId, bat.StanceInnerId }) do ids[tostring(id)] = true end
+		for _, id in pairs(bat.LocoIds) do ids[tostring(id)] = true end
+		local animate = char:FindFirstChild("Animate")
+		if animate then
+			for _, d in ipairs(animate:GetDescendants()) do
+				if d:IsA("Animation") then ids[d.AnimationId:match("%d+") or ""] = nil end
+			end
+		end
+		for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+			local anim = track.Animation
+			if anim and ids[anim.AnimationId:match("%d+") or ""] then return true end
+		end
+		return false
+	end
+
+	local function dropGhost(p)
+		local g = ghosts[p]
+		if g then g.model:Destroy() ghosts[p] = nil end
+	end
+
+	function api.MakeGhost(char)
+		local src = template()
+		local hand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+		if not (src and hand) then return nil end
+		local tool = src:Clone()
+		strip(tool)
+		local model = Instance.new("Model")
+		model.Name = NAME
+		model:SetAttribute(GHOST, true)
+		for _, c in ipairs(tool:GetChildren()) do c.Parent = model end
+		local grip = tool.Grip
+		tool:Destroy()
+		local handle = model:FindFirstChild("Handle")
+		if not handle then model:Destroy() return nil end
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored, d.CanCollide, d.CanTouch, d.CanQuery, d.Massless = false, false, false, false, true
+			end
+		end
+		local att = hand:FindFirstChild("RightGripAttachment")
+		local weld = Instance.new("Weld")
+		weld.Name = "WP_GhostGrip"
+		weld.Part0, weld.Part1 = hand, handle
+		weld.C0 = att and att.CFrame or bat.GripAuthoredC0
+		weld.C1 = grip
+		weld.Parent = handle
+		model.Parent = char
+		return model
+	end
+
+	local conn
+	local scanAt, syncAt = 0, os.clock() + 2
+	conn = game:GetService("RunService").Heartbeat:Connect(function()
+		if env.WeaponPreview ~= owner then api.Destroy() return end
+		local now = os.clock()
+		if now >= syncAt then syncAt = now + 1 sync() end
+		if now < scanAt then return end
+		scanAt = now + 0.15
+		for p in pairs(ghosts) do
+			if p.Parent ~= Players then dropGhost(p) end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local char = p ~= lp and p.Character
+			if not char then continue end
+			local g = ghosts[p]
+			if g and (g.char ~= char or g.model.Parent ~= char) then dropGhost(p) g = nil end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local animator = hum and hum:FindFirstChildOfClass("Animator")
+			local realBat = char:FindFirstChild(NAME)
+			if realBat and realBat:IsA("Tool") then
+				dropGhost(p)
+			elseif animator and playsBatTrack(char, animator) then
+				if not g then
+					local model = api.MakeGhost(char)
+					if model then
+						g = { model = model, char = char }
+						ghosts[p] = g
+					end
+				end
+				if g then g.seen = now end
+			elseif g and now - g.seen > 0.6 then
+				dropGhost(p)
+			end
+		end
+	end)
+
+	function api.Destroy()
+		conn:Disconnect()
+		for p in pairs(ghosts) do dropGhost(p) end
+		for _, holder in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
+			for _, t in ipairs(holder:GetChildren()) do
+				if t:GetAttribute(CLONE) then t:Destroy() end
+			end
+		end
+		if env.WP_BatGive == api then env.WP_BatGive = nil end
+	end
+	env.WP_BatGive = api
+end)()
