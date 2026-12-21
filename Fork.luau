@@ -6653,11 +6653,13 @@ local BatSwing = {
 	GripSwingOffset = CFrame.new(), -- identity: authored grip (reverted)
 	GoldEnabled = true,
 	GoldColor = Color3.fromRGB(255, 183, 24),
-	GoldTransparency = 0.18, -- overlay clone transparency baseline (shimmer swings +-GoldShimmer around it; lower = more solid shiny gold)
-	GoldShimmer = 0.12,
-	GoldSparkleRate = 10,
-	GoldLightRange = 13,
-	GoldLightBrightness = 1.4,
+	GoldTransparency = 0.5, -- overlay clone transparency baseline (shimmer swings +-GoldShimmer around it; lower = more solid shiny gold)
+	GoldShimmer = 0.08,
+	GoldSparkleRate = 2,
+	GoldBurst = 3, -- particles per periodic glint
+	GoldReflectance = 0.3,
+	GoldLightRange = 6,
+	GoldLightBrightness = 0.35,
 	LocoBundleId = "153765526151", -- Heavy Sword Animation Pack (Walk/Run/Jump/Fall/Climb only; Idle/Swim ignored)
 	LocoIds = { Walk = "106444485147891", Run = "92497014011625", Jump = "76710259819467", Fall = "89591221590550", Climb = "89627916397767" }, -- playable inners, re-resolved from the bundle at load
 	LocoItems = { Walk = "81475764284764", Run = "108967948123867", Jump = "104045264415449", Fall = "102096211470705", Climb = "76054266483347" }, -- bundle catalog items (fallback)
@@ -7229,7 +7231,7 @@ local function attachBatGold(tool)
 			ov.Size = part.Size * 1.05
 			ov.Color = BatSwing.GoldColor
 			ov.Material = Enum.Material.Foil
-			ov.Reflectance = 0.8
+			ov.Reflectance = BatSwing.GoldReflectance or 0.3
 			ov.Transparency = BatSwing.GoldTransparency or 0.38
 			ov.Anchored = false
 			ov.CanCollide, ov.CanTouch, ov.CanQuery, ov.Massless, ov.CastShadow = false, false, false, true, false
@@ -7301,7 +7303,7 @@ connect(RunService.Heartbeat, function(dt)
 			if rec.light and rec.light.Parent then rec.light.Brightness = (BatSwing.GoldLightBrightness or 0.6) * (0.75 + 0.25 * math.sin(now * 2.2 + rec.phase + 1)) end
 			if rec.emitter and rec.emitter.Parent and now >= (rec.nextGlint or 0) then
 				rec.nextGlint = now + 1.2 + math.random() * 1.6
-				pcall(function() rec.emitter:Emit(10) end)
+				pcall(function() rec.emitter:Emit(BatSwing.GoldBurst or 3) end)
 			end
 		end
 	end
