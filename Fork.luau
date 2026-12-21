@@ -8047,12 +8047,33 @@ end)()
 		end
 	end
 
+	-- the owned bat gets its speed from ClientPanHandler (MeleeWeapon.setup), which strip() removes from the clone
+	local function equippedSpeed()
+		local ok, speed = pcall(function()
+			return require(RS.Modules.MeleeWeaponConfig)[NAME].equippedWalkSpeed
+		end)
+		return ok and type(speed) == "number" and speed or 24
+	end
+
+	local function setWalkSpeed(speed)
+		local char = lp.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = speed end
+	end
+
+	local function dropClone(t) -- Destroy can disconnect Unequipped before it runs, so reset the speed here
+		if t.Parent == lp.Character then setWalkSpeed(16) end
+		t:Destroy()
+	end
+
 	function api.MakeTool()
 		local src = template()
 		if not src then return nil end
 		local tool = src:Clone()
 		strip(tool)
 		tool:SetAttribute(CLONE, true)
+		tool.Equipped:Connect(function() setWalkSpeed(equippedSpeed()) end)
+		tool.Unequipped:Connect(function() setWalkSpeed(16) end) -- stock unequip value
 		local readyAt = 0
 		tool.Activated:Connect(function()
 			local char = tool.Parent
@@ -8083,7 +8104,7 @@ end)()
 			end
 		end
 		if real then
-			for _, t in ipairs(clones) do t:Destroy() end
+			for _, t in ipairs(clones) do dropClone(t) end
 		elseif #clones == 0 then
 			local tool = api.MakeTool()
 			if tool then tool.Parent = bp end
@@ -8184,7 +8205,7 @@ end)()
 		for p in pairs(ghosts) do dropGhost(p) end
 		for _, holder in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
 			for _, t in ipairs(holder:GetChildren()) do
-				if t:GetAttribute(CLONE) then t:Destroy() end
+				if t:GetAttribute(CLONE) then dropClone(t) end
 			end
 		end
 		if env.WP_BatGive == api then env.WP_BatGive = nil end
