@@ -1,7 +1,7 @@
 -- Lightning Fork (client-side only), derived from Weapon Preview v6.42 (Karinderya, place 116497287371701).
 -- Each run clones the fork from ReplicatedStorage.Models.Weapons into your backpack (and again after a respawn). It is not equipped for you; there is no menu.
 -- The fork keeps its inspect/transform, colour cycle, throw thunder, T travel and triple-jump flight (G toggles), synced to other script users. The server never gets this tool.
--- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated). Hitting a runaway NPC (IsRunaway in ClientNPCs, same box the game uses) with the bat plays rbxassetid://122606974402688 at the NPC and flings it far with a ragdoll tumble -- every script user sees and hears it (each client replays it itself), see the "runaway fling" block at the bat swing code; knobs on BatSwing.Fling*.
+-- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated). Hitting a runaway NPC (IsRunaway in ClientNPCs, same box the game uses) with the bat plays rbxassetid://122606974402688 at the NPC and flings it far with a ragdoll tumble -- every script user sees and hears it (each client replays it itself), see the "runaway fling" block at the bat swing code; knobs on BatSwing.Fling* (shared with VIPPan). Hitting a runaway with the real VIPPan -- Transformed or not -- does the same fling, but VIPPan keeps its OWN default Hit sound untouched (no bonk added, stock clang never muted; the fling itself is silent script-side, other script users see it replay and hear the game's pan hit as usual) (VIPPan uses the same stock swing 76610074501575 / Hit marker / 8x6x10 box, only walk speed changes when Transformed): see the "VIPPan runaway fling" blocks; knobs on PanSwing.* (flight.PanSwing), flight speed knobs still on BatSwing.Fling*.
 -- Re-running destroys the previous copy first. getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
 local env = getgenv()
 if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
@@ -6688,7 +6688,7 @@ local BatSwing = {
 	InnerResolved = false,
 	LastSwingAt = 0, -- os.clock() of the last local swing (future local FX/SFX hook)
 	LastRemoteSwing = setmetatable({}, { __mode = "k" }), -- Player -> os.clock() (future script-users-only FX/SFX hook)
-	-- runaway fling (local, script users only): a bat Hit-marker box hit on an IsRunaway ClientNPCs model (the game's own check in MeleeWeapon.onSwingHit)
+	-- runaway fling (local, script users only): a bat Hit-marker box hit on an IsRunaway ClientNPCs model (the game's own check in MeleeWeapon.onSwingHit); these knobs are SHARED with VIPPan (PanSwing below)
 	FlingEnabled = true,
 	FlingHitSoundId = "rbxassetid://122606974402688", -- bonk on connect (0.47s, measured live)
 	FlingHitSoundVolume = 1,
@@ -6704,6 +6704,28 @@ local BatSwing = {
 	FlingStats = { hits = 0, ghosts = 0, returns = 0 },
 }
 flight.BatSwing = BatSwing -- also reachable as getgenv().WeaponPreview.Flight.BatSwing
+-- VIPPan runaway fling (script users only): same far fling + ragdoll tumble as Top1Bat, in BOTH forms -- but the
+-- pan's DEFAULT sound is left exactly alone: no bonk is added and the stock Handle.Hit clang is never muted
+-- (unlike the bat). Pan launches are silent script-side; everyone hears the game's own pan hit as usual.
+-- Measured live: VIPPan's Tool.Animation is the same stock swing asset as Top1Bat's (76610074501575, "Hit" marker
+-- at 0.233s, verified from its KeyframeSequence), MeleeWeapon loads it and connects onSwingHit for every melee tool
+-- (box 8x6x10 at HRP*CFrame.new(0,0,-4), IsRunaway in ClientNPCs), and Transformed only changes walk speed
+-- (equippedWalkSpeed 22 -> transformedWalkSpeed 26) -- swing/marker/box are identical Transformed or not, so one
+-- handler below covers both forms (it only reads Transformed for stats). The fling engine, speed knobs and
+-- BatSwing.FlingStats live with the bat (shared): launch still requires BatSwing.FlingEnabled. This table only adds
+-- pan gates/stats; set PanSwing.FlingEnabled=false to turn the pan fling off alone.
+local PanSwing = {
+	ToolName = "VIPPan",
+	OrigSwingId = "76610074501575", -- VIPPan's stock Tool.Animation (same asset Top1Bat uses)
+	HitAt = 0.233, -- "Hit" marker time in that clip (0.2333 from the KeyframeSequence; used by the remote watcher)
+	CatchWait = 0.6, -- remote watcher: seconds to wait for the game's catch (IsRunaway -> false) after a replicated swing
+	FlingEnabled = true, -- pan gate (launch also checks BatSwing.FlingEnabled)
+	FlingSilent = true, -- pan launches add NO sound (no bonk/bounce thud) and never mute the stock pan Hit; set false to use the bat bonk
+	LastSwingAt = 0, -- os.clock() of the last local VIPPan swing seen by the pan watcher
+	FlingStats = { swings = 0, markerHits = 0, hits = 0, transformedHits = 0, untransformedHits = 0 }, -- hits = swings whose marker launched >=1 runaway
+	RemoteFlingStats = { swings = 0, launches = 0, caught = 0 },
+}
+flight.PanSwing = PanSwing -- also reachable as getgenv().WeaponPreview.Flight.PanSwing
 local batTracks = setmetatable({}, { __mode = "k" }) -- Animator -> { track, token, watched }
 local function batRecFor(animator)
 	local r = batTracks[animator]
@@ -7312,7 +7334,7 @@ batFlingStep = function(dt)
 		end
 	end
 end
-local function batFlingLaunch(model, dirFlat)
+local function batFlingLaunch(model, dirFlat, opts) -- opts.silent = true: no bonk host/sound at all (VIPPan: its default Hit sound stays untouched)
 	if not BatSwing.FlingEnabled or destroyed then return false end
 	if not (model and model:IsA("Model") and model.Parent) then return false end
 	local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
@@ -7367,7 +7389,10 @@ local function batFlingLaunch(model, dirFlat)
 			end
 		end
 	end
-	do -- bonk sound host: follows the subject through the flight (and survives a model despawn)
+	do -- bonk sound host: follows the subject through the flight (and survives a model despawn); skipped for silent launches (VIPPan)
+		if opts and opts.silent then
+			-- no host, no bonk, no bounce thud (rec.host stays nil; every host use below is nil-guarded)
+		else
 		local host = Instance.new("Part")
 		host.Name = "WP_BatHitSndHost"
 		host.Shape = Enum.PartType.Ball
@@ -7379,6 +7404,7 @@ local function batFlingLaunch(model, dirFlat)
 		rec.host = host
 		Debris:AddItem(host, 4)
 		batHitSndPlayOn(host, 0.95 + math.random() * 0.13, 1)
+		end
 	end
 	rec.destroyConn = connect(model.Destroying, function() end) -- marker only: the step's Parent check swaps in the ghost next frame (one pivot writer per frame)
 	batFlingActive[model] = rec
@@ -7424,6 +7450,71 @@ local function hookBatHitMarker(track, ch)
 	batMarkerHooked[track] = true
 	local okS, sig = pcall(function() return track:GetMarkerReachedSignal("Hit") end)
 	if okS and sig then connect(sig, function() onBatHitMarker(ch) end) end
+end
+-- ===== VIPPan runaway hit: same fling as Top1Bat, Transformed and untransformed (script users only) =====
+-- Sound: the pan's default Hit sound is NEVER touched here -- no mute, and (FlingSilent) no bonk added on top.
+-- The game's own playHitFeedback plays the stock clang on the swinger's client exactly as with any other hit.
+-- Trigger is the pan swing track's own "Hit" marker, with the game's own hit test from MeleeWeapon.onSwingHit
+-- (box 8x6x10 at HRP*CFrame.new(0,0,-4) over workspace.ClientNPCs, IsRunaway == true) -- identical for both forms,
+-- Transformed only changes walk speed there. Unlike the bat, the stock pose is left alone (the pan has no replacement
+-- swing track): this watcher only hooks the marker, it never touches weights, so the game's swing plays untouched.
+-- Only a real (non-preview) VIPPan held counts; the Transformed attribute is read for stats only, never gated on.
+PanSwing.FlingModel = function(model, dirFlat) return batFlingLaunch(model, dirFlat, { silent = PanSwing.FlingSilent }) end -- manual/test hook, silent like real pan hits
+local panMarkerHooked = setmetatable({}, { __mode = "k" }) -- stock swing AnimationTrack -> true (Hit marker hooked once per track)
+local function onPanHitMarker(ch)
+	if destroyed or not PanSwing.FlingEnabled or not BatSwing.FlingEnabled then return end
+	local tool = ch and ch:FindFirstChild(PanSwing.ToolName)
+	if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end -- real VIPPan only
+	PanSwing.FlingStats.markerHits += 1
+	local root = ch:FindFirstChild("HumanoidRootPart")
+	local folder = Workspace:FindFirstChild("ClientNPCs")
+	if not (root and folder) then return end
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { folder }
+	local seen = {}
+	local launchedAny = false
+	for _, part in ipairs(Workspace:GetPartBoundsInBox(root.CFrame * CFrame.new(0, 0, -4), Vector3.new(8, 6, 10), params)) do
+		local m = part:FindFirstAncestorOfClass("Model")
+		if m and m.Parent == folder and not seen[m] and m:GetAttribute("IsRunaway") == true then
+			seen[m] = true
+			local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+			if batFlingLaunch(m, hrp and (hrp.Position - root.Position) or nil, { silent = PanSwing.FlingSilent }) then launchedAny = true end
+		end
+	end
+	if launchedAny then
+		PanSwing.FlingStats.hits += 1
+		if tool:GetAttribute("Transformed") == true then PanSwing.FlingStats.transformedHits += 1 else PanSwing.FlingStats.untransformedHits += 1 end
+		-- default pan Hit sound deliberately left alone: no mute here, no bonk added (see block header)
+	end
+end
+local function hookPanHitMarker(track, ch)
+	if not track or panMarkerHooked[track] then return end
+	panMarkerHooked[track] = true
+	local okS, sig = pcall(function() return track:GetMarkerReachedSignal("Hit") end)
+	if okS and sig then connect(sig, function() onPanHitMarker(ch) end) end
+end
+local function onPanAnimPlayed(ch)
+	return function(track)
+		if destroyed then return end
+		local anim = track and track.Animation
+		if not anim or not anim.AnimationId:find(PanSwing.OrigSwingId, 1, true) then return end
+		local tool = ch:FindFirstChild(PanSwing.ToolName)
+		if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end -- real VIPPan only; stock pose untouched (no weight change here)
+		PanSwing.LastSwingAt = os.clock()
+		PanSwing.FlingStats.swings += 1
+		hookPanHitMarker(track, ch) -- runaway fling at the same Hit moment the game fires HitRunawayEvent
+	end
+end
+local panAnimWatched = setmetatable({}, { __mode = "k" }) -- Animator -> true (hooked once; a second onCharacter call must not double-count swings)
+local function watchPanAnimator(char)
+	task.spawn(function()
+		local hum = char:WaitForChild("Humanoid", 10)
+		local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+		if not animator or destroyed or panAnimWatched[animator] then return end
+		panAnimWatched[animator] = true
+		connect(animator.AnimationPlayed, onPanAnimPlayed(char))
+	end)
 end
 
 -- local: the game's own stock swing track starting IS the swing trigger, so this stays 1:1 with
@@ -7820,6 +7911,80 @@ do
 	end
 end
 
+-- ===== VIPPan runaway fling as seen by the other script users =====
+-- Nothing is sent (same as the bat): runaways are the same ClientNPCs models on every client, so each script user
+-- replays the fling itself (silent ragdoll; the pan's default Hit sound comes from the game as usual) when it
+-- launches. The trigger differs from the bat: VIPPan has no
+-- script-only swing track, so the signal is the stock swing track (76610074501575, played on the swinger's own
+-- Animator by the game, so it replicates to everyone) STARTING while that player holds a real VIPPan -- in either
+-- form, Transformed is not checked. A vanilla VIPPan owner's connecting swing therefore also replays here; that is
+-- intentional, the launch below is only ever confirmed by the game's own box/catch (same tests as the bat remote).
+do
+	local runService = game:GetService("RunService")
+	local HIT_AT = PanSwing.HitAt -- "Hit" marker time in the stock swing (same clip as the bat's)
+	local CATCH_UNTIL = HIT_AT + PanSwing.CatchWait -- wait this long for the server's catch (uncalibrated, as the bat's)
+	local flungAt = setmetatable({}, { __mode = "k" })
+	local swingAt = setmetatable({}, { __mode = "k" })
+
+	local function runawaysIn(folder, cf, size)
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { folder }
+		local found = {}
+		for _, part in ipairs(workspace:GetPartBoundsInBox(cf, size, params)) do
+			local m = part:FindFirstAncestorOfClass("Model")
+			if m and m.Parent == folder and m:GetAttribute("IsRunaway") == true then found[m] = true end
+		end
+		return found
+	end
+
+	PanSwing.RemoteSwing = function(p)
+		if not PanSwing.FlingEnabled or os.clock() - (swingAt[p] or 0) < 0.3 then return end
+		swingAt[p] = os.clock()
+		PanSwing.RemoteFlingStats.swings += 1
+		local owner = getgenv().WeaponPreview
+		task.spawn(function()
+			local started = os.clock()
+			local near, hitTested = {}, false
+			local function launch(m, from)
+				near[m] = nil
+				local active = BatSwing.FlingActive
+				if (active and active[m]) or os.clock() - (flungAt[m] or 0) < 1 then return end
+				local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+				if hrp and batFlingLaunch(m, hrp.Position - from, { silent = PanSwing.FlingSilent }) then
+					flungAt[m] = os.clock()
+					PanSwing.RemoteFlingStats.launches += 1
+				end
+			end
+			while getgenv().WeaponPreview == owner and PanSwing.FlingEnabled do
+				local elapsed = os.clock() - started
+				local ch = p.Character
+				local root = ch and ch:FindFirstChild("HumanoidRootPart")
+				local folder = workspace:FindFirstChild("ClientNPCs")
+				if elapsed > CATCH_UNTIL or not (root and folder) then return end
+				if not hitTested then
+					-- wider than the hit box: these only fling if the game then reports them caught
+					for m in pairs(runawaysIn(folder, root.CFrame * CFrame.new(0, 0, -8), Vector3.new(16, 8, 24))) do near[m] = true end
+				end
+				for m in pairs(near) do
+					if m.Parent ~= folder then
+						near[m] = nil
+					elseif m:GetAttribute("IsRunaway") ~= true then
+						PanSwing.RemoteFlingStats.caught += 1
+						launch(m, root.Position)
+					end
+				end
+				if not hitTested and elapsed >= HIT_AT then
+					hitTested = true
+					-- same box as MeleeWeapon.onSwingHit, around the swinger
+					for m in pairs(runawaysIn(folder, root.CFrame * CFrame.new(0, 0, -4), Vector3.new(8, 6, 10))) do launch(m, root.Position) end
+				end
+				runService.Heartbeat:Wait()
+			end
+		end)
+	end
+end
+
 -- remote (future FX/SFX): a script user's bat-swing track replicating onto their character is the ONLY
 -- swing signal a vanilla Top1Bat never produces, so keying future FX off it keeps them script-users only.
 -- For now this only stamps LastRemoteSwing; it spawns nothing.
@@ -7851,10 +8016,36 @@ end
 connect(Players.PlayerAdded, watchBatRemotePlayer)
 for _, p in ipairs(Players:GetPlayers()) do watchBatRemotePlayer(p) end
 
+-- remote VIPPan watcher: another player's stock swing track replicating while they hold a real VIPPan (either form)
+-- IS the pan swing signal (see the PanSwing.RemoteSwing block above). Local swings are handled by the marker hook.
+local function watchPanRemotePlayer(p)
+	if p == lp then return end
+	local function watchChar(ch)
+		task.spawn(function()
+			local hum = ch:WaitForChild("Humanoid", 10)
+			local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+			if not animator or destroyed then return end
+			connect(animator.AnimationPlayed, function(track)
+				if destroyed then return end
+				local anim = track and track.Animation
+				if not (anim and anim.AnimationId:find(PanSwing.OrigSwingId, 1, true)) then return end
+				local tool = ch:FindFirstChild(PanSwing.ToolName)
+				if not tool or tool:GetAttribute(PREVIEW_ATTR) then return end -- real VIPPan held (Transformed or not)
+				PanSwing.RemoteSwing(p)
+			end)
+		end)
+	end
+	connect(p.CharacterAdded, watchChar)
+	if p.Character then watchChar(p.Character) end
+end
+connect(Players.PlayerAdded, watchPanRemotePlayer)
+for _, p in ipairs(Players:GetPlayers()) do watchPanRemotePlayer(p) end
+
 -- ===== start (no GUI) =====
 local function onCharacter(char)
 	watchAnimator(char)
 	watchBatAnimator(char)
+	watchPanAnimator(char)
 end
 
 local function destroy()
