@@ -1,3 +1,4 @@
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -110,6 +111,7 @@ local CONFIG = {
         Enabled = true,
         Scope = "all",
         WeaponName = "FinalTrident",
+        ChosenWeapon = nil, -- explicit UI pick: used for catching instead of the throw/swing preferences below
         Mode = "auto",
         SwingWeaponName = "Pan",
         SwingStandBehind = 2.5,
@@ -176,9 +178,9 @@ local CONFIG = {
         Enabled = true,
         GiveGap = 0.25,
         ReplyTimeout = 5,
-        RetryDelay = 1.5,
-        MaxRetryDelay = 10,
-        Poll = 0.5,
+        RetryDelay = 0.8,
+        MaxRetryDelay = 4,
+        Poll = 0.25,
     },
     Ihaw = {
         Enabled = true,
@@ -288,7 +290,7 @@ local CONFIG = {
         SettleTime = 0.2,
         BeginConfirm = 1.0,
         MaxBeginAttempts = 4,
-        StartDelay = 4.0,
+        StartDelay = 0.25, -- wash as soon as the sink has dishes (was 4.0: felt like it never started)
         HoldPoll = 0.1,
         MaxWashSeconds = 120,
         ProgressTimeout = 3.0,
@@ -466,7 +468,7 @@ local stats = {
     kitchen = {assigned = 0, rejected = 0, collected = 0, served = 0, trips = 0, failed = 0, status = "idle", assignStatus = "idle", serveStatus = "idle"},
     softdrink = {given = 0, failed = 0, status = "idle", last = ""},
     ihaw = {cooked = 0, failed = 0, status = "idle", last = ""},
-    manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, status = "idle", last = ""},
+    manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, status = "idle", last = "", cooking = false, tasks = false},
     santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},
     grocery = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""},
     garbage = {thrown = 0, failed = 0, trucks = 0, status = "idle"},
@@ -763,6 +765,16 @@ function stats.movementYield.hasUrgentWaiters(owner)
     local now = os.clock()
     for _, waiter in ipairs(movementQueue) do
         if waiter.owner ~= owner and waiter.expires > now and (waiter.priority or 4) < myPriority then
+            return true
+        end
+    end
+    return false
+end
+
+function stats.movementYield.hasWaiter(waiterOwner)
+    local now = os.clock()
+    for _, waiter in ipairs(movementQueue) do
+        if waiter.owner == waiterOwner and waiter.expires > now then
             return true
         end
     end
@@ -1356,6 +1368,7 @@ local function wakeWorker(model)
     if not character then
         return false
     end
+    local previousTool = character:FindFirstChildWhichIsA("Tool")
     local tool = ensureWeapon(character, humanoid)
     if not tool then
         log("Wake skipped: no " .. W.WeaponName .. " equipped or in the Backpack")
@@ -1399,6 +1412,13 @@ local function wakeWorker(model)
         if nowRoot then
             stats.calm.Return(nowRoot, origin)
         end
+    end
+    -- put back whatever tool was displaced (e.g. spatula from scooping)
+    -- instead of leaving the wake weapon equipped for the next feature
+    if previousTool and previousTool ~= tool and previousTool.Parent and humanoid.Parent then
+        pcall(function()
+            humanoid:EquipTool(previousTool)
+        end)
     end
     return woke
 end
@@ -1858,6 +1878,56 @@ local function equipToolByName(character, humanoid, name)
     return nil
 end
 
+local function unequipAllTools(humanoid)
+    if not (humanoid and humanoid.Parent) then
+        return
+    end
+    pcall(function()
+        humanoid:UnequipTools()
+    end)
+    local waited = 0
+    while waited < 0.5 do
+        local character = LocalPlayer.Character
+        if not character or not findHeldTool(character) then
+            return
+        end
+        task.wait(0.05)
+        waited += 0.05
+    end
+end
+
+local function findToolBySuffix(suffix)
+    suffix = string.lower(tostring(suffix or ""))
+    if suffix == "" then
+        return nil
+    end
+    local function scan(container)
+        if not container then
+            return nil
+        end
+        for _, tool in ipairs(container:GetChildren()) do
+            if tool:IsA("Tool") and tool:GetAttribute("WP_Preview") ~= true
+                and string.sub(string.lower(tool.Name), -#suffix) == suffix then
+                return tool
+            end
+        end
+        return nil
+    end
+    return scan(LocalPlayer.Character) or scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+end
+
+-- Catch flow, step 1: unequip EVERYTHING first, then equip the chosen weapon.
+local function smartEquipWeapon(character, humanoid, weaponName)
+    local previousTool = findHeldTool(character)
+    if previousTool and previousTool.Name == weaponName and previousTool:GetAttribute("WP_Preview") ~= true then
+        -- already holding the right weapon (e.g. Auto-held mode): no churn
+        return previousTool, previousTool
+    end
+    unequipAllTools(humanoid)
+    local tool = equipToolByName(character, humanoid, weaponName)
+    return tool, previousTool
+end
+
 local function throwRaycastParams(character)
     local ignore = {character}
     local npcs = Workspace:FindFirstChild("ClientNPCs")
@@ -1955,6 +2025,70 @@ function RW.info(name)
     end
     info.dual = info.swingForm ~= nil or info.throwForm ~= nil
     return info
+end
+
+function RW.restoreTaskTool(character, humanoid, previousTool, weaponTool)
+    -- Catch flow, step 2 (smart restore): put back the tool the active tasks
+    -- actually need (Pan while cooking, Spatula while scoop/buss tasks run,
+    -- WakeBot weapon while it runs), else the previously held tool. If the
+    -- catch weapon itself is that task tool (e.g. swinging with the Pan),
+    -- it simply stays equipped.
+    if CONFIG.Trident.RestorePreviousTool == false then
+        return weaponTool
+    end
+    local charNow, humNow = getCharacterParts()
+    character, humanoid = charNow or character, humNow or humanoid
+    if not (character and humanoid and humanoid.Parent) then
+        return nil
+    end
+    local function tryEquip(tool)
+        if not tool then
+            return nil
+        end
+        if tool == weaponTool then
+            return tool
+        end
+        if findHeldTool(character) == tool then
+            return tool
+        end
+        humanoid:EquipTool(tool)
+        local waited = 0
+        while waited < 0.6 do
+            if findHeldTool(character) == tool then
+                return tool
+            end
+            task.wait(0.05)
+            waited += 0.05
+        end
+        return nil
+    end
+    local mc = stats.manualcook
+    if mc.cooking then
+        local t = tryEquip(findToolBySuffix("Pan"))
+        if t then
+            return t
+        end
+    end
+    if mc.tasks then
+        local t = tryEquip(findToolBySuffix("Spatula"))
+        if t then
+            return t
+        end
+    end
+    if wakeRunning then
+        local t = tryEquip(findToolBySuffix(CONFIG.WakeBot.WeaponName or "Pan"))
+        if t then
+            return t
+        end
+    end
+    if previousTool and previousTool ~= weaponTool and previousTool.Parent then
+        local t = tryEquip(previousTool)
+        if t then
+            return t
+        end
+    end
+    unequipAllTools(humanoid)
+    return nil
 end
 
 function RW.handleOf(tool, root)
@@ -2232,8 +2366,7 @@ local function catchRunaway(model, weaponName)
     local wantForm = (weaponName == "SnowPistol") and nil or info.throwForm
     local reach = math.min(T.ThrowRange, 58)
 
-    local previousTool = findHeldTool(character)
-    local tool = equipToolByName(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
+    local tool, previousTool = smartEquipWeapon(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
     if not tool then
         log("Trident: " .. weaponName .. " is not in the Character or Backpack")
         return "notool"
@@ -2242,9 +2375,7 @@ local function catchRunaway(model, weaponName)
     local formOk, formErr = RW.ensureForm(tool, wantForm)
     if not formOk then
         log("Throw: " .. weaponName .. " could not switch to its throwing form (" .. tostring(formErr) .. ")")
-        if previousTool and previousTool ~= tool and previousTool.Parent and humanoid.Parent then
-            humanoid:EquipTool(previousTool)
-        end
+        RW.restoreTaskTool(character, humanoid, previousTool, tool)
         return "badform"
     end
 
@@ -2429,7 +2560,7 @@ local function catchRunaway(model, weaponName)
         noSpot = 0
 
         spamStart = spamStart or os.clock()
-        if os.clock() - spamStart > T.MaxSpamSeconds then
+        if os.clock() - spamStart > ((stats.manualcook.cooking) and math.min(T.MaxSpamSeconds, 12) or T.MaxSpamSeconds) then
             addTrace("MaxSpamSeconds reached")
             break
         end
@@ -2495,13 +2626,7 @@ local function catchRunaway(model, weaponName)
     if finalRoot and T.ReturnToOrigin then
         stats.calm.Return(finalRoot, origin)
     end
-    if T.RestorePreviousTool and humanoid.Parent then
-        if previousTool and previousTool ~= tool and previousTool.Parent then
-            humanoid:EquipTool(previousTool)
-        elseif not previousTool then
-            humanoid:UnequipTools()
-        end
-    end
+    RW.restoreTaskTool(character, humanoid, previousTool, tool)
     return caught and "caught" or outcome or "failed"
 end
 
@@ -2545,8 +2670,7 @@ local function swingAtRunaway(model, weaponName)
     if not character then
         return "failed"
     end
-    local previousTool = findHeldTool(character)
-    local tool = equipToolByName(character, humanoid, weaponName)
+    local tool, previousTool = smartEquipWeapon(character, humanoid, weaponName)
     if not tool then
         log("Swing: " .. weaponName .. " is not in the Character or Backpack")
         return "notool"
@@ -2554,9 +2678,7 @@ local function swingAtRunaway(model, weaponName)
     local formOk, formErr = RW.ensureForm(tool, info.swingForm)
     if not formOk then
         log("Swing: " .. weaponName .. " could not switch to its swinging form (" .. tostring(formErr) .. ")")
-        if previousTool and previousTool ~= tool and previousTool.Parent and humanoid.Parent then
-            humanoid:EquipTool(previousTool)
-        end
+        RW.restoreTaskTool(character, humanoid, previousTool, tool)
         return "badform"
     end
 
@@ -2566,6 +2688,29 @@ local function swingAtRunaway(model, weaponName)
     local retarget = false
     local nextSwing = 0
     local lookDir = nil
+    local lastPartPos, lastPartAt = nil, nil
+    local rawSpeed = 0
+    local airSince = nil
+    -- while cooking is active, keep the catch trip short so cooking resumes
+    -- right away (the session is parked, not discarded, at pan-safe yields)
+    local swingBudget = (stats.manualcook and stats.manualcook.cooking) and math.min(T.SwingMaxSeconds, 12) or T.SwingMaxSeconds
+    local flingCount = 0
+    local flingCounted = false
+    local groundParams = RaycastParams.new()
+    groundParams.FilterType = Enum.RaycastFilterType.Exclude
+    local function runawayGrounded(part)
+        local ignore = {}
+        if character then
+            ignore[#ignore + 1] = character
+        end
+        local npcs = Workspace:FindFirstChild("ClientNPCs")
+        if npcs then
+            ignore[#ignore + 1] = npcs
+        end
+        groundParams.FilterDescendantsInstances = ignore
+        local hit = Workspace:Raycast(part.Position + Vector3.new(0, 2, 0), Vector3.new(0, -6, 0), groundParams)
+        return hit ~= nil and hit.Normal.Y > 0.6
+    end
     local function addTrace(text)
         local trace = stats.trident.trace
         trace[#trace + 1] = string.format("[%.1f] %s", os.clock() - startedAt, text)
@@ -2593,7 +2738,7 @@ local function swingAtRunaway(model, weaponName)
             break
         end
         local now = os.clock()
-        if now - startedAt > T.SwingMaxSeconds then
+        if now - startedAt > swingBudget then
             addTrace("SwingMaxSeconds reached")
             break
         end
@@ -2607,6 +2752,49 @@ local function swingAtRunaway(model, weaponName)
         sampleRunaway(model)
         local sample = runawaySamples[model]
         local velocity = sample and sample.vel or Vector3.zero
+        -- Never chase/swing an airborne or flung runaway: teleporting after
+        -- a flying body every tick also trips the game's movement sync
+        -- ("still syncing" rejects), so swings register from a stale server
+        -- position and never land. Wait for it to land instead. Raw speed is
+        -- measured here because sampleRunaway clamps >60 to 0.
+        if lastPartPos and lastPartAt then
+            local dtRaw = now - lastPartAt
+            if dtRaw >= 0.03 then
+                rawSpeed = ((part.Position - lastPartPos) / dtRaw).Magnitude
+                if rawSpeed > 55 and not flingCounted then
+                    flingCounted = true
+                    flingCount += 1
+                elseif rawSpeed <= 55 then
+                    flingCounted = false
+                end
+                lastPartPos, lastPartAt = part.Position, now
+            end
+        else
+            lastPartPos, lastPartAt = part.Position, now
+            rawSpeed = 0
+        end
+        if flingCount >= 4 then
+            -- hits keep launching it instead of catching: stop after the
+            -- fourth launch, skip it, and get back to cooking right away
+            -- (a landed hit launches it 55+ studs, so no distance leash --
+            -- the airborne wait + this count + the time budget bound it)
+            addTrace("runaway flung 4 times, giving up this encounter")
+            tridentSkip[model] = os.clock() + T.SkipSeconds
+            retarget = true
+            break
+        end
+        if not runawayGrounded(part) or rawSpeed > 55 then
+            airSince = airSince or now
+            if now - airSince > 6 then
+                addTrace("runaway airborne/flung too long, giving up this encounter")
+                tridentSkip[model] = os.clock() + T.SkipSeconds
+                retarget = true
+                break
+            end
+            task.wait(T.SwingTick)
+            continue
+        end
+        airSince = nil
         local flat = Vector3.new(velocity.X, 0, velocity.Z)
         if flat.Magnitude > 1 then
             lookDir = flat.Unit
@@ -2614,21 +2802,68 @@ local function swingAtRunaway(model, weaponName)
             local toward = Vector3.new(part.Position.X - root.Position.X, 0, part.Position.Z - root.Position.Z)
             lookDir = toward.Magnitude > 0.1 and toward.Unit or root.CFrame.LookVector
         end
-        local standPos = part.Position - lookDir * T.SwingStandBehind
-        root.CFrame = CFrame.lookAt(standPos, standPos + lookDir)
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-
-        if not positioned then
-            positioned = true
-            addTrace("moved behind the runaway")
-            task.wait(T.SwingSettle)
-        elseif now >= nextSwing then
+        -- Teleport only when actually out of place, settle for movement
+        -- sync (incl. the sync guard's extra delay), then swing in the SAME
+        -- iteration if still in reach. Gating the swing on being near the
+        -- stand spot at iteration start starves it: a moving runaway has
+        -- always left that spot by the time settling finishes
+        -- (teleport -> settle -> moved -> teleport forever, never swinging).
+        -- Lead the stand spot by the settle time ONLY: at Activate the
+        -- target should be ~SwingStandBehind ahead (bot behind it, no
+        -- collision fling), drifting to ~+4 by hit-marker time (+0.234s,
+        -- measured on the bat) -- still inside the hit box (1 behind..9
+        -- ahead). Leading by settle+marker overshoots INTO the target's
+        -- path (dist ~0.3 observed) and launches it on contact.
+        local settleTime = T.SwingSettle + stats.syncGuard.Extra()
+        local predicted = part.Position + velocity * settleTime
+        local standPos = Vector3.new(predicted.X, part.Position.Y, predicted.Z) - lookDir * T.SwingStandBehind
+        if (root.Position - standPos).Magnitude > 2 then
+            root.CFrame = CFrame.lookAt(standPos, standPos + lookDir)
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            if not positioned then
+                positioned = true
+                addTrace("moved behind the runaway")
+            end
+            task.wait(settleTime)
+            -- refresh target state after settling before deciding to swing
+            local _, _, rootAfter = getCharacterParts()
+            local partAfter = getModelRoot(model)
+            if rootAfter then
+                root = rootAfter
+            end
+            if partAfter then
+                part = partAfter
+            end
+            sampleRunaway(model)
+            local sampleAfter = runawaySamples[model]
+            velocity = sampleAfter and sampleAfter.vel or velocity
+            if lastPartPos and lastPartAt then
+                local dtAfter = os.clock() - lastPartAt
+                if dtAfter >= 0.03 then
+                    rawSpeed = ((part.Position - lastPartPos) / dtAfter).Magnitude
+                    lastPartPos, lastPartAt = part.Position, os.clock()
+                end
+            end
+            now = os.clock()
+        else
+            local flatLook = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+            if flatLook.Magnitude > 0.1 and flatLook.Unit:Dot(lookDir) < 0.85 then
+                root.CFrame = CFrame.lookAt(root.Position, root.Position + lookDir)
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+        if now >= nextSwing and rawSpeed < 40 and runawayGrounded(part) and (root.Position - part.Position).Magnitude <= 6 then
             nextSwing = now + T.SwingGap
             swungAny = true
             stats.trident.swings += 1
             tool:Activate()
             addTrace(string.format("swing: dist=%.1f alive=%s", (part.Position - root.Position).Magnitude, tostring(runawayAlive(model))))
+            -- linger: freeze through the whole swing window (hit marker at
+            -- ~0.24s, game swing cooldown 0.5s) before any further teleport
+            -- moves the character out of its own hit registration
+            task.wait(0.5)
         end
         task.wait(T.SwingTick)
     end
@@ -2640,13 +2875,7 @@ local function swingAtRunaway(model, weaponName)
     if finalRoot and T.ReturnToOrigin then
         stats.calm.Return(finalRoot, origin)
     end
-    if T.RestorePreviousTool and humanoid.Parent then
-        if previousTool and previousTool ~= tool and previousTool.Parent then
-            humanoid:EquipTool(previousTool)
-        elseif not previousTool then
-            humanoid:UnequipTools()
-        end
-    end
+    RW.restoreTaskTool(character, humanoid, previousTool, tool)
     return caught and "caught" or (retarget and "retarget") or "failed"
 end
 
@@ -2698,7 +2927,7 @@ function RW.plan()
         end
         return best
     end
-    return {throw = pick(throwList, T.WeaponName), swing = pick(swingList, T.SwingWeaponName)}
+    return {throw = pick(throwList, T.ChosenWeapon or T.WeaponName), swing = pick(swingList, T.ChosenWeapon or T.SwingWeaponName)}
 end
 
 function RW.roleOf(tool)
@@ -2870,6 +3099,32 @@ function RW.catchAuto(model)
         if not T.AutoFallbackOwned and kind ~= "preview" then
             return swingAtRunaway(model, T.FallbackWeaponName or T.SwingWeaponName)
         end
+    end
+    -- Explicit UI pick (ChosenWeapon) wins over the throw/swing preferences:
+    -- e.g. picking a swing-only bat must swing the bat, not throw the
+    -- FinalTrident just because throw is tried first in the plan below.
+    local chosen = T.ChosenWeapon
+    if chosen and table.find(listRunawayWeapons("auto"), chosen) then
+        local info = RW.info(chosen)
+        if info.canThrow and aimState.hooked then
+            local r = catchRunaway(model, chosen)
+            if r == "caught" then
+                return r
+            end
+            if r ~= "notool" and r ~= "badweapon" then
+                if info.canSwing and tridentRunning and runawayAlive(model) then
+                    return swingAtRunaway(model, chosen)
+                end
+                return r
+            end
+        elseif info.canSwing then
+            local r = swingAtRunaway(model, chosen)
+            if r ~= "notool" and r ~= "badweapon" then
+                return r
+            end
+        end
+        -- chosen unusable right now (throw-only without hook, equip failed):
+        -- fall through to the normal plan below
     end
     local plan = RW.plan()
     if not plan.throw and not plan.swing then
@@ -4027,33 +4282,28 @@ local function giveSoftdrinkOnce(run, flavor)
         end
     end
     if heldDrinks >= 5 then
-        state.nextTry = os.clock() + 10
+        state.nextTry = os.clock() + 2
         return
     end
 
     if characterNow then
         for _, child in ipairs(characterNow:GetChildren()) do
             if child:IsA("Accessory") and child:GetAttribute("IsFood") then
-                state.nextTry = os.clock() + 2
+                state.nextTry = os.clock() + 0.5
                 return
             end
-            if child:IsA("Tool") and child.Name == "Pan" then
-
-                state.nextTry = os.clock() + 2
-                return
-            end
+            -- No Pan deferral: the Pan is equipped for nearly a whole manual
+            -- cook session, so deferring on it made drinks wait minutes.
+            -- A softdrink accessory coexists with the equipped Pan (the cook
+            -- session's own interleave gives held drinks with Pan in hand);
+            -- ManualCook serves the held drink at its next safe moment.
         end
     end
 
-    local mcStatus = stats.manualcook.status or ""
-    if string.find(mcStatus, "scooping") or string.find(mcStatus, "serving") then
-        state.nextTry = os.clock() + 0.5
-        return
-    elseif string.find(mcStatus, "cooking") then
-
-        state.nextTry = os.clock() + 2
-        return
-    end
+    -- No ManualCook-status gate here: in manual mode that status reads
+    -- "cooking ..." almost permanently, which starved softdrinks forever.
+    -- The real gates are the hands checks above (food accessory, drink cap);
+    -- ManualCook's own serve turns hand held drinks to the NPC.
     local token = {}
     state.call = token
     state.sentAt = os.clock()
@@ -4117,7 +4367,7 @@ local function softdrinkLoop(run)
                     empty[#empty + 1] = flavor
                 elseif state.call then
                     giving[#giving + 1] = flavor
-                elseif now >= state.nextTry and (softOrdersAt > state.sentAt or now - state.sentAt >= 1) then
+                elseif now >= state.nextTry and (softOrdersAt > state.sentAt or now - state.sentAt >= S.GiveGap) then
                     giving[#giving + 1] = flavor
                     task.spawn(giveSoftdrinkOnce, run, flavor)
                 else
@@ -4687,6 +4937,7 @@ function api.Trident.SetWeapon(name, mode)
     else
         CONFIG.Trident.WeaponName = name
     end
+    CONFIG.Trident.ChosenWeapon = name
     log("Runaway weapon (" .. mode .. "): " .. name)
     return true
 end
@@ -5617,7 +5868,8 @@ end
     local CookAction = CookingRemotes:WaitForChild("Action", 10)
     local CookState = CookingRemotes:WaitForChild("State", 10)
 
-    local cooksRunning = false
+    local cooksRunning = false -- the shared manual loop is alive (cook and/or scoop+buss tasks)
+    local cookEnabled = false -- only the cook branches run while this is true; scoop/buss can keep the loop alive without it
     local cooksRun = 0
     local cooksWake = false
     local cooksConn = nil
@@ -6080,7 +6332,7 @@ end
         return true
     end
 
-    local counterTurn, counterDishPrompt, promptReach, standAndWaitShown, tryGiveSoftdrink, heldSoftdrinkAccessory
+    local counterTurn, counterDishPrompt, promptReach, standAndWaitShown, tryGiveSoftdrink, heldSoftdrinkAccessory, sinkHasDishes
     local bussTurn, findDirtyPrompt, heldDirtyAccessory
     local cookKaninLoop, lockRiceCamera, unlockRiceCamera
 
@@ -6139,18 +6391,53 @@ end
                 end)
                 sessionOpen = false
                 return false, "yielded"
-            elseif stats.movementYield.shouldYield("manualcook", 1) and not panBusy() then
-
+            -- Yield movement to higher-priority work (washer priority 1,
+            -- runaway catch priority 2) ONLY at pan-safe moments: never park
+            -- a pan in a Cook/Stir step or at heat > 1 -- unattended it burns
+            -- ("not maintained well"), so keep ticking/stirring instead and
+            -- yield at the next safe window. Pan-safe (not busy): park and
+            -- wait out the other feature's trip (up to 60s) WITHOUT discarding
+            -- the session. Low-heat (<=1) non-stir with a full sink or an
+            -- urgent waiter: short park capped at 6s (heat-1 burn grace ~10s).
+            elseif stats.movementYield.shouldYield("manualcook", 2) and (not panBusy() or (not panStirBusy() and ((tonumber(sessionState.Heat) or 0) <= 1) and ((api.Wash.IsRunning() and sinkHasDishes()) or stats.movementYield.hasUrgentWaiters("manualcook")))) then
+                local panSafe = not panBusy()
                 releaseMovement("manualcook", 1.5)
                 local pauseStarted = os.clock()
-                while stats.movementYield.hasUrgentWaiters("manualcook") and os.clock() - pauseStarted < 6 and cooksActive(run) do
+                local parkCap = panSafe and 60 or 6
+                while cooksActive(run) and os.clock() - pauseStarted < parkCap do
+                    if movementOwner == nil and not stats.movementYield.hasUrgentWaiters("manualcook") then
+                        break
+                    end
                     task.wait(0.1)
                 end
-                if not acquireMovement("manualcook", MC.MovementTimeout) then
+                local reacquired = acquireMovement("manualcook", MC.MovementTimeout)
+                local reacquireTries = 0
+                while not reacquired and panSafe and reacquireTries < 3 and cooksActive(run) do
+                    -- pan-safe park: wait out the holder's trip and retry
+                    -- instead of discarding the session (cooking is not lost)
+                    reacquireTries += 1
+                    local waitStarted = os.clock()
+                    while cooksActive(run) and movementOwner ~= nil and os.clock() - waitStarted < 30 do
+                        task.wait(0.1)
+                    end
+                    reacquired = acquireMovement("manualcook", MC.MovementTimeout)
+                end
+                if not reacquired then
                     return false, "yielded"
                 end
                 equipCookTool()
                 goToStove()
+            elseif stats.movementYield.hasWaiter("trident") and os.clock() - stats.movementYield.heldAt > 1.5 then
+                -- Pan is busy (above): parking it would burn the food, but a
+                -- waiting runaway catch must not starve either (observed: a
+                -- full Lugaw session is pan-busy throughout, so the runaway
+                -- crosses the map and despawns uncaught). Discard now; the
+                -- cook loop restarts this dish right after the catch.
+                pcall(function()
+                    CookAction:FireServer("Discard")
+                end)
+                sessionOpen = false
+                return false, "yielded"
             end
             local acted = cookTick()
             if stallAbort then
@@ -6179,7 +6466,7 @@ end
                     if heldSoftdrinkAccessory() then
                         pcall(tryGiveSoftdrink, run)
                     end
-                    if counterDishPrompt() then
+                    if counterDishPrompt() and CONFIG.ManualCook.Scoop then
                         local yOk, yDone = pcall(counterTurn, run)
                         if not yOk then
                             warn("[KarinderyaWorkers] cook interleave error: " .. tostring(yDone))
@@ -6189,7 +6476,7 @@ end
                     goToStove()
                 end
 
-                if sessionOpen and not panBusy() and (heldDirtyAccessory() or findDirtyPrompt()) then
+                if sessionOpen and not panBusy() and (heldDirtyAccessory() or (CONFIG.ManualCook.Bussing and findDirtyPrompt())) then
                     setCookStatus(run, "bussing dirty dishes")
                     for _ = 1, 2 do
                         local bOk, bDone = pcall(bussTurn, run)
@@ -6398,7 +6685,8 @@ end
         local lastStageSeen = nil
         local pressesSinceChange = 0
         while cooksActive(run) and os.clock() < deadline do
-            if stats.movementYield.shouldYield("manualcook", 1) then
+            -- rice has no pan to burn: yield to washer/runaway catch freely
+            if stats.movementYield.shouldYield("manualcook", 2) then
                 return false, "yielded"
             end
             local display = manualDisplay()
@@ -6470,6 +6758,8 @@ end
         return r1, r2
     end
 
+    local lastMealCooked = nil -- updated on every successful MenuSilog/MenuLugaw cook; drives meal alternation in decidePlan
+
     local function cookTurn(run, plan)
         if plan == "Kanin" then
             return cookKanin(run)
@@ -6499,11 +6789,27 @@ end
         end
         stats.manualcook.cooked += 1
         stats.manualcook.last = plan
+        if plan == "MenuSilog" or plan == "MenuLugaw" then
+            lastMealCooked = plan
+        end
         return true
     end
 
     local trayFullUntil = 0
     local waitingDish
+
+    -- Stockpile mode: Auto cook (manual) is the ONLY manual feature active
+    -- (serve dish / pickup dirty off, washer off). Then cooking never idles
+    -- on the refill thresholds: it keeps cooking the lowest-stock menu to
+    -- build up tray stock until the game itself refuses ("empty trays" ->
+    -- trayFullUntil pause in the loop). With any of the others on, the
+    -- normal threshold behavior below applies.
+    local function stockpileOnly()
+        return cookEnabled
+            and CONFIG.ManualCook.Scoop ~= true
+            and CONFIG.ManualCook.Bussing ~= true
+            and not (api.Wash.IsRunning and api.Wash.IsRunning())
+    end
 
     local function decidePlan()
         local MC = CONFIG.ManualCook
@@ -6514,13 +6820,33 @@ end
             return nil
         end
         if not MC.UseSilog then
-            if menuStock("MenuLugaw") < MC.RefillBelow then
+            if stockpileOnly() or menuStock("MenuLugaw") < MC.RefillBelow then
                 return "MenuLugaw"
             end
             return nil
         end
         local kanin = kaninStock()
         local silogStock = menuStock("MenuSilog")
+        if stockpileOnly() then
+            local display = manualDisplay()
+            local pot = display and display:FindFirstChild("RicePot")
+            local stage = pot and pot:GetAttribute("CookerStage")
+            if kanin < MC.KaninMin and stage ~= "Cooking" then
+                return "Kanin"
+            end
+            if kanin < MC.KaninMin then
+                return "MenuLugaw" -- rice is cooking; lugaw needs no kanin
+            end
+            -- Strict alternation Lugaw -> Silog -> Lugaw... (tracked on each
+            -- successful cook in cookTurn). Stock comparison must NOT pick
+            -- here: menuStock(MenuSilog) is the minimum across all its
+            -- component dishes, so one component sitting at 0 made Silog
+            -- win every comparison and Lugaw never cooked.
+            if lastMealCooked == "MenuLugaw" then
+                return "MenuSilog"
+            end
+            return "MenuLugaw"
+        end
         if kanin < MC.KaninMin then
 
             local display = manualDisplay()
@@ -6548,18 +6874,31 @@ end
                 return "Kanin"
             end
         end
-        if silogStock < MC.RefillBelow and kanin >= MC.KaninMin then
+        local lugawStockN = menuStock("MenuLugaw")
+        local silogLow = silogStock < MC.RefillBelow and kanin >= MC.KaninMin
+        local lugawLow = lugawStockN < MC.RefillBelow
+        if silogLow and lugawLow then
+            -- both meals low: alternate (silog-first alone could starve lugaw:
+            -- silog stock is the min across components and may stay < RefillBelow)
+            return lastMealCooked == "MenuLugaw" and "MenuSilog" or "MenuLugaw"
+        end
+        if silogLow then
             return "MenuSilog"
         end
-        if menuStock("MenuLugaw") < MC.RefillBelow then
+        if lugawLow then
             return "MenuLugaw"
         end
 
         if not waitingDish() then
-            if silogStock < 10 and kanin >= MC.KaninMin then
+            local silogLow2 = silogStock < 10 and kanin >= MC.KaninMin
+            local lugawLow2 = lugawStockN < 10
+            if silogLow2 and lugawLow2 then
+                return lastMealCooked == "MenuLugaw" and "MenuSilog" or "MenuLugaw"
+            end
+            if silogLow2 then
                 return "MenuSilog"
             end
-            if menuStock("MenuLugaw") < 10 then
+            if lugawLow2 then
                 return "MenuLugaw"
             end
         end
@@ -7208,7 +7547,7 @@ end
                 if os.clock() < (scoopFailAt["Give:" .. flavor] or 0) then
                     continue
                 end
-                scoopFailAt["Give:" .. flavor] = os.clock() + 20
+                scoopFailAt["Give:" .. flavor] = os.clock() + 8
                 local replied, succeeded = false, false
                 task.spawn(function()
                     local okCall, successCall = pcall(function()
@@ -7929,7 +8268,7 @@ end
         return part.Position + CONFIG.Wash.StandOffset, part
     end
 
-    local function sinkHasDishes()
+    function sinkHasDishes()
         local plot = getPlot()
         local sink = plot and plot:FindFirstChild("Sink")
         local inner = sink and sink:FindFirstChild("Sink")
@@ -8054,6 +8393,10 @@ end
             elseif os.clock() < nextTry then
                 setCookStatus(run, "cooling down")
             else
+                -- No between-turns re-equip here: tools are equipped at point
+                -- of use (cookTurn -> Pan, serveTurn -> Spatula, session guard
+                -- -> Pan). Re-equipping Pan every loop iteration just flip-
+                -- flops against spatula/bussing turns and other features.
                 if heldFoodAccessory() then
                     if heldSinceAt == 0 then
                         heldSinceAt = os.clock()
@@ -8085,16 +8428,19 @@ end
                     end
                 else
 
-                    local plan = decidePlan()
+                    local plan = cookEnabled and decidePlan() or nil
                     if plan and os.clock() < trayFullUntil then
                         plan = nil
                     end
-                    local sinkBusy = api.Wash.IsRunning() and sinkHasDishes()
+                    -- A full sink no longer blocks cooking: the washer (priority 1)
+                    -- takes the movement lock between cook turns and at pan-idle
+                    -- yields, so cooking keeps running instead of stalling on
+                    -- "waiting for stock" while the sink sits full.
                     local urgentCook = plan ~= nil and (plan == "Kanin" or menuStock(plan) <= 0)
-                        and not plateBlocksCook() and not sinkBusy
+                        and not plateBlocksCook()
 
                     local frontPlan = nil
-                    if not plateBlocksCook() and os.clock() >= trayFullUntil then
+                    if cookEnabled and not plateBlocksCook() and os.clock() >= trayFullUntil then
                         if os.clock() - frontCacheAt >= 5 then
                             frontCacheAt = os.clock()
                             local okF, frontInfo = pcall(function()
@@ -8184,7 +8530,7 @@ end
                         urgentCook = false
                     end
 
-                    if frontPlan and not serveDish and not bussDue then
+                    if cookEnabled and frontPlan and not serveDish and not bussDue then
                         if acquireMovement("manualcook", MC.MovementTimeout) then
                             setCookStatus(run, frontPlan == "Kanin" and "cooking kanin" or ("cooking " .. frontPlan))
                             local ok, done, errMsg = pcall(cookTurn, run, frontPlan)
@@ -8265,8 +8611,8 @@ end
                             setCookStatus(run, "waiting for movement")
                         end
                     else
-                        local plan = decidePlan()
-                        if plan and not plateBlocksCook() and not sinkBusy and not (heldSoftdrinkAccessory() and os.clock() >= (scoopFailAt["GiveAny"] or 0)) then
+                        local plan = cookEnabled and decidePlan() or nil
+                        if cookEnabled and plan and not plateBlocksCook() and not (heldSoftdrinkAccessory() and os.clock() >= (scoopFailAt["GiveAny"] or 0)) then
                             if acquireMovement("manualcook", MC.MovementTimeout) then
                                 setCookStatus(run, plan == "Kanin" and "cooking kanin" or ("cooking " .. plan))
                             local ok, done, errMsg = pcall(cookTurn, run, plan)
@@ -8294,7 +8640,7 @@ end
                             else
                                 setCookStatus(run, "waiting for movement")
                             end
-                        elseif (MC.Scoop or MC.Bussing) and heldSoftdrinkAccessory() then
+                        elseif (MC.Scoop or MC.Bussing or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())) and heldSoftdrinkAccessory() then
 
                             if acquireMovement("manualcook", MC.MovementTimeout) then
                                 setCookStatus(run, "giving softdrink")
@@ -8312,7 +8658,7 @@ end
                         elseif handBlockerName() then
                             setCookStatus(run, "hands busy: " .. handBlockerName())
                         else
-                            setCookStatus(run, "waiting for stock")
+                            setCookStatus(run, os.clock() < trayFullUntil and "stockpiled (trays full)" or "waiting for stock")
                         end
                     end
                 end
@@ -8343,13 +8689,14 @@ end
         end)
     end
 
-    function api.ManualCook.Start()
+    local function ensureManualLoop()
         if cooksRunning then
-            return
+            cooksWake = true
+            return true
         end
         if not okCookCfg then
             log("Auto manual cooking unavailable: ManualCookingConfig did not load")
-            return
+            return false
         end
         cooksRunning = true
         cooksRun += 1
@@ -8361,10 +8708,68 @@ end
         end
         cooksConn = CookState.OnClientEvent:Connect(onCookState)
         spawnCookLoop(cooksRun)
+        return true
+    end
+
+    local function tasksWanted()
+        return CONFIG.ManualCook.Scoop == true or CONFIG.ManualCook.Bussing == true
+    end
+
+    -- Published for other features (runaway catch smart tool restore).
+    local function syncManualCookState()
+        stats.manualcook.cooking = cookEnabled
+        stats.manualcook.tasks = tasksWanted()
+    end
+
+    function api.ManualCook.Start()
+        cookEnabled = true
+        ensureManualLoop()
+        syncManualCookState()
+    end
+
+    -- Scoop (serve dish) / bussing (pick up dirty) tasks: keep the same loop
+    -- alive WITHOUT cooking, so they run independently of the Auto cook toggle.
+    function api.ManualCook.StartTasks()
+        ensureManualLoop()
+        syncManualCookState()
+    end
+
+    function api.ManualCook.StopTasks()
+        syncManualCookState()
+        if cookEnabled or tasksWanted() then
+            return
+        end
+        api.ManualCook.Stop()
+    end
+
+    function api.ManualCook.IsCooking()
+        return cooksRunning and cookEnabled
+    end
+
+    function api.ManualCook.IsTasksRunning()
+        return cooksRunning and tasksWanted()
     end
 
     function api.ManualCook.Stop()
+        local wasCooking = cookEnabled
+        cookEnabled = false
+        syncManualCookState()
         if not cooksRunning then
+            return
+        end
+        -- Serve/pickup tasks keep the loop alive on their own: stopping the
+        -- cook toggle must not kill them (and vice versa).
+        if tasksWanted() then
+            if sessionOpen then
+                pcall(function()
+                    CookAction:FireServer("Discard")
+                end)
+                sessionOpen = false
+            end
+            cooksWake = true
+            if wasCooking then
+                log("Auto manual cooking stopped (serve/pickup tasks still running). cooked=" .. stats.manualcook.cooked .. " failed=" .. stats.manualcook.failed)
+            end
             return
         end
         cooksRunning = false
@@ -15061,7 +15466,7 @@ local function buildUi()
                 local T = CONFIG.Trident
                 local how
                 if T.Mode == "auto" then
-                    how = "auto | thrown " .. t.thrown .. " | swung " .. t.swings
+                    how = "auto [" .. (T.ChosenWeapon or (T.AutoUseHeld ~= false and "held weapon" or (T.WeaponName .. "/" .. T.SwingWeaponName))) .. "] | thrown " .. t.thrown .. " | swung " .. t.swings
                 elseif T.Mode == "swing" then
                     how = "swing " .. T.SwingWeaponName .. " | swung " .. t.swings
                 else
@@ -15123,8 +15528,11 @@ local function buildUi()
             id = "manualall",
             title = "Auto all (Manual mode)",
             isOn = function()
-                local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
-                return mc or (CONFIG.ManualCook.Scoop and mc) or (CONFIG.ManualCook.Bussing and mc) or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
+                local cooking = api.ManualCook.IsCooking and api.ManualCook.IsCooking()
+                local tasks = api.ManualCook.IsTasksRunning and api.ManualCook.IsTasksRunning()
+                return cooking or tasks
+                    or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
+                    or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Manual mode) clicked -> " .. (on and "ON" or "OFF"))
@@ -15132,12 +15540,12 @@ local function buildUi()
                     CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                     CONFIG.ManualCook.Scoop = true
                     CONFIG.ManualCook.Bussing = true
-                    pcall(api.ManualCook.Start); pcall(api.Serve.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start)
+                    pcall(api.ManualCook.Start); pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start)
                 else
                     CONFIG.ManualCook.Scoop = false
                     CONFIG.ManualCook.Bussing = false
                     CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop)
+                    pcall(api.Assign.Stop); pcall(api.Softdrink.Stop); pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop)
                     task.delay(0.8, function()
                         local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
                         if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
@@ -15147,13 +15555,13 @@ local function buildUi()
                 end
             end,
             getText = function()
-                local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
                 local n = 0
-                if mc then n += 1 end
-                if mc and CONFIG.ManualCook.Scoop then n += 1 end
-                if mc and CONFIG.ManualCook.Bussing then n += 1 end
+                if api.ManualCook.IsCooking and api.ManualCook.IsCooking() then n += 1 end
+                if CONFIG.ManualCook.Scoop and api.ManualCook.IsRunning and api.ManualCook.IsRunning() then n += 1 end
+                if CONFIG.ManualCook.Bussing and api.ManualCook.IsRunning and api.ManualCook.IsRunning() then n += 1 end
+                if api.Softdrink.IsRunning and api.Softdrink.IsRunning() then n += 1 end
                 if api.Ihaw.IsRunning and api.Ihaw.IsRunning() then n += 1 end
-                return n .. " of 4 running"
+                return n .. " of 5 running"
             end,
         },
         _simple = {assign = true, serve = true, softdrink = true, ihaw = true},
@@ -15198,7 +15606,12 @@ local function buildUi()
         },
         manualcook = {
             title = "Auto cook (manual mode)",
-            isOn = function() return api.ManualCook.IsRunning() end,
+            isOn = function()
+                if api.ManualCook.IsCooking then
+                    return api.ManualCook.IsCooking()
+                end
+                return api.ManualCook.IsRunning()
+            end,
             setOn = startStop("ManualCook"),
             getText = function()
                 local m = stats.manualcook
@@ -15217,13 +15630,20 @@ local function buildUi()
         },
         servedish = {
             title = "Auto serve dish",
-            isOn = function() return CONFIG.ManualCook.Scoop and api.ManualCook.IsRunning() end,
+            isOn = function() return CONFIG.ManualCook.Scoop == true and api.ManualCook.IsRunning() end,
             setOn = function(on)
                 CONFIG.ManualCook.Scoop = on
                 if on then
-                    api.Serve.Start()
+                    -- manual-mode scooping lives in the ManualCook loop; run it
+                    -- WITHOUT requiring the Auto cook toggle (this is not the
+                    -- Simple-mode Serve delivery loop)
+                    if api.ManualCook.StartTasks then
+                        api.ManualCook.StartTasks()
+                    end
                 else
-                    api.Serve.Stop()
+                    if api.ManualCook.StopTasks then
+                        api.ManualCook.StopTasks()
+                    end
                 end
             end,
             getText = function()
@@ -15237,13 +15657,22 @@ local function buildUi()
         },
         pickupdirty = {
             title = "Auto pick up dirty dish",
-            isOn = function() return CONFIG.ManualCook.Bussing and api.ManualCook.IsRunning() end,
+            isOn = function() return CONFIG.ManualCook.Bussing == true and api.ManualCook.IsRunning() end,
             setOn = function(on)
                 CONFIG.ManualCook.Bussing = on
                 if on then
+                    -- dirty pickup runs in the ManualCook loop without Auto cook;
+                    -- also start the washer so deposited dishes get washed
+                    if api.ManualCook.StartTasks then
+                        api.ManualCook.StartTasks()
+                    end
                     api.Wash.Start()
                 else
-                    api.Wash.Stop()
+                    -- only stop the loop if cooking/tasks are both off;
+                    -- the washer has its own toggle and is left alone
+                    if api.ManualCook.StopTasks then
+                        api.ManualCook.StopTasks()
+                    end
                 end
             end,
             getText = function()
@@ -15489,6 +15918,92 @@ local function buildUi()
         end
         return templates
     end
+    local RUNAWAY_AUTO_LABEL = "Auto (held weapon)"
+
+    local function pickRunawayWeapon(name)
+        if type(name) == "string" and name ~= "" and api.Trident.SetWeapon(name, "auto") then
+            -- the pick must be the weapon actually used for catching,
+            -- not whatever happens to be held (e.g. the cooking Pan)
+            api.Trident.SetAutoUseHeld(false)
+            log("Runaway weapon: " .. name)
+            return name
+        end
+        return nil
+    end
+
+    local function applyRunawayPick(sel)
+        if sel == RUNAWAY_AUTO_LABEL then
+            -- use whatever weapon the user is currently holding (role
+            -- auto-detected by the catch logic: thrower or swinger)
+            api.Trident.SetAutoUseHeld(true)
+            CONFIG.Trident.ChosenWeapon = nil
+            log("Runaway weapon: Auto (uses held weapon)")
+            return sel
+        end
+        return pickRunawayWeapon(sel)
+    end
+
+    local function currentRunawayPick()
+        if CONFIG.Trident.ChosenWeapon then
+            return CONFIG.Trident.ChosenWeapon
+        end
+        if CONFIG.Trident.AutoUseHeld ~= false then
+            return RUNAWAY_AUTO_LABEL
+        end
+        return api.Trident.GetWeapon("auto")
+    end
+
+    local function cycleRunawayWeapon()
+        local weapons = {RUNAWAY_AUTO_LABEL}
+        for _, n in ipairs(api.Trident.ListWeapons("auto")) do
+            weapons[#weapons + 1] = n
+        end
+        local current = currentRunawayPick()
+        local idx = 0
+        for i, n in ipairs(weapons) do
+            if n == current then
+                idx = i
+                break
+            end
+        end
+        return applyRunawayPick(weapons[(idx % #weapons) + 1])
+    end
+
+    FEATURES._addWeaponPicker = function(addButton)
+        addButton("Runaway weapon: click to cycle (Auto = held weapon)", function(button, flash)
+            local name = cycleRunawayWeapon()
+            if flash and name then
+                flash("Weapon: " .. name)
+            end
+        end)
+    end
+
+    FEATURES._addWeaponPickerWind = function(sec)
+        local values = {RUNAWAY_AUTO_LABEL}
+        for _, n in ipairs(api.Trident.ListWeapons("auto")) do
+            values[#values + 1] = n
+        end
+        local value = RUNAWAY_AUTO_LABEL
+        local current = currentRunawayPick()
+        for _, n in ipairs(values) do
+            if n == current then
+                value = n
+                break
+            end
+        end
+        sec:Dropdown({
+            Title = "Runaway weapon",
+            Desc = "Auto = use the weapon you are holding; a specific weapon is unequip/equip-forced for catching, then your task tool is restored",
+            Values = values,
+            Value = value,
+            Callback = function(sel)
+                if sel then
+                    applyRunawayPick(sel)
+                end
+            end,
+        })
+    end
+
     FEATURES._addNpcFilterWind = function(sec, addToggle, shopSync)
         local templates = FEATURES._npcTemplates()
         addToggle({
@@ -15664,7 +16179,7 @@ local function buildUi()
             {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "wash"}},
         },
         ["Manual Mode"] = {
-            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "ihaw", "wash"}},
+            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "softdrink", "ihaw", "wash"}},
         },
         Shop = {
             {"Ingredients", {"grocery"}},
@@ -15689,6 +16204,13 @@ local function buildUi()
                 makeRow(page, FEATURES[id])
                 if id == "simpleall" or id == "manualall" then
                     FEATURES._addNpcFilter(function(spec) makeRow(page, spec) end)
+                end
+                if id == "trident" then
+                    FEATURES._addWeaponPicker(function(text, fn)
+                        makeButton(page, text, function(button)
+                            fn(button, function(t) flashText(button, t, text) end)
+                        end)
+                    end)
                 end
             end
         end
@@ -15878,6 +16400,12 @@ local function buildUi()
                             end
                         else
                             featureToggle(sec, FEATURES[id])
+                            if id == "trident" then
+                                local okWpn, errWpn = pcall(FEATURES._addWeaponPickerWind, sec)
+                                if not okWpn then
+                                    print("[KarinderyaWorkers] runaway weapon picker failed: " .. tostring(errWpn))
+                                end
+                            end
                         end
                     end
                     if pageName == "Karinderya" and section[1] == "Cooking and serving" then
