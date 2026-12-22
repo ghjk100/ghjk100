@@ -1,7 +1,7 @@
 -- Lightning Fork (client-side only), derived from Weapon Preview v6.42 (Karinderya, place 116497287371701).
 -- Each run clones the fork from ReplicatedStorage.Models.Weapons into your backpack (and again after a respawn). It is not equipped for you; there is no menu.
 -- The fork keeps its inspect/transform, colour cycle, throw thunder, T travel and triple-jump flight (G toggles), synced to other script users. The server never gets this tool.
--- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated). Hitting a runaway NPC (IsRunaway in ClientNPCs, same box the game uses) with the bat plays rbxassetid://122606974402688 at the NPC and flings it far with a ragdoll tumble -- every script user sees and hears it (each client replays it itself), see the "runaway fling" block at the bat swing code; knobs on BatSwing.Fling* (shared with VIPPan). Hitting a runaway with the real VIPPan -- Transformed or not -- does the same fling, but VIPPan keeps its OWN default Hit sound untouched (no bonk added, stock clang never muted; the fling itself is silent script-side, other script users see it replay and hear the game's pan hit as usual) (VIPPan uses the same stock swing 76610074501575 / Hit marker / 8x6x10 box, only walk speed changes when Transformed): see the "VIPPan runaway fling" blocks; knobs on PanSwing.* (flight.PanSwing), flight speed knobs still on BatSwing.Fling*.
+-- Top1Bat (real, held): swings play emote 75981039646929 segment tuned to the stock swing timing; while standing still, emote 124086078507690 (kneel) plays randomly once in a while (bundle 31261514737780 Idle1 is the default standing idle); bundle 153765526151 (Heavy Sword) supplies walk/run/climb/jump/fall while holding it. All played on your own Animator so EVERY player sees them (see "Top1Bat swing" block near the end). golden bat shine plus FX/SFX for the swing are script-users only (created locally per client, never replicated). Hitting a runaway NPC (IsRunaway in ClientNPCs, same box the game uses) with the bat plays rbxassetid://122606974402688 at the NPC and flings it far with a ragdoll tumble -- every script user sees and hears it (each client replays it itself), see the "runaway fling" block at the bat swing code; knobs on BatSwing.Fling* (shared with VIPPan). Hitting a runaway with the real VIPPan -- Transformed or not -- does the same fling, but VIPPan keeps its OWN default Hit sound untouched on the swinger's side (no bonk added there, stock clang never muted; local launch silent). Other script users replaying the fling hear pan's own clang at the NPC, synced with the flight (both forms -- same Handle.Hit) (VIPPan uses the same stock swing 76610074501575 / Hit marker / 8x6x10 box, only walk speed changes when Transformed): see the "VIPPan runaway fling" blocks; knobs on PanSwing.* (flight.PanSwing), flight speed knobs still on BatSwing.Fling*.
 -- Re-running destroys the previous copy first. getgenv().WeaponPreview.Destroy() removes the fork and stops everything.
 local env = getgenv()
 if env.WeaponPreview and env.WeaponPreview.Destroy then pcall(env.WeaponPreview.Destroy) end
@@ -6705,8 +6705,9 @@ local BatSwing = {
 }
 flight.BatSwing = BatSwing -- also reachable as getgenv().WeaponPreview.Flight.BatSwing
 -- VIPPan runaway fling (script users only): same far fling + ragdoll tumble as Top1Bat, in BOTH forms -- but the
--- pan's DEFAULT sound is left exactly alone: no bonk is added and the stock Handle.Hit clang is never muted
--- (unlike the bat). Pan launches are silent script-side; everyone hears the game's own pan hit as usual.
+-- pan's DEFAULT sound is left exactly alone on the swinger's side: no bonk is added there and the stock
+-- Handle.Hit clang is never muted (unlike the bat). Other script users replaying the fling DO hear pan's own
+-- clang at the NPC (host follows it, FlingRemoteSound) -- the game's clang only plays on the swinger's client.
 -- Measured live: VIPPan's Tool.Animation is the same stock swing asset as Top1Bat's (76610074501575, "Hit" marker
 -- at 0.233s, verified from its KeyframeSequence), MeleeWeapon loads it and connects onSwingHit for every melee tool
 -- (box 8x6x10 at HRP*CFrame.new(0,0,-4), IsRunaway in ClientNPCs), and Transformed only changes walk speed
@@ -6720,7 +6721,11 @@ local PanSwing = {
 	HitAt = 0.233, -- "Hit" marker time in that clip (0.2333 from the KeyframeSequence; used by the remote watcher)
 	CatchWait = 0.6, -- remote watcher: seconds to wait for the game's catch (IsRunaway -> false) after a replicated swing
 	FlingEnabled = true, -- pan gate (launch also checks BatSwing.FlingEnabled)
-	FlingSilent = true, -- pan launches add NO sound (no bonk/bounce thud) and never mute the stock pan Hit; set false to use the bat bonk
+	FlingSilent = true, -- LOCAL pan launches add NO sound (no bonk/bounce thud) and never mute the stock pan Hit; set false to use the bat bonk locally too
+	FlingRemoteSound = true, -- OTHER script users replaying a pan fling hear pan's OWN clang at the NPC (sound host follows it, both forms -- same Handle.Hit); swinger side stays silent/untouched
+	FlingHitSoundId = "rbxassetid://122799994528543", -- VIPPan stock Handle.Hit (measured on template: vol .5, min10/max10000); fallback when the swinger's actual Hit sound isn't readable on this client
+	FlingHitSoundVolume = 1, -- replay clang volume (stock .5 at inverse falloff is near-silent at fling-watch distance)
+	FlingHitSoundRange = 160, -- replay clang RollOffMaxDistance (same NPC-host pattern as the bat bonk)
 	LastSwingAt = 0, -- os.clock() of the last local VIPPan swing seen by the pan watcher
 	FlingStats = { swings = 0, markerHits = 0, hits = 0, transformedHits = 0, untransformedHits = 0 }, -- hits = swings whose marker launched >=1 runaway
 	RemoteFlingStats = { swings = 0, launches = 0, caught = 0 },
@@ -7153,6 +7158,31 @@ local function batHitSndPlayOn(host, pitch, volScale)
 	s:Play()
 	Debris:AddItem(s, 2)
 end
+local panHitSndTemplate -- lazy Sound template (SoundService), cloned per remote pan replay (pan's OWN Hit id, both forms)
+local function panHitSndPlayOn(host, soundId, volume)
+	if not host then return end
+	if not panHitSndTemplate then
+		local okT, tpl = pcall(function()
+			local t = Instance.new("Sound")
+			t.Name = "WP_PanHitSfx"
+			t.SoundId = PanSwing.FlingHitSoundId or "rbxassetid://122799994528543"
+			t.RollOffMode = Enum.RollOffMode.Inverse
+			t.RollOffMinDistance = 8
+			t.RollOffMaxDistance = PanSwing.FlingHitSoundRange or 160
+			t.Parent = game:GetService("SoundService")
+			return t
+		end)
+		panHitSndTemplate = okT and tpl or nil
+	end
+	if not panHitSndTemplate then return end
+	local s = panHitSndTemplate:Clone()
+	if soundId and soundId ~= "" then s.SoundId = soundId end
+	s.Volume = tonumber(volume) or PanSwing.FlingHitSoundVolume or 1
+	s.PlaybackSpeed = 1 -- pan's default clang at its default speed (no pitch randomization, unlike the bat bonk)
+	s.Parent = host
+	s:Play()
+	Debris:AddItem(s, 2)
+end
 local function batFlingCollectRagdoll(rec, model)
 	rec.tracks, rec.tracksRestored = {}, false
 	local hum = model:FindFirstChildOfClass("Humanoid")
@@ -7267,7 +7297,7 @@ batFlingStep = function(dt)
 							rec.pos = Vector3.new(rec.pos.X, ground.Position.Y + rec.landH, rec.pos.Z)
 							rec.vel = Vector3.new(rec.vel.X * 0.5, -rec.vel.Y * 0.32, rec.vel.Z * 0.5)
 							rec.spin *= 0.45
-							if rec.host then batHitSndPlayOn(rec.host, 0.62, 0.55) end
+							if rec.host and not rec.noBounceSound then batHitSndPlayOn(rec.host, 0.62, 0.55) end
 						else
 							rec.pos = Vector3.new(rec.pos.X, ground.Position.Y + rec.landH, rec.pos.Z)
 							rec.vel = Vector3.zero
@@ -7389,8 +7419,8 @@ local function batFlingLaunch(model, dirFlat, opts) -- opts.silent = true: no bo
 			end
 		end
 	end
-	do -- bonk sound host: follows the subject through the flight (and survives a model despawn); skipped for silent launches (VIPPan)
-		if opts and opts.silent then
+	do -- sound host: follows the subject through the flight (and survives a model despawn); skipped for silent launches (local VIPPan). opts.panSound: replay pan's own clang at the NPC instead of the bonk (remote VIPPan)
+		if opts and opts.silent and not opts.panSound then
 			-- no host, no bonk, no bounce thud (rec.host stays nil; every host use below is nil-guarded)
 		else
 		local host = Instance.new("Part")
@@ -7403,7 +7433,12 @@ local function batFlingLaunch(model, dirFlat, opts) -- opts.silent = true: no bo
 		host.Parent = Workspace
 		rec.host = host
 		Debris:AddItem(host, 4)
-		batHitSndPlayOn(host, 0.95 + math.random() * 0.13, 1)
+		if opts and opts.panSound then
+			rec.noBounceSound = true -- pan clang only at launch; landing stays silent (no bat bounce thud)
+			panHitSndPlayOn(host, opts.panSound.id, opts.panSound.volume)
+		else
+			batHitSndPlayOn(host, 0.95 + math.random() * 0.13, 1)
+		end
 		end
 	end
 	rec.destroyConn = connect(model.Destroying, function() end) -- marker only: the step's Parent check swaps in the ghost next frame (one pivot writer per frame)
@@ -7453,7 +7488,8 @@ local function hookBatHitMarker(track, ch)
 end
 -- ===== VIPPan runaway hit: same fling as Top1Bat, Transformed and untransformed (script users only) =====
 -- Sound: the pan's default Hit sound is NEVER touched here -- no mute, and (FlingSilent) no bonk added on top.
--- The game's own playHitFeedback plays the stock clang on the swinger's client exactly as with any other hit.
+-- The game's own playHitFeedback plays the stock clang on the swinger's client exactly as with any other hit;
+-- other script users replaying THIS fling hear pan's own clang at the NPC instead (see PanSwing.RemoteSwing).
 -- Trigger is the pan swing track's own "Hit" marker, with the game's own hit test from MeleeWeapon.onSwingHit
 -- (box 8x6x10 at HRP*CFrame.new(0,0,-4) over workspace.ClientNPCs, IsRunaway == true) -- identical for both forms,
 -- Transformed only changes walk speed there. Unlike the bat, the stock pose is left alone (the pan has no replacement
@@ -7913,7 +7949,8 @@ end
 
 -- ===== VIPPan runaway fling as seen by the other script users =====
 -- Nothing is sent (same as the bat): runaways are the same ClientNPCs models on every client, so each script user
--- replays the fling itself (silent ragdoll; the pan's default Hit sound comes from the game as usual) when it
+-- replays the fling itself (ragdoll + pan's own clang at the NPC, since the game's clang only plays on the
+-- swinger's client) when it
 -- launches. The trigger differs from the bat: VIPPan has no
 -- script-only swing track, so the signal is the stock swing track (76610074501575, played on the swinger's own
 -- Animator by the game, so it replicates to everyone) STARTING while that player holds a real VIPPan -- in either
@@ -7951,9 +7988,27 @@ do
 				local active = BatSwing.FlingActive
 				if (active and active[m]) or os.clock() - (flungAt[m] or 0) < 1 then return end
 				local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
-				if hrp and batFlingLaunch(m, hrp.Position - from, { silent = PanSwing.FlingSilent }) then
+				if not hrp then return end
+				-- other script users hear the pan's OWN clang at the NPC (the game's clang only plays on the
+				-- swinger's client and fades with distance): read the swinger's actual Hit sound when present
+				-- (same sound in both forms), fall back to PanSwing's measured id. Local hits stay silent.
+				local panSound, hitSnd
+				if PanSwing.FlingRemoteSound then
+					local ch2 = p.Character
+					local tool2 = ch2 and ch2:FindFirstChild(PanSwing.ToolName)
+					local handle2 = tool2 and tool2:FindFirstChild("Handle")
+					hitSnd = handle2 and handle2:FindFirstChild("Hit")
+					panSound = { id = (hitSnd and hitSnd:IsA("Sound") and hitSnd.SoundId) or PanSwing.FlingHitSoundId, volume = PanSwing.FlingHitSoundVolume }
+				end
+				local opts = panSound and { panSound = panSound } or { silent = PanSwing.FlingSilent }
+				if batFlingLaunch(m, hrp.Position - from, opts) then
 					flungAt[m] = os.clock()
 					PanSwing.RemoteFlingStats.launches += 1
+					if panSound and hitSnd and hitSnd:IsA("Sound") and hitSnd.Parent then
+						-- viewer-local only: stop the replicated clang so it doesn't double with the replay at the NPC
+						pcall(function() hitSnd:Stop() end)
+						task.defer(function() if hitSnd.Parent then pcall(function() hitSnd:Stop() end) end end)
+					end
 				end
 			end
 			while getgenv().WeaponPreview == owner and PanSwing.FlingEnabled do
