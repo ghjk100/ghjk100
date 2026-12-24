@@ -141,7 +141,7 @@ local CONFIG = {
         ReleaseLead = 0.4,
         ObstructedFraction = 0.7,
         AutoUseHeld = true,
-        AutoFallbackOwned = false,
+        AutoFallbackOwned = true, -- Auto with nothing usable held: use owned weapons (plan) before the Pan fallback
         FallbackWeaponName = "Pan",
     },
     Kitchen = {
@@ -185,6 +185,23 @@ local CONFIG = {
     Ihaw = {
         Enabled = true,
         Ingredient = "IhawBundle",
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.2,
+        FireGap = 0.1,
+        ConfirmTimeout = 1.5,
+        Linger = 2.0,
+        MaxCooksPerTrip = 8,
+        MovementTimeout = 4,
+        RetryDelay = 2.0,
+        Poll = 0.5,
+        ReturnToOrigin = true,
+    },
+    PutoBumbong = {
+        Enabled = true,
+        Ingredient = "PutoBumbongBundle",
+        -- Shared Bibingka/Puto stall: cook whichever item the prompt asks for.
+        Expansion = "Extension6",
+        Model = "BibingkaPutoBumbong",
         StandOffset = Vector3.new(0, 3, 0),
         SettleTime = 0.2,
         FireGap = 0.1,
@@ -468,6 +485,7 @@ local stats = {
     kitchen = {assigned = 0, rejected = 0, collected = 0, served = 0, trips = 0, failed = 0, status = "idle", assignStatus = "idle", serveStatus = "idle"},
     softdrink = {given = 0, failed = 0, status = "idle", last = ""},
     ihaw = {cooked = 0, failed = 0, status = "idle", last = ""},
+    putobumbong = {cooked = 0, failed = 0, status = "idle", last = ""},
     manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, status = "idle", last = "", cooking = false, tasks = false},
     santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},
     grocery = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""},
@@ -2015,9 +2033,15 @@ function RW.info(name)
         end
     end
 
-    if thrown and not thrown.consumable and not thrown.gunForm then
+    if thrown and not thrown.consumable then
         info.canThrow = true
-        if thrown.throwWhenTransformed then
+        if thrown.gunForm then
+            -- Gun forms (e.g. SnowPistol = transformed tier-3 CandyCane) are
+            -- shot with Activate/aim, same throw path; excluding them here
+            -- made catchRunaway reject the held candy gun as "badweapon".
+            info.isGun = true
+            info.throwForm = true
+        elseif thrown.throwWhenTransformed then
             info.throwForm = true
         elseif thrown.meleeWhenTransformed then
             info.throwForm = false
@@ -2363,13 +2387,21 @@ local function catchRunaway(model, weaponName)
     local throwCfg = RW.config("ThrowWeaponConfig")[weaponName]
     local speed = throwCfg and throwCfg.speed or T.ThrowSpeed
     local throwGap = (throwCfg and throwCfg.cooldown or 1) + 0.1
-    local wantForm = (weaponName == "SnowPistol") and nil or info.throwForm
+    local wantForm = info.throwForm
     local reach = math.min(T.ThrowRange, 58)
+    -- SnowPistol is a config key, not a Tool: the gun is the CandyCane
+    -- tool in transformed form. Equipping by the config key unequipped
+    -- the held cane and then found no "SnowPistol" tool to shoot with.
+    local equipName = (throwCfg and throwCfg.toolName and throwCfg.toolName ~= weaponName and throwCfg.toolName)
+        or (weaponName == "SnowPistol" and "CandyCane" or weaponName)
 
-    local tool, previousTool = smartEquipWeapon(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
+    local tool, previousTool = smartEquipWeapon(character, humanoid, equipName)
     if not tool then
         log("Trident: " .. weaponName .. " is not in the Character or Backpack")
         return "notool"
+    end
+    if equipName == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3 then
+        wantForm = true -- tier-3 cane is only a gun transformed; convert a backpack cane too
     end
     local handle = RW.handleOf(tool, hrp)
     local formOk, formErr = RW.ensureForm(tool, wantForm)
@@ -2377,6 +2409,20 @@ local function catchRunaway(model, weaponName)
         log("Throw: " .. weaponName .. " could not switch to its throwing form (" .. tostring(formErr) .. ")")
         RW.restoreTaskTool(character, humanoid, previousTool, tool)
         return "badform"
+    end
+
+    local function isCandyGun()
+        return tool.Name == "CandyCane" and (tonumber(tool:GetAttribute("CaneTier")) or 0) >= 3
+            and tool:GetAttribute("Transformed") == true
+    end
+    if isCandyGun() then
+        -- Keyed as CandyCane/SnowPistol either way, the gun's own config
+        -- carries the shot speed/cooldown for aim lead and fire gap.
+        local gunCfg = RW.config("ThrowWeaponConfig")["SnowPistol"]
+        if gunCfg then
+            speed = tonumber(gunCfg.speed) or speed
+            throwGap = (tonumber(gunCfg.cooldown) or 1) + 0.1
+        end
     end
 
     local origin = hrp.CFrame
@@ -2489,7 +2535,7 @@ local function catchRunaway(model, weaponName)
             continue
         end
         if tool.Parent ~= character then
-            tool = equipToolByName(character, humanoid, (throwCfg and throwCfg.toolName) or weaponName)
+            tool = equipToolByName(character, humanoid, equipName)
             if not tool then
                 if shotConn then
                     shotConn:Disconnect()
@@ -2564,7 +2610,7 @@ local function catchRunaway(model, weaponName)
             addTrace("MaxSpamSeconds reached")
             break
         end
-        if weaponName == "SnowPistol" and tool:GetAttribute("GunsOut") ~= true then
+        if (weaponName == "SnowPistol" or isCandyGun()) and tool:GetAttribute("GunsOut") ~= true then
             task.wait(0.1)
             continue
         end
@@ -3128,7 +3174,9 @@ function RW.catchAuto(model)
     end
     local plan = RW.plan()
     if not plan.throw and not plan.swing then
-        return "notool"
+        -- No usable owned catch weapon: Pan is the last resort only, not
+        -- the first choice in Auto mode. Returns "notool" itself if unowned.
+        return swingAtRunaway(model, T.FallbackWeaponName or T.SwingWeaponName)
     end
     local result = "failed"
     if plan.throw and aimState.hooked then
@@ -4425,7 +4473,7 @@ local function connectSoftdrinkEvents()
     end)
 end
 
-local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
+local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
 
 function api.Reroll.Start()
     if rerollRunning then
@@ -5367,6 +5415,235 @@ do
     function api.Ihaw.IsRunning()
         return ihawRunning
     end
+
+    -- Bibingka & puto bumbong stall (Extension6): same prompt-cook family as
+    -- ihaw. The shared prompt flips its ActionText to the demanded item
+    -- (Bibingka or Puto Bumbong); cook whichever it asks for. Standalone loop:
+    -- it runs on its own toggle in both Simple and Manual mode, without
+    -- needing Serve/ManualCook/etc. Movement is serialized by acquireMovement.
+    -- IIFE like SantaGift below: this chunk is at Luau's 200-local limit, so
+    -- keep these locals inside their own function.
+    api.PutoBumbong = (function()
+        local module = {}
+    local okStall, StallConfig = pcall(function()
+        return require(ReplicatedStorage:WaitForChild("Modules", 10):WaitForChild("StallConfig", 10))
+    end)
+    local stallCfg = okStall and type(StallConfig) == "table" and StallConfig.Stalls and StallConfig.Stalls.PutoBumbong or nil
+    local putoRunning = false
+    local putoRun = 0
+    local putoConns = {}
+    local putoWake = false
+    local putoBound = nil
+
+    local function putoActive(run)
+        return putoRunning and run == putoRun and not isStale()
+    end
+
+    local function setPutoStatus(run, text)
+        if putoActive(run) then
+            stats.putobumbong.status = text
+        end
+    end
+
+    local function putoIngredient()
+        return (stallCfg and stallCfg.Ingredient) or CONFIG.PutoBumbong.Ingredient
+    end
+
+    local function findPutoPrompt()
+        local plot = getPlot()
+        local expansionName = (stallCfg and stallCfg.Expansion) or CONFIG.PutoBumbong.Expansion
+        local modelName = (stallCfg and stallCfg.Model) or CONFIG.PutoBumbong.Model
+        local extension = plot and plot:FindFirstChild(expansionName)
+        local station = extension and extension:FindFirstChild(modelName)
+        local part = station and station:FindFirstChild("CookPrompt")
+        local prompt = part and part:FindFirstChild("Cook")
+        if prompt and prompt:IsA("ProximityPrompt") and part:IsA("BasePart") then
+            return prompt, part
+        end
+        return nil
+    end
+
+    local function isPutoDemand(prompt)
+        -- Prompt Enabled = an order is waiting (Bibingka or Puto Bumbong).
+        -- Filtering by ActionText starved the loop forever on Bibingka.
+        return prompt ~= nil and prompt.Parent ~= nil and prompt.Enabled == true
+    end
+
+    local function unbindPuto()
+        for _, connection in ipairs(putoConns) do
+            pcall(function()
+                connection:Disconnect()
+            end)
+        end
+        putoConns = {}
+        putoBound = nil
+    end
+
+    local function bindPuto(prompt)
+        if putoBound == prompt then
+            return
+        end
+        unbindPuto()
+        putoBound = prompt
+        if prompt then
+            putoConns[1] = prompt:GetPropertyChangedSignal("Enabled"):Connect(function()
+                putoWake = true
+            end)
+            putoConns[2] = prompt:GetPropertyChangedSignal("ActionText"):Connect(function()
+                putoWake = true
+            end)
+        end
+    end
+
+    local function putoTrip(run, prompt, part)
+        local P = CONFIG.PutoBumbong
+        local ingredient = putoIngredient()
+        local _, _, root = getCharacterParts()
+        if not root then
+            return 0, 0
+        end
+        local origin = root.CFrame
+        local cooks, misses, misplaced = 0, 0, 0
+        local lastCook = os.clock()
+        while putoActive(run) and cooks < P.MaxCooksPerTrip and prompt.Parent do
+            if not isPutoDemand(prompt) then
+                if os.clock() - lastCook >= P.Linger then
+                    break
+                end
+                task.wait(0.05)
+            elseif ingredientStock(ingredient) < 1 then
+                break
+            else
+                local _, _, current = getCharacterParts()
+                if not current then
+                    break
+                end
+
+                local reach = prompt.MaxActivationDistance - 1.5
+                if (current.Position - part.Position).Magnitude > reach then
+                    placeKeepingRotation(current, stats.calm.Land(part.Position + P.StandOffset, current.Parent, part.Position, reach))
+                    task.wait(P.SettleTime + stats.syncGuard.Extra())
+                end
+                local _, _, settled = getCharacterParts()
+                if not settled then
+                    break
+                end
+                if (part.Position - settled.Position).Magnitude > prompt.MaxActivationDistance - 0.5 then
+                    misplaced += 1
+                    if misplaced >= 3 then
+                        break
+                    end
+                else
+                    local stockBefore = ingredientStock(ingredient)
+                    local action = prompt.ActionText
+                    fireproximityprompt(prompt)
+                    local waited = 0
+                    -- Firing consumes one bundle at once; the prompt may also
+                    -- flip to the next demanded item or disable. Stock drop is
+                    -- the primary confirmation, text/disable counts as fired.
+                    while waited < P.ConfirmTimeout and prompt.Parent
+                        and ingredientStock(ingredient) >= stockBefore
+                        and prompt.Enabled and prompt.ActionText == action do
+                        task.wait(0.03)
+                        waited += 0.03
+                    end
+                    if ingredientStock(ingredient) < stockBefore or not prompt.Enabled or prompt.ActionText ~= action then
+                        cooks += 1
+                        stats.putobumbong.cooked += 1
+                        stats.putobumbong.last = action
+                        lastCook = os.clock()
+                    else
+                        misses += 1
+                        if misses >= 2 then
+                            break
+                        end
+                    end
+                    task.wait(P.FireGap)
+                end
+            end
+        end
+        if P.ReturnToOrigin and not isStale() then
+            local _, _, finalRoot = getCharacterParts()
+            if finalRoot then
+                stats.calm.Return(finalRoot, origin)
+            end
+        end
+        return cooks, misses
+    end
+
+    local function putoLoop(run)
+        local P = CONFIG.PutoBumbong
+        local ingredient = putoIngredient()
+        local nextTry = 0
+        stats.putobumbong.status = "running"
+        log("Auto puto bumbong started")
+        while putoActive(run) do
+            local prompt, part = findPutoPrompt()
+            bindPuto(prompt)
+            if not deliveryAvailable then
+                setPutoStatus(run, "unavailable: fireproximityprompt is missing")
+            elseif not prompt then
+                setPutoStatus(run, "no puto bumbong stall found (" .. tostring((stallCfg and stallCfg.Expansion) or P.Expansion) .. ")")
+            elseif not getCharacterParts() then
+                setPutoStatus(run, "no character")
+            elseif not isPutoDemand(prompt) then
+                setPutoStatus(run, "waiting for an order")
+            elseif os.clock() < nextTry then
+                setPutoStatus(run, "retrying")
+            elseif ingredientStock(ingredient) < 1 then
+                setPutoStatus(run, "out of " .. ingredient)
+                nextTry = os.clock() + P.RetryDelay
+            elseif acquireMovement("putobumbong", P.MovementTimeout) then
+                setPutoStatus(run, "cooking " .. tostring(prompt.ActionText))
+                local ok, cooks, misses = pcall(putoTrip, run, prompt, part)
+                releaseMovement("putobumbong")
+                if not ok then
+                    warn("[KarinderyaWorkers] puto bumbong error: " .. tostring(cooks))
+                    stats.putobumbong.failed += 1
+                    nextTry = os.clock() + P.RetryDelay
+                elseif misses > 0 and cooks == 0 then
+                    stats.putobumbong.failed += 1
+                    nextTry = os.clock() + P.RetryDelay
+                    setPutoStatus(run, "the stall ignored the trigger")
+                else
+                    setPutoStatus(run, "waiting for an order")
+                end
+            end
+            local waited = 0
+            while putoActive(run) and not putoWake and waited < P.Poll do
+                task.wait(0.05)
+                waited += 0.05
+            end
+            putoWake = false
+        end
+    end
+
+    function module.Start()
+        if putoRunning then
+            return
+        end
+        putoRunning = true
+        putoRun += 1
+        putoWake = true
+        task.spawn(putoLoop, putoRun)
+    end
+
+    function module.Stop()
+        if not putoRunning then
+            return
+        end
+        putoRunning = false
+        unbindPuto()
+        stats.putobumbong.status = "stopped by user"
+        log("Auto puto bumbong stopped. cooked=" .. stats.putobumbong.cooked .. " failed=" .. stats.putobumbong.failed)
+    end
+
+    function module.IsRunning()
+        return putoRunning
+    end
+
+        return module
+    end)()
 
     api.SantaGift = (function()
         local module = {}
@@ -14468,6 +14745,7 @@ function api.StopAll()
     api.Kitchen.Stop()
     api.Softdrink.Stop()
     api.Ihaw.Stop()
+    api.PutoBumbong.Stop()
     api.ManualCook.Stop()
     api.SantaGift.Stop()
     api.Grocery.Stop()
@@ -15499,17 +15777,18 @@ local function buildUi()
                     or (api.Serve.IsRunning and api.Serve.IsRunning())
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
                     or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
+                    or (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Simple mode) clicked -> " .. (on and "ON" or "OFF"))
                 if on then
                     CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Ihaw.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start)
+                    pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start)
                 else
                     CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop)
+                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Wash.Stop)
                     task.delay(0.8, function()
-                        if not (api.Assign.IsRunning and api.Assign.IsRunning()) and not (api.Serve.IsRunning and api.Serve.IsRunning()) and not (api.Softdrink.IsRunning and api.Softdrink.IsRunning()) and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
+                        if not (api.Assign.IsRunning and api.Assign.IsRunning()) and not (api.Serve.IsRunning and api.Serve.IsRunning()) and not (api.Softdrink.IsRunning and api.Softdrink.IsRunning()) and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
                     end)
@@ -15521,7 +15800,8 @@ local function buildUi()
                 if api.Serve.IsRunning and api.Serve.IsRunning() then n += 1 end
                 if api.Softdrink.IsRunning and api.Softdrink.IsRunning() then n += 1 end
                 if api.Ihaw.IsRunning and api.Ihaw.IsRunning() then n += 1 end
-                return n .. " of 4 running"
+                if api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning() then n += 1 end
+                return n .. " of 5 running"
             end,
         },
         manualall = {
@@ -15533,6 +15813,7 @@ local function buildUi()
                 return cooking or tasks
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
                     or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
+                    or (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Manual mode) clicked -> " .. (on and "ON" or "OFF"))
@@ -15540,15 +15821,15 @@ local function buildUi()
                     CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                     CONFIG.ManualCook.Scoop = true
                     CONFIG.ManualCook.Bussing = true
-                    pcall(api.ManualCook.Start); pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start)
+                    pcall(api.ManualCook.Start); pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start)
                 else
                     CONFIG.ManualCook.Scoop = false
                     CONFIG.ManualCook.Bussing = false
                     CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.Assign.Stop); pcall(api.Softdrink.Stop); pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.Wash.Stop)
+                    pcall(api.Assign.Stop); pcall(api.Softdrink.Stop); pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Wash.Stop)
                     task.delay(0.8, function()
                         local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
-                        if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) then
+                        if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
                     end)
@@ -15561,11 +15842,12 @@ local function buildUi()
                 if CONFIG.ManualCook.Bussing and api.ManualCook.IsRunning and api.ManualCook.IsRunning() then n += 1 end
                 if api.Softdrink.IsRunning and api.Softdrink.IsRunning() then n += 1 end
                 if api.Ihaw.IsRunning and api.Ihaw.IsRunning() then n += 1 end
-                return n .. " of 5 running"
+                if api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning() then n += 1 end
+                return n .. " of 6 running"
             end,
         },
-        _simple = {assign = true, serve = true, softdrink = true, ihaw = true},
-        _manual = {manualcook = true, servedish = true, pickupdirty = true},
+        _simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true},
+        _manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true},
         serve = {
             title = "Auto serve dishes",
             isOn = function() return serveRunning end,
@@ -15600,6 +15882,19 @@ local function buildUi()
                 local text = i.status
                 if i.cooked > 0 or i.failed > 0 then
                     text = text .. " | cooked " .. i.cooked .. " | failed " .. i.failed
+                end
+                return text
+            end,
+        },
+        putobumbong = {
+            title = "Auto cook bibingka & puto bumbong",
+            isOn = function() return api.PutoBumbong.IsRunning() end,
+            setOn = startStop("PutoBumbong"),
+            getText = function()
+                local p = stats.putobumbong
+                local text = p.status
+                if p.cooked > 0 or p.failed > 0 then
+                    text = text .. " | cooked " .. p.cooked .. " | failed " .. p.failed
                 end
                 return text
             end,
@@ -15887,12 +16182,12 @@ local function buildUi()
             end,
         },
     }
-    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "manualcook", "servedish", "pickupdirty", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
+    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "manualcook", "servedish", "pickupdirty", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
     for _, id in ipairs(FEATURE_ORDER) do
         FEATURES[id].id = id
     end
-    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true}
-    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true}
+    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true}
+    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true}
     FEATURES._npcTemplates = function()
         local templates = {}
         local okNC, NC = pcall(function()
@@ -16176,10 +16471,10 @@ local function buildUi()
             {"Gifts", {"santagift"}},
         },
         ["Simple Mode"] = {
-            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "wash"}},
+            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "putobumbong", "wash"}},
         },
         ["Manual Mode"] = {
-            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "softdrink", "ihaw", "wash"}},
+            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "softdrink", "ihaw", "putobumbong", "wash"}},
         },
         Shop = {
             {"Ingredients", {"grocery"}},
@@ -16333,6 +16628,7 @@ local function buildUi()
                         "Carol notes perfect: " .. stats.carol.perfect .. " / " .. stats.carol.notes,
                         "Softdrinks given: " .. formatNumber(stats.softdrink.given),
                         "Ihaw cooked: " .. formatNumber(stats.ihaw.cooked),
+                        "Bibingka/puto cooked: " .. formatNumber(stats.putobumbong.cooked),
                         "Santa gifts opened: " .. formatNumber(stats.santaGift.claimed),
                         "Garbage thrown: " .. formatNumber(stats.garbage.thrown),
                         "Runaways caught: " .. formatNumber(stats.trident.caught),
@@ -17707,6 +18003,7 @@ local function buildUi()
         {caption = "Carol notes perfect", get = function() return stats.carol.perfect .. " / " .. stats.carol.notes end},
         {caption = "Softdrinks given", get = function() return formatNumber(stats.softdrink.given) end},
         {caption = "Ihaw cooked", get = function() return formatNumber(stats.ihaw.cooked) end},
+        {caption = "Bibingka/puto cooked", get = function() return formatNumber(stats.putobumbong.cooked) end},
         {caption = "Santa gifts opened", get = function() return formatNumber(stats.santaGift.claimed) end},
         {caption = "Garbage thrown", get = function() return formatNumber(stats.garbage.thrown) end},
         {caption = "Runaways caught", get = function() return formatNumber(stats.trident.caught) end},
@@ -18385,6 +18682,9 @@ task.spawn(function()
     end
     if CONFIG.Ihaw.Enabled then
         api.Ihaw.Start()
+    end
+    if CONFIG.PutoBumbong.Enabled then
+        api.PutoBumbong.Start()
     end
     if CONFIG.ManualCook.Enabled then
         api.ManualCook.Start()
