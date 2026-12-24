@@ -4408,7 +4408,35 @@ local function softdrinkLoop(run)
         local plot = getPlot()
         local blocked = plot ~= nil and plot:GetAttribute("SoftdrinkReady") == false
         local giving, empty, waiting = {}, {}, false
+        -- Nearest waiting NPC first (flavors were hash-order random before).
+        local orderedFlavors = {}
         for flavor in pairs(counts) do
+            orderedFlavors[#orderedFlavors + 1] = flavor
+        end
+        do
+            local _, _, rootNow = getCharacterParts()
+            local npcsFolder = Workspace:FindFirstChild("ClientNPCs")
+            local function nearestDist(flavor)
+                if not (rootNow and npcsFolder) then
+                    return math.huge
+                end
+                local best = math.huge
+                for npcId, pendingFlavor in pairs(softOrders) do
+                    if pendingFlavor == flavor and not string.match(npcId, "^seed:") then
+                        local npc = npcsFolder:FindFirstChild(npcId)
+                        local part = npc and getModelRoot(npc)
+                        if part then
+                            best = math.min(best, (part.Position - rootNow.Position).Magnitude)
+                        end
+                    end
+                end
+                return best
+            end
+            table.sort(orderedFlavors, function(a, b)
+                return nearestDist(a) < nearestDist(b)
+            end)
+        end
+        for _, flavor in ipairs(orderedFlavors) do
             local state = softState[flavor]
             if not state then
                 state = {call = nil, sentAt = 0, nextTry = 0, failures = 0}
@@ -8077,17 +8105,40 @@ end
 
         local targetOnly = #prompts > 0 and prompts[1].score >= 2
         local firedPrompts = 0
+        local remaining = {}
         for _, entry in ipairs(prompts) do
-            local prompt = entry.prompt
-            if not cooksActive(run) or not heldSoftdrinkAccessory() then
-                break
+            if not targetOnly or entry.score >= 2 then
+                remaining[#remaining + 1] = entry
             end
-            if targetOnly and entry.score < 2 then
+        end
+        while #remaining > 0 do
+            if not cooksActive(run) or not heldSoftdrinkAccessory() then
                 break
             end
             if firedPrompts >= math.max(heldSoftCount, 1) or os.clock() - disposeStartedAt > (trayFull and 14 or 10) then
                 break
             end
+            -- nearest first within the best score tier, from current position
+            local _, _, rootNow = getCharacterParts()
+            local bestScore = -1
+            for _, entry in ipairs(remaining) do
+                if entry.score > bestScore then
+                    bestScore = entry.score
+                end
+            end
+            local bestIdx, bestDist = 1, math.huge
+            for idx, entry in ipairs(remaining) do
+                if entry.score == bestScore then
+                    local pos = promptWorldPosition(entry.prompt)
+                    local dist = (rootNow and pos) and (rootNow.Position - pos).Magnitude or math.huge
+                    if dist < bestDist then
+                        bestDist = dist
+                        bestIdx = idx
+                    end
+                end
+            end
+            local entry = table.remove(remaining, bestIdx)
+            local prompt = entry.prompt
             if not prompt.Enabled then
                 continue
             end
@@ -8248,20 +8299,43 @@ end
             table.sort(matched, function(a, b)
                 return a.score > b.score
             end)
-            local toFire = {}
+            local remaining = {}
             if #matched > 0 then
                 for _, entry in ipairs(matched) do
-                    toFire[#toFire + 1] = entry.prompt
+                    remaining[#remaining + 1] = entry
                 end
             else
-                toFire = prompts
+                for _, prompt in ipairs(prompts) do
+                    remaining[#remaining + 1] = {prompt = prompt, score = 0}
+                end
             end
-            found += #toFire
-            for _, prompt in ipairs(toFire) do
-                tried[prompt] = true
+            found += #remaining
+            while #remaining > 0 do
                 if not cooksActive(run) or not heldFoodAccessory() then
                     break
                 end
+                -- Nearest first within the best score tier, recomputed after
+                -- every hop (score-only order teleported floor-to-floor).
+                local _, _, rootNow = getCharacterParts()
+                local bestScore = -1
+                for _, entry in ipairs(remaining) do
+                    if entry.score > bestScore then
+                        bestScore = entry.score
+                    end
+                end
+                local bestIdx, bestDist = 1, math.huge
+                for idx, entry in ipairs(remaining) do
+                    if entry.score == bestScore then
+                        local pos = promptWorldPosition(entry.prompt)
+                        local dist = (rootNow and pos) and (rootNow.Position - pos).Magnitude or math.huge
+                        if dist < bestDist then
+                            bestDist = dist
+                            bestIdx = idx
+                        end
+                    end
+                end
+                local prompt = table.remove(remaining, bestIdx).prompt
+                tried[prompt] = true
                 local beforeCount = heldFoodCount()
                 standAndWaitShown(prompt, 0.5)
                 firePrompt(prompt)
@@ -8930,10 +9004,15 @@ end
         end
 
         local failStreak = 0
-        for _, prompt in ipairs(findDirtyPrompts()) do
-            if heldDirtyCount() >= carryMax or not cooksActive(run) then
+        local triedPrompts = {}
+        while heldDirtyCount() < carryMax and cooksActive(run) do
+            -- Fresh nearest search from the *current* position each pickup
+            -- (the old snapshot order teleported across the whole dining area).
+            local prompt = findDirtyPrompt(triedPrompts)
+            if not prompt then
                 break
             end
+            triedPrompts[prompt] = true
             local beforeCount = heldDirtyCount()
             standAtPoint(promptWorldPosition(prompt), nil, promptReach(prompt))
             firePrompt(prompt)
