@@ -248,7 +248,8 @@ local CONFIG = {
         Bussing = true,
         Rice = true, -- auto cook rice task: runs alone, starts as soon as the cooker is available
         LugawMulti = 6,
-        PlateCarryMax = 6,
+        PlateCarryMax = 999, -- effectively infinite carry (demand/reserved still bound scooping)
+        BatchCarry = true, -- scoop every needed dish type first, then serve all held plates in one trip
         DirtyCarryMax = 10,
         ScoopFailCooldown = 12,
         ServeGap = 0.1,
@@ -6350,6 +6351,8 @@ end
     local stepAt = 0
     local stirAt = 0
     local lastActionAt = 0
+    local lastAckAt = 0
+    local pendingFire = nil -- {kind, fingerprint, at} awaiting server ack for Add/Chop/Pour
     local lastEquipTry = 0
     local stallAbort = nil
     local menuOutputs = {}
@@ -6667,6 +6670,24 @@ end
         sessionState = state
     end
 
+    local function stateFingerprint(state)
+        if type(state) ~= "table" then
+            return ""
+        end
+        local function tbl(t)
+            if type(t) ~= "table" then
+                return "-"
+            end
+            local parts = {}
+            for k, v in pairs(t) do
+                parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+            end
+            table.sort(parts)
+            return table.concat(parts, ",")
+        end
+        return tostring(state.Stage) .. ":" .. tostring(state.StageStep) .. ":" .. tbl(state.Added) .. ":" .. tbl(state.Chops) .. ":" .. tostring(state.StirCount)
+    end
+
     local function cookTick()
         local state = sessionState
         if type(state) ~= "table" then
@@ -6681,6 +6702,8 @@ end
             stepProg = {add = 1, chop = 1, stir = 0, heat = nil, heatAt = 0, pour = false}
             stepAt = now
             stirAt = 0
+            lastAckAt = now
+            pendingFire = nil
         end
         local prog = stepProg
         if not prog then
@@ -6691,21 +6714,41 @@ end
             equipCookTool()
         end
 
-        if kind == "Add" then
+        -- Ack pacing for Add/Chop/Pour: only advance prog when the server
+        -- state actually changes (Added/Chops/step). Fires landing in the
+        -- post-teleport sync window are silently rejected; counting them
+        -- burned the step and stalled until the StepStall reset.
+        if pendingFire then
+            if stateFingerprint(state) ~= pendingFire.fingerprint then
+                if pendingFire.kind == "Add" then
+                    prog.add += 1
+                elseif pendingFire.kind == "Chop" then
+                    prog.chop += 1
+                elseif pendingFire.kind == "Pour" then
+                    prog.pour = true
+                end
+                lastAckAt = now
+                pendingFire = nil
+            elseif now - pendingFire.at >= 1.0 then
+                pendingFire = nil -- timeout: refire same index below
+            end
+        end
+
+        if not pendingFire and kind == "Add" then
             local items = stepItems(state, step)
             if prog.add <= #items then
                 CookAction:FireServer("Add", items[prog.add])
-                prog.add += 1
+                pendingFire = {kind = "Add", fingerprint = stateFingerprint(state), at = now}
                 lastActionAt = now
                 return true
             end
-        elseif kind == "Chop" then
+        elseif not pendingFire and kind == "Chop" then
             local items = stepItems(state, step)
             local taps = (step and step.Taps) or state.Taps or 1
             local total = #items * taps
             if prog.chop <= total then
                 CookAction:FireServer("Chop", items[math.floor((prog.chop - 1) / taps) + 1])
-                prog.chop += 1
+                pendingFire = {kind = "Chop", fingerprint = stateFingerprint(state), at = now}
                 lastActionAt = now
                 return true
             end
@@ -6721,8 +6764,10 @@ end
             end
         elseif kind == "Stir" then
             local needed = (step and step.Amount) or state.Amount or 1
+            -- Server StirCount is per-step and authoritative; resync instead
+            -- of counting our own fires (rejected fires must not dead-end).
+            prog.stir = math.max(0, tonumber(state.StirCount) or prog.stir or 0)
             if prog.stir < needed and now >= stirAt then
-                prog.stir += 1
                 stirAt = now + CONFIG.ManualCook.StirGap
                 CookAction:FireServer("Stir")
                 lastActionAt = now
@@ -6747,27 +6792,46 @@ end
                 lastActionAt = now
                 return true
             end
-        elseif kind == "Pour" then
+        elseif not pendingFire and kind == "Pour" then
             if not prog.pour then
-                prog.pour = true
                 CookAction:FireServer("Pour")
+                pendingFire = {kind = "Pour", fingerprint = stateFingerprint(state), at = now}
                 lastActionAt = now
                 return true
             end
         end
 
-        if now - stepAt > CONFIG.ManualCook.StepStall and now - lastActionAt > 2.5 then
+        local stallRef = (kind == "Add" or kind == "Chop" or kind == "Pour") and lastAckAt or lastActionAt
+        if now - stepAt > CONFIG.ManualCook.StepStall and now - stallRef > 2.5 then
             if kind == "Add" or kind == "Chop" then
                 -- e.g. Add Kanin with rice stock out: abort cleanly so the main
                 -- loop cooks rice / restarts instead of looping this step forever.
-                stallAbort = "stalled at " .. kind .. " step"
+                stallAbort = "stalled at " .. kind .. " step (" .. tostring(state.Stage) .. ":" .. tostring(state.StageStep) .. " " .. tostring(state.Text or (step and step.Text) or "") .. ")"
             else
                 stepAt = now
                 stepProg = {add = 1, chop = 1, stir = 0, heat = nil, heatAt = 0, pour = false}
                 stirAt = 0
+                pendingFire = nil
+                lastAckAt = now
             end
         end
         return false
+    end
+
+    -- After any trip away from the stove (park/interleave/teleport back):
+    -- clear the pending ack so the current step re-fires at the stove, and
+    -- restart stall timers. Prog counters are ack-paced now (only advance
+    -- on server state change), so they stay truthful across trips; stir
+    -- resyncs from the server's per-step StirCount.
+    local function refreshStepAfterTrip()
+        local now = os.clock()
+        stepAt = now
+        lastActionAt = now
+        lastAckAt = now
+        pendingFire = nil
+        if stepProg and type(sessionState) == "table" then
+            stepProg.stir = math.max(0, tonumber(sessionState.StirCount) or stepProg.stir or 0)
+        end
     end
 
     local function startSession(key)
@@ -6845,6 +6909,7 @@ end
         end
         local lastGuard = 0
         local lastRiceTry = -45
+        local stallKey, stallTries = nil, 0
         while cooksActive(run) and sessionOpen and os.clock() < deadline do
             local yieldUrgent = stats.movementYield.shouldYield("manualcook", -1)
             local yieldPanSafe = stats.movementYield.shouldYield("manualcook", 2) and (not panBusy() or (not panStirBusy() and ((tonumber(sessionState.Heat) or 0) <= 1) and ((api.Wash.IsRunning() and sinkHasDishes()) or stats.movementYield.hasUrgentWaiters("manualcook"))))
@@ -6888,19 +6953,33 @@ end
                 if sessionOpen then
                     equipCookTool()
                     goToStove()
-                    stepAt = os.clock()
-                    lastActionAt = os.clock()
+                    refreshStepAfterTrip()
+                    deadline += os.clock() - pauseStarted -- trip time does not eat the session budget
                 end
+            end
+            if stepKey ~= stallKey then
+                stallKey = stepKey
+                stallTries = 0
             end
             local acted = cookTick()
             if stallAbort then
                 local why = stallAbort
                 stallAbort = nil
-                pcall(function()
-                    CookAction:FireServer("Discard")
-                end)
-                sessionOpen = false
-                return false, why
+                stallTries += 1
+                if stallTries <= 2 and sessionOpen then
+                    -- Transient stall (trip away, rejected actions): re-fire
+                    -- the step instead of discarding the whole dish.
+                    log("Manual cook: retrying stalled step (" .. why .. ")")
+                    equipCookTool()
+                    goToStove()
+                    refreshStepAfterTrip()
+                else
+                    pcall(function()
+                        CookAction:FireServer("Discard")
+                    end)
+                    sessionOpen = false
+                    return false, why
+                end
             end
 
             if os.clock() - lastGuard >= 1.0 then
@@ -6913,9 +6992,11 @@ end
                 local spawnPart = slot and (slot:FindFirstChild("Spawn") or slot:FindFirstChild("PromptPart"))
                 if root and spawnPart and (root.Position - spawnPart.Position).Magnitude > 12 then
                     goToStove()
+                    refreshStepAfterTrip()
                 end
 
                 if sessionOpen and not panBusy() and (counterDishPrompt() or heldSoftdrinkAccessory()) then
+                    local tripStarted = os.clock()
                     if heldSoftdrinkAccessory() then
                         pcall(tryGiveSoftdrink, run)
                     end
@@ -6927,9 +7008,12 @@ end
                     end
                     equipCookTool()
                     goToStove()
+                    refreshStepAfterTrip()
+                    deadline += os.clock() - tripStarted
                 end
 
                 if sessionOpen and not panBusy() and (heldDirtyAccessory() or (CONFIG.ManualCook.Bussing and findDirtyPrompt())) then
+                    local tripStarted = os.clock()
                     setCookStatus(run, "bussing dirty dishes")
                     for _ = 1, 2 do
                         local bOk, bDone = pcall(bussTurn, run)
@@ -6943,6 +7027,8 @@ end
                     end
                     equipCookTool()
                     goToStove()
+                    refreshStepAfterTrip()
+                    deadline += os.clock() - tripStarted
                     setCookStatus(run, "cooking " .. key)
                 end
 
@@ -6951,6 +7037,7 @@ end
                     and os.clock() - lastRiceTry >= 45 then
                     local ricePrompt = riceCooker()
                     if ricePrompt and ricePrompt.Enabled then
+                        local tripStarted = os.clock()
                         setCookStatus(run, "cooking rice during silog")
                         lockRiceCamera(ricePrompt)
                         local yOk, yDone, yWhy = pcall(cookKaninLoop, run, ricePrompt, MC, 25)
@@ -6968,6 +7055,8 @@ end
                         end
                         equipCookTool()
                         goToStove()
+                        refreshStepAfterTrip()
+                        deadline += os.clock() - tripStarted
                         setCookStatus(run, "cooking " .. key)
                     end
                 end
@@ -8084,7 +8173,7 @@ end
         end
         local tried = {}
         local found = 0
-        for _ = 1, 2 do
+        for _ = 1, math.min(24, math.max(2, heldFoodCount() + 1)) do
             if not cooksActive(run) or not heldFoodAccessory() then
                 break
             end
@@ -8325,6 +8414,41 @@ end
             if counterStackWorks == false then
                 break
             end
+            -- Infinite carry removed the old cap-6 brake: bound counter
+            -- scooping by seated demand for this dish so a batch does not
+            -- drain the whole counter tray ahead of actual waiters.
+            do
+                local node, dishKey = prompt, nil
+                for _ = 1, 6 do
+                    if not node then
+                        break
+                    end
+                    dishKey = node:GetAttribute("OrderKey") or dishKey
+                    if node:IsA("Model") and string.match(node.Name, "^Cooked_") then
+                        dishKey = dishKey or string.gsub(node.Name, "^Cooked_", "")
+                        break
+                    end
+                    node = node.Parent
+                end
+                if dishKey then
+                    local plotNow = getPlot()
+                    local npcsNow = Workspace:FindFirstChild("ClientNPCs")
+                    local demand = 0
+                    if plotNow and npcsNow then
+                        for _, model in ipairs(npcsNow:GetChildren()) do
+                            if model:GetAttribute("NPCPlotName") == plotNow.Name and model:GetAttribute("Order") == dishKey then
+                                local hum = model:FindFirstChildOfClass("Humanoid")
+                                if hum and (hum.Sit or hum:GetState() == Enum.HumanoidStateType.Seated) then
+                                    demand += 1
+                                end
+                            end
+                        end
+                    end
+                    if demand > 0 and heldFoodCountFor(dishKey) >= demand then
+                        break
+                    end
+                end
+            end
             prompt = counterDishPrompt()
             if not prompt then
                 break
@@ -8429,7 +8553,35 @@ end
     local function serveTurn(run)
         local MC = CONFIG.ManualCook
         local held = heldFoodAccessory()
-        if held then
+        -- Batch carry: if another dish type is still needed, keep scooping
+        -- (fall through to the scoop path below) instead of serving now.
+        -- Lugaw after non-lugaw plates must serve first (mixed-batch guard
+        -- deeper in the scoop path rejects it).
+        local batchScoopFirst = false
+        if held and MC.BatchCarry == true and not heldSoftdrinkAccessory() then
+            local nextDish = waitingDish()
+            if nextDish then
+                if nextDish ~= "Lugaw" then
+                    batchScoopFirst = true
+                else
+                    local chBatch = LocalPlayer.Character
+                    local allLugaw = chBatch ~= nil
+                    if chBatch then
+                        for _, child in ipairs(chBatch:GetChildren()) do
+                            if child:IsA("Accessory") and child:GetAttribute("IsFood") then
+                                local k = child:GetAttribute("OrderKey")
+                                if k ~= "LugawPlain" and k ~= "LugawGoto" then
+                                    allLugaw = false
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    batchScoopFirst = allLugaw
+                end
+            end
+        end
+        if held and not batchScoopFirst then
             local servedPlate = false
             if os.clock() - lastPlateAttemptAt >= 1.5 then
                 lastPlateAttemptAt = os.clock()
@@ -8650,6 +8802,9 @@ end
         end
         stats.manualcook.last = dish
         lastPlateAttemptAt = os.clock()
+        if MC.BatchCarry == true and waitingDish() then
+            return true -- more dish types to scoop before serving
+        end
         local heldBeforeServe = heldFoodCount()
         local servedPlate, promptCount = serveHeldPlate(run)
         stats.manualcook.served += math.max(0, heldBeforeServe - heldFoodCount())
