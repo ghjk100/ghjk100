@@ -218,7 +218,7 @@ local CONFIG = {
         NotifyGoblin = true,
         NotifyAngpao = true,
         PingEveryone = true, -- ping @everyone on every alert (in message content, not the embed)
-        PollSeconds = 1,
+        PollSeconds = 0.5,
         CooldownSeconds = 120,
         ReArmSeconds = 15,
     },
@@ -5656,7 +5656,7 @@ do
         return module
     end)()
 
-    -- Discord webhook alerts for the goblin (Protect Xmas) and angpao events.
+    -- Discord webhook alerts for the goblin (Protect Xmas) event and admin Ang Pao Rain.
     -- Rising-edge only, with re-arm debounce + per-type cooldown so wave
     -- flicker does not spam. Webhook URL: Config.DiscordNotify.WebhookUrl,
     -- or getgenv().KarinderyaDiscordWebhook set before loading.
@@ -5753,17 +5753,10 @@ do
         end
 
         local function angpaoActive()
-            local folder = Workspace:FindFirstChild(CONFIG.Angpao.FolderName or "AngpaoLocal")
-            if not folder then
-                return false
-            end
-            local pattern = CONFIG.Angpao.NamePattern or "^Angpao%d+$"
-            for _, child in ipairs(folder:GetChildren()) do
-                if child:IsA("BasePart") and child.Name:match(pattern) then
-                    return true
-                end
-            end
-            return false
+            -- Admin-triggered Ang Pao Rain only. AngpaoLocal parts are ambient
+            -- Christmas spawns that wave continuously -- alerting on those
+            -- fired "event started" with no rain active.
+            return Workspace:GetAttribute(stats.eventLock.rainAttr or "GiftRainRunning") == true
         end
 
         local function notifyLoop(run)
@@ -5775,7 +5768,7 @@ do
                 goblin = {isOn = goblinActive, active = false, inactiveAt = nil, lastSent = 0,
                     title = "Goblin event started", desc = "Goblins are attacking the Christmas tree in Karinderya.", color = 15158332},
                 angpao = {isOn = angpaoActive, active = false, inactiveAt = nil, lastSent = 0,
-                    title = "Angpao event started", desc = "Angpaos have spawned on the map.", color = 16766720},
+                    title = "Ang Pao Rain started", desc = "Admin Ang Pao Rain is active.", color = 16766720},
             }
             while running and run == runId and not isStale() do
                 local now = os.clock()
@@ -16360,7 +16353,7 @@ local function buildUi()
             setOn = startStop("DiscordNotify"),
             getText = function()
                 local d = stats.discordNotify
-                local text = d.status .. " | goblin " .. (d.goblin and "active" or "idle") .. " | angpao " .. (d.angpao and "active" or "idle")
+                local text = d.status .. " | goblin " .. (d.goblin and "active" or "idle") .. " | angpao rain " .. (d.angpao and "active" or "idle")
                 if d.sent > 0 or d.failed > 0 then
                     text = text .. " | sent " .. d.sent .. " failed " .. d.failed
                 end
