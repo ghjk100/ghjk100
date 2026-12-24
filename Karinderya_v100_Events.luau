@@ -212,6 +212,22 @@ local CONFIG = {
         Poll = 0.5,
         ReturnToOrigin = true,
     },
+    Fishball = {
+        Enabled = true,
+        Ingredient = "FishballBundle",
+        Expansion = "Extension7",
+        Model = "Fishballan",
+        StandOffset = Vector3.new(0, 3, 0),
+        SettleTime = 0.2,
+        FireGap = 0.1,
+        ConfirmTimeout = 1.5,
+        Linger = 2.0,
+        MaxCooksPerTrip = 8,
+        MovementTimeout = 4,
+        RetryDelay = 2.0,
+        Poll = 0.5,
+        ReturnToOrigin = true,
+    },
     DiscordNotify = {
         Enabled = true,
         WebhookUrl = "https://discord.com/api/webhooks/1585544260105535568/Op6497it8xEdst7EE9fwfJeU24AHN_nKzUU6Sk3oCfIkXZ78X67m8wsZR9YkZ0FN-Fmo", -- paste your Discord channel webhook URL here (keep it secret)
@@ -497,6 +513,7 @@ local stats = {
     softdrink = {given = 0, failed = 0, status = "idle", last = ""},
     ihaw = {cooked = 0, failed = 0, status = "idle", last = ""},
     putobumbong = {cooked = 0, failed = 0, status = "idle", last = ""},
+    fishball = {cooked = 0, failed = 0, status = "idle", last = ""},
     discordNotify = {goblin = false, angpao = false, sent = 0, failed = 0, status = "idle", last = ""},
     manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, riceCooked = 0, status = "idle", last = "", cooking = false, tasks = false, rice = false},
     santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},
@@ -4513,7 +4530,7 @@ local function connectSoftdrinkEvents()
     end)
 end
 
-local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, DiscordNotify = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
+local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, Fishball = {}, DiscordNotify = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
 
 function api.Reroll.Start()
     if rerollRunning then
@@ -5680,6 +5697,231 @@ do
 
     function module.IsRunning()
         return putoRunning
+    end
+
+        return module
+    end)()
+
+    -- Fishballan stall (Extension7): same prompt-cook family as puto. One
+    -- shared prompt flips its ActionText to the demanded item (Fish Ball /
+    -- Kwek-Kwek / Kikyam / Hotdog); cook whichever it asks for while Enabled.
+    -- Standalone loop like puto: own toggle in both Simple and Manual mode.
+    api.Fishball = (function()
+        local module = {}
+    local okStall, StallConfig = pcall(function()
+        return require(ReplicatedStorage:WaitForChild("Modules", 10):WaitForChild("StallConfig", 10))
+    end)
+    local stallCfg = okStall and type(StallConfig) == "table" and StallConfig.Stalls and StallConfig.Stalls.Fishballan or nil
+    local fishRunning = false
+    local fishRun = 0
+    local fishConns = {}
+    local fishWake = false
+    local fishBound = nil
+
+    local function fishActive(run)
+        return fishRunning and run == fishRun and not isStale()
+    end
+
+    local function setFishStatus(run, text)
+        if fishActive(run) then
+            stats.fishball.status = text
+        end
+    end
+
+    local function fishIngredient()
+        return (stallCfg and stallCfg.Ingredient) or CONFIG.Fishball.Ingredient
+    end
+
+    local function findFishPrompt()
+        local plot = getPlot()
+        local expansionName = (stallCfg and stallCfg.Expansion) or CONFIG.Fishball.Expansion
+        local modelName = (stallCfg and stallCfg.Model) or CONFIG.Fishball.Model
+        local extension = plot and plot:FindFirstChild(expansionName)
+        local station = extension and extension:FindFirstChild(modelName)
+        local part = station and station:FindFirstChild("CookPrompt")
+        local prompt = part and part:FindFirstChild("Cook")
+        if prompt and prompt:IsA("ProximityPrompt") and part:IsA("BasePart") then
+            return prompt, part
+        end
+        return nil
+    end
+
+    local function isFishDemand(prompt)
+        -- Prompt Enabled = an order is waiting (any fishballan item).
+        return prompt ~= nil and prompt.Parent ~= nil and prompt.Enabled == true
+    end
+
+    local function unbindFish()
+        for _, connection in ipairs(fishConns) do
+            pcall(function()
+                connection:Disconnect()
+            end)
+        end
+        fishConns = {}
+        fishBound = nil
+    end
+
+    local function bindFish(prompt)
+        if fishBound == prompt then
+            return
+        end
+        unbindFish()
+        fishBound = prompt
+        if prompt then
+            fishConns[1] = prompt:GetPropertyChangedSignal("Enabled"):Connect(function()
+                fishWake = true
+            end)
+            fishConns[2] = prompt:GetPropertyChangedSignal("ActionText"):Connect(function()
+                fishWake = true
+            end)
+        end
+    end
+
+    local function fishTrip(run, prompt, part)
+        local F = CONFIG.Fishball
+        local ingredient = fishIngredient()
+        local _, _, root = getCharacterParts()
+        if not root then
+            return 0, 0
+        end
+        local origin = root.CFrame
+        local cooks, misses, misplaced = 0, 0, 0
+        local lastCook = os.clock()
+        while fishActive(run) and cooks < F.MaxCooksPerTrip and prompt.Parent do
+            if not isFishDemand(prompt) then
+                if os.clock() - lastCook >= F.Linger then
+                    break
+                end
+                task.wait(0.05)
+            elseif ingredientStock(ingredient) < 1 then
+                break
+            else
+                local _, _, current = getCharacterParts()
+                if not current then
+                    break
+                end
+
+                local reach = prompt.MaxActivationDistance - 1.5
+                if (current.Position - part.Position).Magnitude > reach then
+                    placeKeepingRotation(current, stats.calm.Land(part.Position + F.StandOffset, current.Parent, part.Position, reach))
+                    task.wait(F.SettleTime + stats.syncGuard.Extra())
+                end
+                local _, _, settled = getCharacterParts()
+                if not settled then
+                    break
+                end
+                if (part.Position - settled.Position).Magnitude > prompt.MaxActivationDistance - 0.5 then
+                    misplaced += 1
+                    if misplaced >= 3 then
+                        break
+                    end
+                else
+                    local stockBefore = ingredientStock(ingredient)
+                    local action = prompt.ActionText
+                    fireproximityprompt(prompt)
+                    local waited = 0
+                    -- Firing consumes one bundle at once; the prompt may also
+                    -- flip to the next demanded item or disable. Stock drop is
+                    -- the primary confirmation, text/disable counts as fired.
+                    while waited < F.ConfirmTimeout and prompt.Parent
+                        and ingredientStock(ingredient) >= stockBefore
+                        and prompt.Enabled and prompt.ActionText == action do
+                        task.wait(0.03)
+                        waited += 0.03
+                    end
+                    if ingredientStock(ingredient) < stockBefore or not prompt.Enabled or prompt.ActionText ~= action then
+                        cooks += 1
+                        stats.fishball.cooked += 1
+                        stats.fishball.last = action
+                        lastCook = os.clock()
+                    else
+                        misses += 1
+                        if misses >= 2 then
+                            break
+                        end
+                    end
+                    task.wait(F.FireGap)
+                end
+            end
+        end
+        if F.ReturnToOrigin and not isStale() then
+            local _, _, finalRoot = getCharacterParts()
+            if finalRoot then
+                stats.calm.Return(finalRoot, origin)
+            end
+        end
+        return cooks, misses
+    end
+
+    local function fishLoop(run)
+        local F = CONFIG.Fishball
+        local ingredient = fishIngredient()
+        local nextTry = 0
+        stats.fishball.status = "running"
+        log("Auto fishballan started")
+        while fishActive(run) do
+            local prompt, part = findFishPrompt()
+            bindFish(prompt)
+            if not deliveryAvailable then
+                setFishStatus(run, "unavailable: fireproximityprompt is missing")
+            elseif not prompt then
+                setFishStatus(run, "no fishballan stall found (" .. tostring((stallCfg and stallCfg.Expansion) or F.Expansion) .. ")")
+            elseif not getCharacterParts() then
+                setFishStatus(run, "no character")
+            elseif not isFishDemand(prompt) then
+                setFishStatus(run, "waiting for an order")
+            elseif os.clock() < nextTry then
+                setFishStatus(run, "retrying")
+            elseif ingredientStock(ingredient) < 1 then
+                setFishStatus(run, "out of " .. ingredient)
+                nextTry = os.clock() + F.RetryDelay
+            elseif acquireMovement("fishball", F.MovementTimeout) then
+                setFishStatus(run, "cooking " .. tostring(prompt.ActionText))
+                local ok, cooks, misses = pcall(fishTrip, run, prompt, part)
+                releaseMovement("fishball")
+                if not ok then
+                    warn("[KarinderyaWorkers] fishballan error: " .. tostring(cooks))
+                    stats.fishball.failed += 1
+                    nextTry = os.clock() + F.RetryDelay
+                elseif misses > 0 and cooks == 0 then
+                    stats.fishball.failed += 1
+                    nextTry = os.clock() + F.RetryDelay
+                    setFishStatus(run, "the stall ignored the trigger")
+                else
+                    setFishStatus(run, "waiting for an order")
+                end
+            end
+            local waited = 0
+            while fishActive(run) and not fishWake and waited < F.Poll do
+                task.wait(0.05)
+                waited += 0.05
+            end
+            fishWake = false
+        end
+    end
+
+    function module.Start()
+        if fishRunning then
+            return
+        end
+        fishRunning = true
+        fishRun += 1
+        fishWake = true
+        task.spawn(fishLoop, fishRun)
+    end
+
+    function module.Stop()
+        if not fishRunning then
+            return
+        end
+        fishRunning = false
+        unbindFish()
+        stats.fishball.status = "stopped by user"
+        log("Auto fishballan stopped. cooked=" .. stats.fishball.cooked .. " failed=" .. stats.fishball.failed)
+    end
+
+    function module.IsRunning()
+        return fishRunning
     end
 
         return module
@@ -15226,6 +15468,7 @@ function api.StopAll()
     api.Softdrink.Stop()
     api.Ihaw.Stop()
     api.PutoBumbong.Stop()
+    api.Fishball.Stop()
     api.DiscordNotify.Stop()
     api.ManualCook.Stop()
     api.SantaGift.Stop()
@@ -16259,17 +16502,18 @@ local function buildUi()
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
                     or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
                     or (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning())
+                    or (api.Fishball.IsRunning and api.Fishball.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Simple mode) clicked -> " .. (on and "ON" or "OFF"))
                 if on then
                     CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start)
+                    pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start); pcall(api.Fishball.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start)
                 else
                     CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Wash.Stop)
+                    pcall(api.Assign.Stop); pcall(api.Serve.Stop); pcall(api.Softdrink.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Fishball.Stop); pcall(api.Wash.Stop)
                     task.delay(0.8, function()
-                        if not (api.Assign.IsRunning and api.Assign.IsRunning()) and not (api.Serve.IsRunning and api.Serve.IsRunning()) and not (api.Softdrink.IsRunning and api.Softdrink.IsRunning()) and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) then
+                        if not (api.Assign.IsRunning and api.Assign.IsRunning()) and not (api.Serve.IsRunning and api.Serve.IsRunning()) and not (api.Softdrink.IsRunning and api.Softdrink.IsRunning()) and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) and not (api.Fishball.IsRunning and api.Fishball.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
                     end)
@@ -16282,7 +16526,8 @@ local function buildUi()
                 if api.Softdrink.IsRunning and api.Softdrink.IsRunning() then n += 1 end
                 if api.Ihaw.IsRunning and api.Ihaw.IsRunning() then n += 1 end
                 if api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning() then n += 1 end
-                return n .. " of 5 running"
+                if api.Fishball.IsRunning and api.Fishball.IsRunning() then n += 1 end
+                return n .. " of 6 running"
             end,
         },
         manualall = {
@@ -16296,6 +16541,7 @@ local function buildUi()
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
                     or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
                     or (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning())
+                    or (api.Fishball.IsRunning and api.Fishball.IsRunning())
             end,
             setOn = function(on)
                 log("Auto all (Manual mode) clicked -> " .. (on and "ON" or "OFF"))
@@ -16304,16 +16550,16 @@ local function buildUi()
                     CONFIG.ManualCook.Scoop = true
                     CONFIG.ManualCook.Bussing = true
                     CONFIG.ManualCook.Rice = true
-                    pcall(api.ManualCook.Start); pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start)
+                    pcall(api.ManualCook.Start); pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start); pcall(api.Fishball.Start)
                 else
                     CONFIG.ManualCook.Scoop = false
                     CONFIG.ManualCook.Bussing = false
                     CONFIG.ManualCook.Rice = false
                     CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
-                    pcall(api.Assign.Stop); pcall(api.Softdrink.Stop); pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Wash.Stop)
+                    pcall(api.Assign.Stop); pcall(api.Softdrink.Stop); pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Fishball.Stop); pcall(api.Wash.Stop)
                     task.delay(0.8, function()
                         local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
-                        if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not CONFIG.ManualCook.Rice and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) then
+                        if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not CONFIG.ManualCook.Rice and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) and not (api.Fishball.IsRunning and api.Fishball.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
                     end)
@@ -16328,11 +16574,12 @@ local function buildUi()
                 if api.Ihaw.IsRunning and api.Ihaw.IsRunning() then n += 1 end
                 if api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning() then n += 1 end
                 if CONFIG.ManualCook.Rice and api.ManualCook.IsRunning() then n += 1 end
-                return n .. " of 7 running"
+                if api.Fishball.IsRunning and api.Fishball.IsRunning() then n += 1 end
+                return n .. " of 8 running"
             end,
         },
-        _simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true},
-        _manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true, autocookrice = true},
+        _simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true, fishball = true},
+        _manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true, fishball = true, autocookrice = true},
         serve = {
             title = "Auto serve dishes",
             isOn = function() return serveRunning end,
@@ -16367,6 +16614,19 @@ local function buildUi()
                 local text = i.status
                 if i.cooked > 0 or i.failed > 0 then
                     text = text .. " | cooked " .. i.cooked .. " | failed " .. i.failed
+                end
+                return text
+            end,
+        },
+        fishball = {
+            title = "Auto cook fishballan",
+            isOn = function() return api.Fishball.IsRunning() end,
+            setOn = startStop("Fishball"),
+            getText = function()
+                local f = stats.fishball
+                local text = f.status
+                if f.cooked > 0 or f.failed > 0 then
+                    text = text .. " | cooked " .. f.cooked .. " | failed " .. f.failed
                 end
                 return text
             end,
@@ -16706,12 +16966,12 @@ local function buildUi()
             end,
         },
     }
-    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "manualcook", "servedish", "pickupdirty", "autocookrice", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "discordnotify", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
+    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "fishball", "manualcook", "servedish", "pickupdirty", "autocookrice", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "discordnotify", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
     for _, id in ipairs(FEATURE_ORDER) do
         FEATURES[id].id = id
     end
-    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true}
-    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true, autocookrice = true}
+    FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true, fishball = true}
+    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true, fishball = true, autocookrice = true}
     FEATURES._npcTemplates = function()
         local templates = {}
         local okNC, NC = pcall(function()
@@ -16995,10 +17255,10 @@ local function buildUi()
             {"Gifts", {"santagift"}},
         },
         ["Simple Mode"] = {
-            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "putobumbong", "wash"}},
+            {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "putobumbong", "fishball", "wash"}},
         },
         ["Manual Mode"] = {
-            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "autocookrice", "softdrink", "ihaw", "putobumbong", "wash"}},
+            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "autocookrice", "softdrink", "ihaw", "putobumbong", "fishball", "wash"}},
         },
         Shop = {
             {"Ingredients", {"grocery"}},
@@ -17153,6 +17413,7 @@ local function buildUi()
                         "Softdrinks given: " .. formatNumber(stats.softdrink.given),
                         "Ihaw cooked: " .. formatNumber(stats.ihaw.cooked),
                         "Bibingka/puto cooked: " .. formatNumber(stats.putobumbong.cooked),
+                        "Fishballan cooked: " .. formatNumber(stats.fishball.cooked),
                         "Santa gifts opened: " .. formatNumber(stats.santaGift.claimed),
                         "Garbage thrown: " .. formatNumber(stats.garbage.thrown),
                         "Runaways caught: " .. formatNumber(stats.trident.caught),
@@ -18528,6 +18789,7 @@ local function buildUi()
         {caption = "Softdrinks given", get = function() return formatNumber(stats.softdrink.given) end},
         {caption = "Ihaw cooked", get = function() return formatNumber(stats.ihaw.cooked) end},
         {caption = "Bibingka/puto cooked", get = function() return formatNumber(stats.putobumbong.cooked) end},
+        {caption = "Fishballan cooked", get = function() return formatNumber(stats.fishball.cooked) end},
         {caption = "Santa gifts opened", get = function() return formatNumber(stats.santaGift.claimed) end},
         {caption = "Garbage thrown", get = function() return formatNumber(stats.garbage.thrown) end},
         {caption = "Runaways caught", get = function() return formatNumber(stats.trident.caught) end},
@@ -19209,6 +19471,9 @@ task.spawn(function()
     end
     if CONFIG.PutoBumbong.Enabled then
         api.PutoBumbong.Start()
+    end
+    if CONFIG.Fishball.Enabled then
+        api.Fishball.Start()
     end
     if CONFIG.ManualCook.Enabled then
         api.ManualCook.Start()
