@@ -1,4 +1,3 @@
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -213,6 +212,16 @@ local CONFIG = {
         Poll = 0.5,
         ReturnToOrigin = true,
     },
+    DiscordNotify = {
+        Enabled = true,
+        WebhookUrl = "https://discord.com/api/webhooks/1585544260105535568/Op6497it8xEdst7EE9fwfJeU24AHN_nKzUU6Sk3oCfIkXZ78X67m8wsZR9YkZ0FN-Fmo", -- paste your Discord channel webhook URL here (keep it secret)
+        NotifyGoblin = true,
+        NotifyAngpao = true,
+        PingEveryone = true, -- ping @everyone on every alert (in message content, not the embed)
+        PollSeconds = 1,
+        CooldownSeconds = 120,
+        ReArmSeconds = 15,
+    },
     ManualCook = {
         Enabled = true,
         RefillBelow = 5,
@@ -237,6 +246,7 @@ local CONFIG = {
         StartRetryDelay = 6.0,
         Scoop = true,
         Bussing = true,
+        Rice = true, -- auto cook rice task: runs alone, starts as soon as the cooker is available
         LugawMulti = 6,
         PlateCarryMax = 6,
         DirtyCarryMax = 10,
@@ -486,7 +496,8 @@ local stats = {
     softdrink = {given = 0, failed = 0, status = "idle", last = ""},
     ihaw = {cooked = 0, failed = 0, status = "idle", last = ""},
     putobumbong = {cooked = 0, failed = 0, status = "idle", last = ""},
-    manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, status = "idle", last = "", cooking = false, tasks = false},
+    discordNotify = {goblin = false, angpao = false, sent = 0, failed = 0, status = "idle", last = ""},
+    manualcook = {cooked = 0, failed = 0, served = 0, scooped = 0, bussed = 0, riceCooked = 0, status = "idle", last = "", cooking = false, tasks = false, rice = false},
     santaGift = {claimed = 0, failed = 0, status = "idle", last = "", angpao = 0},
     grocery = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""},
     garbage = {thrown = 0, failed = 0, trucks = 0, status = "idle"},
@@ -4473,7 +4484,7 @@ local function connectSoftdrinkEvents()
     end)
 end
 
-local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
+local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, DiscordNotify = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
 
 function api.Reroll.Start()
     if rerollRunning then
@@ -5645,6 +5656,187 @@ do
         return module
     end)()
 
+    -- Discord webhook alerts for the goblin (Protect Xmas) and angpao events.
+    -- Rising-edge only, with re-arm debounce + per-type cooldown so wave
+    -- flicker does not spam. Webhook URL: Config.DiscordNotify.WebhookUrl,
+    -- or getgenv().KarinderyaDiscordWebhook set before loading.
+    api.DiscordNotify = (function()
+        local module = {}
+        local running = false
+        local runId = 0
+
+        local function webhookUrl()
+            local envUrl = env.KarinderyaDiscordWebhook
+            if type(envUrl) == "string" and envUrl ~= "" then
+                return envUrl
+            end
+            local url = CONFIG.DiscordNotify.WebhookUrl
+            return type(url) == "string" and url ~= "" and url or nil
+        end
+
+        local function httpRequestFn()
+            if type(request) == "function" then
+                return request
+            end
+            if type(http) == "table" and type(http.request) == "function" then
+                return http.request
+            end
+            if type(syn) == "table" and type(syn.request) == "function" then
+                return syn.request
+            end
+            return nil
+        end
+
+        local function postToDiscord(title, description, color)
+            local S = stats.discordNotify
+            local url = webhookUrl()
+            if not url then
+                S.failed += 1
+                S.last = "no webhook URL set"
+                log("Discord notify: no webhook URL set (Config.DiscordNotify.WebhookUrl)")
+                return false, "no webhook URL set"
+            end
+            local req = httpRequestFn()
+            if not req then
+                S.failed += 1
+                S.last = "no HTTP request function in executor"
+                log("Discord notify: executor has no request/http_request function")
+                return false, S.last
+            end
+            local payload = {
+                embeds = {{title = title, description = description, color = color}},
+            }
+            if CONFIG.DiscordNotify.PingEveryone == true then
+                -- Mentions inside embeds never ping; @everyone must be in content.
+                payload.content = "@everyone"
+                payload.allowed_mentions = {parse = {"everyone"}}
+            end
+            local body = HttpService:JSONEncode(payload)
+            local ok, res = pcall(req, {Url = url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
+            if not ok then
+                S.failed += 1
+                S.last = tostring(res)
+                log("Discord notify failed: " .. tostring(res))
+                return false, tostring(res)
+            end
+            local code = type(res) == "table" and (res.StatusCode or res.Status) or nil
+            if code == 200 or code == 204 then
+                S.sent += 1
+                S.last = title
+                return true, code
+            end
+            S.failed += 1
+            S.last = "HTTP " .. tostring(code)
+            log("Discord notify failed: HTTP " .. tostring(code))
+            return false, code
+        end
+
+        function module.Test()
+            if not webhookUrl() then
+                return false, "no webhook URL set: paste it into Config.DiscordNotify.WebhookUrl or set getgenv().KarinderyaDiscordWebhook before loading"
+            end
+            return postToDiscord("KarinderyaWorkers test", "Discord event notifications are connected. Goblin and angpao alerts will arrive here.", 3447003)
+        end
+
+        local function goblinActive()
+            local folderName = (stats.eventLock and stats.eventLock.goblinFolder) or "ProtectXmasGoblins"
+            local folder = Workspace:FindFirstChild(folderName) or Workspace:FindFirstChild("ProtectXmasGoblins")
+            if not folder then
+                return false
+            end
+            for _, child in ipairs(folder:GetChildren()) do
+                if child:IsA("Model") then
+                    return true
+                end
+            end
+            return false
+        end
+
+        local function angpaoActive()
+            local folder = Workspace:FindFirstChild(CONFIG.Angpao.FolderName or "AngpaoLocal")
+            if not folder then
+                return false
+            end
+            local pattern = CONFIG.Angpao.NamePattern or "^Angpao%d+$"
+            for _, child in ipairs(folder:GetChildren()) do
+                if child:IsA("BasePart") and child.Name:match(pattern) then
+                    return true
+                end
+            end
+            return false
+        end
+
+        local function notifyLoop(run)
+            local C = CONFIG.DiscordNotify
+            local S = stats.discordNotify
+            S.status = "running"
+            log("Discord event notify started (goblin=" .. tostring(C.NotifyGoblin) .. ", angpao=" .. tostring(C.NotifyAngpao) .. ")")
+            local kinds = {
+                goblin = {isOn = goblinActive, active = false, inactiveAt = nil, lastSent = 0,
+                    title = "Goblin event started", desc = "Goblins are attacking the Christmas tree in Karinderya.", color = 15158332},
+                angpao = {isOn = angpaoActive, active = false, inactiveAt = nil, lastSent = 0,
+                    title = "Angpao event started", desc = "Angpaos have spawned on the map.", color = 16766720},
+            }
+            while running and run == runId and not isStale() do
+                local now = os.clock()
+                for name, kind in pairs(kinds) do
+                    local okNow, onNow = pcall(kind.isOn)
+                    onNow = okNow and onNow == true
+                    S[name] = onNow
+                    if onNow then
+                        kind.inactiveAt = nil
+                        if not kind.active then
+                            kind.active = true
+                            local wanted = name == "goblin" and C.NotifyGoblin == true or C.NotifyAngpao == true
+                            if wanted and now - kind.lastSent >= (C.CooldownSeconds or 120) then
+                                kind.lastSent = now
+                                task.spawn(postToDiscord, kind.title, kind.desc, kind.color)
+                            end
+                        end
+                    elseif kind.active then
+                        kind.inactiveAt = kind.inactiveAt or now
+                        if now - kind.inactiveAt >= (C.ReArmSeconds or 15) then
+                            kind.active = false
+                            kind.inactiveAt = nil
+                        end
+                    end
+                end
+                task.wait(math.max(0.25, tonumber(C.PollSeconds) or 1))
+            end
+            S.status = "stopped by user"
+        end
+
+        function module.Start()
+            if running then
+                return true
+            end
+            if not webhookUrl() then
+                stats.discordNotify.status = "no webhook URL set"
+                log("Discord notify: no webhook URL set - paste your Discord webhook URL into Config.DiscordNotify.WebhookUrl, then toggle again")
+                return false
+            end
+            running = true
+            runId += 1
+            task.spawn(notifyLoop, runId)
+            return true
+        end
+
+        function module.Stop()
+            if not running then
+                return
+            end
+            running = false
+            stats.discordNotify.status = "stopped by user"
+            log("Discord event notify stopped. sent=" .. stats.discordNotify.sent .. " failed=" .. stats.discordNotify.failed)
+        end
+
+        function module.IsRunning()
+            return running
+        end
+
+        return module
+    end)()
+
     api.SantaGift = (function()
         local module = {}
         local giftRunning = false
@@ -6661,60 +6853,51 @@ end
         local lastGuard = 0
         local lastRiceTry = -45
         while cooksActive(run) and sessionOpen and os.clock() < deadline do
-            if stats.movementYield.shouldYield("manualcook", -1) then
-
-                pcall(function()
-                    CookAction:FireServer("Discard")
-                end)
-                sessionOpen = false
-                return false, "yielded"
-            -- Yield movement to higher-priority work (washer priority 1,
-            -- runaway catch priority 2) ONLY at pan-safe moments: never park
-            -- a pan in a Cook/Stir step or at heat > 1 -- unattended it burns
-            -- ("not maintained well"), so keep ticking/stirring instead and
-            -- yield at the next safe window. Pan-safe (not busy): park and
-            -- wait out the other feature's trip (up to 60s) WITHOUT discarding
-            -- the session. Low-heat (<=1) non-stir with a full sink or an
-            -- urgent waiter: short park capped at 6s (heat-1 burn grace ~10s).
-            elseif stats.movementYield.shouldYield("manualcook", 2) and (not panBusy() or (not panStirBusy() and ((tonumber(sessionState.Heat) or 0) <= 1) and ((api.Wash.IsRunning() and sinkHasDishes()) or stats.movementYield.hasUrgentWaiters("manualcook")))) then
+            local yieldUrgent = stats.movementYield.shouldYield("manualcook", -1)
+            local yieldPanSafe = stats.movementYield.shouldYield("manualcook", 2) and (not panBusy() or (not panStirBusy() and ((tonumber(sessionState.Heat) or 0) <= 1) and ((api.Wash.IsRunning() and sinkHasDishes()) or stats.movementYield.hasUrgentWaiters("manualcook"))))
+            local yieldTrident = stats.movementYield.hasWaiter("trident") and os.clock() - stats.movementYield.heldAt > 1.5
+            if yieldUrgent or yieldPanSafe or yieldTrident then
+                -- Park WITHOUT discarding: washer / runaway catch / event work
+                -- takes the movement lock, then this session resumes. The old
+                -- trident/urgent branches discarded the session outright,
+                -- resetting MenuLugaw to its first stage (LagaItlog) on every
+                -- interruption. Park cap follows the pan burn grace by heat
+                -- (busy pan) or 60s when pan-safe.
                 local panSafe = not panBusy()
+                local heatNow = type(sessionState) == "table" and tonumber(sessionState.Heat) or 0
+                local parkCap = panSafe and 60 or (heatNow >= 3 and 4 or heatNow == 2 and 7 or 10)
                 releaseMovement("manualcook", 1.5)
                 local pauseStarted = os.clock()
-                local parkCap = panSafe and 60 or 6
-                while cooksActive(run) and os.clock() - pauseStarted < parkCap do
+                while cooksActive(run) and sessionOpen and os.clock() - pauseStarted < parkCap do
                     if movementOwner == nil and not stats.movementYield.hasUrgentWaiters("manualcook") then
                         break
                     end
                     task.wait(0.1)
                 end
-                local reacquired = acquireMovement("manualcook", MC.MovementTimeout)
+                local reacquired = sessionOpen and acquireMovement("manualcook", MC.MovementTimeout) or false
                 local reacquireTries = 0
-                while not reacquired and panSafe and reacquireTries < 3 and cooksActive(run) do
-                    -- pan-safe park: wait out the holder's trip and retry
-                    -- instead of discarding the session (cooking is not lost)
+                while not reacquired and sessionOpen and cooksActive(run) and reacquireTries < 6 do
+                    -- Keep the session parked (never discard) while the other
+                    -- feature finishes its trip; lower-priority trips
+                    -- (ihaw/puto, priority 4) queue behind this waiter.
                     reacquireTries += 1
                     local waitStarted = os.clock()
-                    while cooksActive(run) and movementOwner ~= nil and os.clock() - waitStarted < 30 do
+                    while cooksActive(run) and sessionOpen and movementOwner ~= nil and os.clock() - waitStarted < 30 do
                         task.wait(0.1)
                     end
-                    reacquired = acquireMovement("manualcook", MC.MovementTimeout)
+                    if sessionOpen and cooksActive(run) then
+                        reacquired = acquireMovement("manualcook", MC.MovementTimeout)
+                    end
                 end
-                if not reacquired then
+                if not reacquired and sessionOpen then
                     return false, "yielded"
                 end
-                equipCookTool()
-                goToStove()
-            elseif stats.movementYield.hasWaiter("trident") and os.clock() - stats.movementYield.heldAt > 1.5 then
-                -- Pan is busy (above): parking it would burn the food, but a
-                -- waiting runaway catch must not starve either (observed: a
-                -- full Lugaw session is pan-busy throughout, so the runaway
-                -- crosses the map and despawns uncaught). Discard now; the
-                -- cook loop restarts this dish right after the catch.
-                pcall(function()
-                    CookAction:FireServer("Discard")
-                end)
-                sessionOpen = false
-                return false, "yielded"
+                if sessionOpen then
+                    equipCookTool()
+                    goToStove()
+                    stepAt = os.clock()
+                    lastActionAt = os.clock()
+                end
             end
             local acted = cookTick()
             if stallAbort then
@@ -7039,7 +7222,13 @@ end
 
     local function cookTurn(run, plan)
         if plan == "Kanin" then
-            return cookKanin(run)
+            local kaninBefore = kaninStock()
+            local okKanin, kaninErr = cookKanin(run)
+            if okKanin and (tostring(kaninErr) == "cooking" or kaninStock() > kaninBefore) then
+                stats.manualcook.riceCooked += 1
+                stats.manualcook.last = "Kanin"
+            end
+            return okKanin, kaninErr
         end
         if not equipCookTool() then
             return false, "no pan"
@@ -7104,6 +7293,14 @@ end
         end
         local kanin = kaninStock()
         local silogStock = menuStock("MenuSilog")
+        -- Auto cook rice: start a batch as soon as the cooker is available
+        -- and no kanin is ready, instead of waiting for silog demand/stock.
+        if MC.Rice == true and kanin == 0 and not riceCooking() then
+            local ricePrompt = riceCooker()
+            if ricePrompt and ricePrompt.Enabled then
+                return "Kanin"
+            end
+        end
         if stockpileOnly() then
             local display = manualDisplay()
             local pot = display and display:FindFirstChild("RicePot")
@@ -7180,6 +7377,27 @@ end
             end
         end
         return nil
+    end
+
+    -- Standalone rice task (Auto cook rice toggle): cook as soon as the
+    -- cooker is available and no kanin is ready. kanin==0 is the trigger
+    -- because cookKaninLoop treats any tray kanin as done (no top-up press).
+    local function ricePlan()
+        local MC = CONFIG.ManualCook
+        if MC.Rice ~= true then
+            return nil
+        end
+        if os.clock() < trayFullUntil then
+            return nil
+        end
+        if kaninStock() ~= 0 or riceCooking() then
+            return nil
+        end
+        local prompt = riceCooker()
+        if not (prompt and prompt.Enabled) then
+            return nil
+        end
+        return "Kanin"
     end
 
     local ORDER_DISH = {
@@ -8917,6 +9135,32 @@ end
                             else
                                 setCookStatus(run, "waiting for movement")
                             end
+                        elseif not cookEnabled and not plateBlocksCook() and not heldFoodAccessory() and ricePlan() == "Kanin" then
+                            -- Auto cook rice alone (Auto cook toggle off): start
+                            -- the batch as soon as the cooker is available.
+                            if acquireMovement("manualcook", MC.MovementTimeout) then
+                                setCookStatus(run, "cooking kanin")
+                                local ok, done, errMsg = pcall(cookTurn, run, "Kanin")
+                                releaseMovement("manualcook")
+                                if not ok then
+                                    warn("[KarinderyaWorkers] manual rice error: " .. tostring(done))
+                                    stats.manualcook.failed += 1
+                                    setCookStatus(run, "error")
+                                    nextTry = os.clock() + MC.StartRetryDelay
+                                elseif tostring(errMsg) == "yielded" then
+                                    setCookStatus(run, "stepped aside, resuming")
+                                    nextTry = os.clock() + MC.CookCooldown
+                                elseif not done then
+                                    stats.manualcook.failed += 1
+                                    setCookStatus(run, tostring(errMsg))
+                                    log("Manual cook failed: " .. tostring(errMsg))
+                                    nextTry = os.clock() + MC.StartRetryDelay
+                                else
+                                    nextTry = os.clock() + MC.CookCooldown
+                                end
+                            else
+                                setCookStatus(run, "waiting for movement")
+                            end
                         elseif (MC.Scoop or MC.Bussing or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())) and heldSoftdrinkAccessory() then
 
                             if acquireMovement("manualcook", MC.MovementTimeout) then
@@ -8988,14 +9232,19 @@ end
         return true
     end
 
+    local function riceWanted()
+        return CONFIG.ManualCook.Rice == true
+    end
+
     local function tasksWanted()
-        return CONFIG.ManualCook.Scoop == true or CONFIG.ManualCook.Bussing == true
+        return CONFIG.ManualCook.Scoop == true or CONFIG.ManualCook.Bussing == true or riceWanted()
     end
 
     -- Published for other features (runaway catch smart tool restore).
     local function syncManualCookState()
         stats.manualcook.cooking = cookEnabled
         stats.manualcook.tasks = tasksWanted()
+        stats.manualcook.rice = riceWanted()
     end
 
     function api.ManualCook.Start()
@@ -9027,6 +9276,10 @@ end
         return cooksRunning and tasksWanted()
     end
 
+    function api.ManualCook.IsRiceRunning()
+        return cooksRunning and riceWanted()
+    end
+
     function api.ManualCook.Stop()
         local wasCooking = cookEnabled
         cookEnabled = false
@@ -9045,7 +9298,7 @@ end
             end
             cooksWake = true
             if wasCooking then
-                log("Auto manual cooking stopped (serve/pickup tasks still running). cooked=" .. stats.manualcook.cooked .. " failed=" .. stats.manualcook.failed)
+                log("Auto manual cooking stopped (tasks still running). cooked=" .. stats.manualcook.cooked .. " failed=" .. stats.manualcook.failed)
             end
             return
         end
@@ -14746,6 +14999,7 @@ function api.StopAll()
     api.Softdrink.Stop()
     api.Ihaw.Stop()
     api.PutoBumbong.Stop()
+    api.DiscordNotify.Stop()
     api.ManualCook.Stop()
     api.SantaGift.Stop()
     api.Grocery.Stop()
@@ -15811,6 +16065,7 @@ local function buildUi()
                 local cooking = api.ManualCook.IsCooking and api.ManualCook.IsCooking()
                 local tasks = api.ManualCook.IsTasksRunning and api.ManualCook.IsTasksRunning()
                 return cooking or tasks
+                    or (api.ManualCook.IsRiceRunning and api.ManualCook.IsRiceRunning())
                     or (api.Softdrink.IsRunning and api.Softdrink.IsRunning())
                     or (api.Ihaw.IsRunning and api.Ihaw.IsRunning())
                     or (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning())
@@ -15821,15 +16076,17 @@ local function buildUi()
                     CONFIG.AssignFilter.AssignAll = true; CONFIG.AssignFilter.SelectedOnly = false
                     CONFIG.ManualCook.Scoop = true
                     CONFIG.ManualCook.Bussing = true
+                    CONFIG.ManualCook.Rice = true
                     pcall(api.ManualCook.Start); pcall(api.Assign.Start); pcall(api.Serve.Start); pcall(api.Softdrink.Start); pcall(api.Wash.Start); pcall(api.Grocery.Start); pcall(api.Ihaw.Start); pcall(api.PutoBumbong.Start)
                 else
                     CONFIG.ManualCook.Scoop = false
                     CONFIG.ManualCook.Bussing = false
+                    CONFIG.ManualCook.Rice = false
                     CONFIG.AssignFilter.AssignAll = false; CONFIG.AssignFilter.SelectedOnly = false
                     pcall(api.Assign.Stop); pcall(api.Softdrink.Stop); pcall(api.ManualCook.Stop); pcall(api.Serve.Stop); pcall(api.Ihaw.Stop); pcall(api.PutoBumbong.Stop); pcall(api.Wash.Stop)
                     task.delay(0.8, function()
                         local mc = api.ManualCook.IsRunning and api.ManualCook.IsRunning()
-                        if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) then
+                        if not mc and not CONFIG.ManualCook.Scoop and not CONFIG.ManualCook.Bussing and not CONFIG.ManualCook.Rice and not (api.Ihaw.IsRunning and api.Ihaw.IsRunning()) and not (api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning()) then
                             pcall(api.Wash.Stop)
                         end
                     end)
@@ -15843,11 +16100,12 @@ local function buildUi()
                 if api.Softdrink.IsRunning and api.Softdrink.IsRunning() then n += 1 end
                 if api.Ihaw.IsRunning and api.Ihaw.IsRunning() then n += 1 end
                 if api.PutoBumbong.IsRunning and api.PutoBumbong.IsRunning() then n += 1 end
-                return n .. " of 6 running"
+                if CONFIG.ManualCook.Rice and api.ManualCook.IsRunning() then n += 1 end
+                return n .. " of 7 running"
             end,
         },
         _simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true},
-        _manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true},
+        _manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true, autocookrice = true},
         serve = {
             title = "Auto serve dishes",
             isOn = function() return serveRunning end,
@@ -15979,6 +16237,32 @@ local function buildUi()
                 return text
             end,
         },
+        autocookrice = {
+            title = "Auto cook rice",
+            isOn = function() return CONFIG.ManualCook.Rice == true and api.ManualCook.IsRunning() end,
+            setOn = function(on)
+                CONFIG.ManualCook.Rice = on
+                if on then
+                    -- rice runs in the ManualCook loop without Auto cook, and
+                    -- starts as soon as the cooker is available
+                    if api.ManualCook.StartTasks then
+                        api.ManualCook.StartTasks()
+                    end
+                else
+                    if api.ManualCook.StopTasks then
+                        api.ManualCook.StopTasks()
+                    end
+                end
+            end,
+            getText = function()
+                local m = stats.manualcook
+                local text = CONFIG.ManualCook.Rice == true and "rice when cooker free" or "off"
+                if (m.riceCooked or 0) > 0 then
+                    text = text .. " | batches " .. m.riceCooked
+                end
+                return text
+            end,
+        },
         santagift = {
             title = "Auto claim Santa gift",
             isOn = function() return api.SantaGift.IsRunning() end,
@@ -16066,6 +16350,19 @@ local function buildUi()
                 end
                 if x.last ~= "" then
                     text = text .. " | " .. x.last
+                end
+                return text
+            end,
+        },
+        discordnotify = {
+            title = "Discord alerts (goblin & angpao)",
+            isOn = function() return api.DiscordNotify.IsRunning() end,
+            setOn = startStop("DiscordNotify"),
+            getText = function()
+                local d = stats.discordNotify
+                local text = d.status .. " | goblin " .. (d.goblin and "active" or "idle") .. " | angpao " .. (d.angpao and "active" or "idle")
+                if d.sent > 0 or d.failed > 0 then
+                    text = text .. " | sent " .. d.sent .. " failed " .. d.failed
                 end
                 return text
             end,
@@ -16182,12 +16479,12 @@ local function buildUi()
             end,
         },
     }
-    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "manualcook", "servedish", "pickupdirty", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
+    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "manualcook", "servedish", "pickupdirty", "autocookrice", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "discordnotify", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
     for _, id in ipairs(FEATURE_ORDER) do
         FEATURES[id].id = id
     end
     FEATURES._simple = {assign = true, serve = true, softdrink = true, ihaw = true, putobumbong = true}
-    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true}
+    FEATURES._manual = {manualcook = true, servedish = true, pickupdirty = true, putobumbong = true, autocookrice = true}
     FEATURES._npcTemplates = function()
         local templates = {}
         local okNC, NC = pcall(function()
@@ -16474,7 +16771,7 @@ local function buildUi()
             {"Auto (Simple mode)", {"simpleall", "serve", "softdrink", "ihaw", "putobumbong", "wash"}},
         },
         ["Manual Mode"] = {
-            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "softdrink", "ihaw", "putobumbong", "wash"}},
+            {"Auto (Manual mode)", {"manualall", "manualcook", "servedish", "pickupdirty", "autocookrice", "softdrink", "ihaw", "putobumbong", "wash"}},
         },
         Shop = {
             {"Ingredients", {"grocery"}},
@@ -16484,7 +16781,7 @@ local function buildUi()
             {"Events", {"carol"}},
         },
         Events = {
-            {"Protect the Christmas Tree", {"xmas"}},
+            {"Protect the Christmas Tree", {"xmas", "discordnotify"}},
         },
         ["Admin Abuse"] = {
             {"Rain events", {"adminrain", "admindouble", "admingift"}},
@@ -18726,6 +19023,10 @@ task.spawn(function()
         api.Events.Xmas.Start()
     end
 
+    end
+
+    if CONFIG.DiscordNotify and CONFIG.DiscordNotify.Enabled then
+        api.DiscordNotify.Start()
     end
 end)
 
