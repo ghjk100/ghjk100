@@ -668,6 +668,7 @@ local MOVEMENT_DEFAULT_TIMEOUT = 10
 stats.movementYield = {
     heldAt = 0,
     reacquireBlock = {},
+    waitSince = {}, -- per-owner first-wait timestamp for queue aging (anti-starvation)
 }
 
 stats.eventLock = {
@@ -721,12 +722,24 @@ stats.syncGuard.OwnerProbe = function()
     return movementOwner
 end
 
+local function effectivePriority(waiter, now)
+    -- Anti-starvation aging: a waiter gains one priority level every 2s of
+    -- waiting (tracked per owner across reacquire retries, so back-to-back
+    -- high-priority loops like the angpao collector cannot starve manualcook
+    -- forever). Capped at -3 (admin rain level).
+    local since = stats.movementYield.waitSince[waiter.owner] or waiter.enqueuedAt or now
+    local aged = waiter.priority - math.floor(math.max(0, now - since) / 2)
+    return math.max(-3, aged)
+end
+
 local function isNextInLine(waiter)
     local now = os.clock()
+    local myEff = effectivePriority(waiter, now)
     for _, other in ipairs(movementQueue) do
         if other ~= waiter and other.expires > now then
-            if other.priority < waiter.priority
-                or (other.priority == waiter.priority and other.ticket < waiter.ticket) then
+            local otherEff = effectivePriority(other, now)
+            if otherEff < myEff
+                or (otherEff == myEff and other.ticket < waiter.ticket) then
                 return false
             end
         end
@@ -759,7 +772,14 @@ local function acquireMovement(owner, timeout)
         priority = MOVEMENT_PRIORITY[owner] or 4,
         ticket = movementTicket,
         expires = os.clock() + timeout + 1,
+        enqueuedAt = os.clock(),
     }
+    do
+        local since = stats.movementYield.waitSince[owner]
+        if not since or os.clock() - since > 30 then
+            stats.movementYield.waitSince[owner] = waiter.enqueuedAt -- fresh aging window
+        end
+    end
     movementQueue[#movementQueue + 1] = waiter
     local waited = 0
     local granted = false
@@ -781,6 +801,7 @@ local function acquireMovement(owner, timeout)
     if granted then
         movementOwner = owner
         stats.movementYield.heldAt = os.clock()
+        stats.movementYield.waitSince[owner] = nil
     end
     return granted
 end
@@ -1716,7 +1737,7 @@ do
         while angpaoRunning and not isStale() do
             local C = CONFIG.Calm
             local limit = (flush and C.Enabled and C.AngpaoBatch > 0 and C.AngpaoSession) or A.MaxSessionSeconds
-            if collected + failed > 0 and (os.clock() - startedAt >= limit or stats.movementYield.hasUrgentWaiters("angpao") or stats.eventLock.Blocks("angpao")) then
+            if collected + failed > 0 and (os.clock() - startedAt >= limit or stats.movementYield.hasUrgentWaiters("angpao") or stats.movementYield.hasWaiter("manualcook") or stats.eventLock.Blocks("angpao")) then
                 break
             end
             local _, _, nowRoot = getCharacterParts()
@@ -8808,7 +8829,7 @@ end
         local heldBeforeServe = heldFoodCount()
         local servedPlate, promptCount = serveHeldPlate(run)
         stats.manualcook.served += math.max(0, heldBeforeServe - heldFoodCount())
-        if (promptCount or 0) > 0 then
+        if heldFoodCount() < heldBeforeServe then
             lastServePromptAt = os.clock()
         end
         return servedPlate, servedPlate and nil or "counter dish not served"
@@ -8934,7 +8955,7 @@ end
                 local heldBeforeServe = heldFoodCount()
                 servedPlate, promptCount = serveHeldPlate(run)
                 stats.manualcook.served += math.max(0, heldBeforeServe - heldFoodCount())
-                if (promptCount or 0) > 0 then
+                if heldFoodCount() < heldBeforeServe then
                     lastServePromptAt = os.clock()
                 end
                 if servedPlate then
@@ -9153,7 +9174,7 @@ end
         local heldBeforeServe = heldFoodCount()
         local servedPlate, promptCount = serveHeldPlate(run)
         stats.manualcook.served += math.max(0, heldBeforeServe - heldFoodCount())
-        if (promptCount or 0) > 0 then
+        if heldFoodCount() < heldBeforeServe then
             lastServePromptAt = os.clock()
         end
         return servedPlate, servedPlate and nil or "plate not served: " .. dish
@@ -9377,6 +9398,7 @@ end
         stats.manualcook.status = "running"
         log("Auto manual cooking started")
         local nextTry = 0
+        local serveFailStreak, serveFailHeld, serveBlockedUntil = 0, -1, 0
         while cooksActive(run) do
             local plot = getPlot()
             if not plot then
@@ -9404,7 +9426,7 @@ end
                 else
                     cupSinceAt = 0
                 end
-                if (heldFoodAccessory() or heldSoftdrinkAccessory()) and os.clock() - lastPlateAttemptAt >= 1.5 then
+                if (heldFoodAccessory() or heldSoftdrinkAccessory()) and os.clock() - lastPlateAttemptAt >= 1.5 and os.clock() >= serveBlockedUntil and (not heldFoodAccessory() or not allHeldPlatesDead()) then
 
                     if acquireMovement("manualcook", MC.MovementTimeout) then
                         setCookStatus(run, "serving customer")
@@ -9414,6 +9436,27 @@ end
                             warn("[KarinderyaWorkers] manual serve error: " .. tostring(done))
                         elseif not done then
                             setCookStatus(run, tostring(errMsg))
+                            -- Unservable held plate(s) (e.g. the one remaining
+                            -- customer's plate cannot be served): after 3
+                            -- straight failures with unchanged hands, stop
+                            -- preempting cooking for 60s and retry later.
+                            local hc = heldFoodCount()
+                            if hc > 0 then
+                                if hc == serveFailHeld then
+                                    serveFailStreak += 1
+                                else
+                                    serveFailHeld = hc
+                                    serveFailStreak = 1
+                                end
+                                if serveFailStreak >= 3 then
+                                    serveBlockedUntil = os.clock() + 60
+                                    serveFailStreak = 0
+                                    log("Manual serve: held plate(s) not servable right now; resuming other work, serving retries in 60s")
+                                end
+                            end
+                        else
+                            serveFailStreak = 0
+                            serveBlockedUntil = 0
                         end
                         nextTry = os.clock() + MC.ServeGap
                     else
@@ -9568,6 +9611,9 @@ end
                                 end
                                 if not done then
                                     setCookStatus(run, tostring(errMsg))
+                                    if serveDish ~= "Counter" and not string.match(tostring(errMsg), "^hands busy") and tostring(errMsg) ~= "plate not served" and tostring(errMsg) ~= "dead plate held" then
+                                        scoopFailAt[serveDish] = os.clock() + 12
+                                    end
                                     if not string.match(tostring(errMsg), "^hands busy") then
                                         log("Manual serve: " .. tostring(errMsg))
                                     end
