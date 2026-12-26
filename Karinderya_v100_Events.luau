@@ -7180,52 +7180,54 @@ end
         local lastGuard = 0
         local lastRiceTry = -45
         local stallKey, stallTries = nil, 0
-        while cooksActive(run) and sessionOpen and os.clock() < deadline do
+        while cooksActive(run) and sessionOpen do
+            -- Only an active admin event (rain / goblin / gift) may pull the
+            -- movement lock away mid-session. Previously we ALSO yielded to
+            -- trident waiters and the washer at "pan-safe" moments: during
+            -- MenuLugaw Stage 3 Chop (heat 0) that ping-ponged release ->
+            -- reacquire every ~8s, starving cookTick so no Chop fires ever
+            -- landed and the server discarded the idle session. Those lower-
+            -- priority features now simply wait between sessions.
             local yieldUrgent = stats.movementYield.shouldYield("manualcook", -1)
-            local yieldPanSafe = stats.movementYield.shouldYield("manualcook", 2) and (not panBusy() or (not panStirBusy() and ((tonumber(sessionState.Heat) or 0) <= 1) and ((api.Wash.IsRunning() and sinkHasDishes()) or stats.movementYield.hasUrgentWaiters("manualcook"))))
-            local yieldTrident = stats.movementYield.hasWaiter("trident") and os.clock() - stats.movementYield.heldAt > 1.5
-            if yieldUrgent or yieldPanSafe or yieldTrident then
-                -- Park WITHOUT discarding: washer / runaway catch / event work
-                -- takes the movement lock, then this session resumes. The old
-                -- trident/urgent branches discarded the session outright,
-                -- resetting MenuLugaw to its first stage (LagaItlog) on every
-                -- interruption. Park cap follows the pan burn grace by heat
-                -- (busy pan) or 60s when pan-safe.
-                local panSafe = not panBusy()
+            if yieldUrgent then
                 local heatNow = type(sessionState) == "table" and tonumber(sessionState.Heat) or 0
-                local parkCap = panSafe and 60 or (heatNow >= 3 and 4 or heatNow == 2 and 7 or 10)
+                local parkCap = heatNow >= 3 and 4 or heatNow == 2 and 7 or 10
                 releaseMovement("manualcook", 1.5)
                 local pauseStarted = os.clock()
+                setCookStatus(run, "stepped aside for event; keeping the pan")
                 while cooksActive(run) and sessionOpen and os.clock() - pauseStarted < parkCap do
-                    if movementOwner == nil and not stats.movementYield.hasUrgentWaiters("manualcook") then
+                    local dt = task.wait(0.1)
+                    deadline += dt -- trip time does not eat the cooking budget
+                    if stats.eventLock.Blocks("manualcook") == nil and movementOwner == nil then
                         break
                     end
+                end
+            end
+
+            -- Never leave the session running without the movement lock, and
+            -- never abandon a live session just because reacquire failed once:
+            -- keep waiting (budget frozen) until we can return to the stove or
+            -- the server itself ends the session. Old "return false, yielded"
+            -- made cookLoop call startSession -> Discard -> restart at LagaItlog.
+            if movementOwner ~= "manualcook" then
+                local beforeWait = os.clock()
+                local got = acquireMovement("manualcook", MC.MovementTimeout)
+                deadline += os.clock() - beforeWait
+                if not got then
+                    if sessionOpen then
+                        setCookStatus(run, "waiting to return to the pan")
+                    end
                     task.wait(0.1)
+                    continue
                 end
-                local reacquired = sessionOpen and acquireMovement("manualcook", MC.MovementTimeout) or false
-                local reacquireTries = 0
-                while not reacquired and sessionOpen and cooksActive(run) and reacquireTries < 6 do
-                    -- Keep the session parked (never discard) while the other
-                    -- feature finishes its trip; lower-priority trips
-                    -- (ihaw/puto, priority 4) queue behind this waiter.
-                    reacquireTries += 1
-                    local waitStarted = os.clock()
-                    while cooksActive(run) and sessionOpen and movementOwner ~= nil and os.clock() - waitStarted < 30 do
-                        task.wait(0.1)
-                    end
-                    if sessionOpen and cooksActive(run) then
-                        reacquired = acquireMovement("manualcook", MC.MovementTimeout)
-                    end
-                end
-                if not reacquired and sessionOpen then
-                    return false, "yielded"
-                end
-                if sessionOpen then
-                    equipCookTool()
-                    goToStove()
-                    refreshStepAfterTrip()
-                    deadline += os.clock() - pauseStarted -- trip time does not eat the session budget
-                end
+                equipCookTool()
+                goToStove()
+                refreshStepAfterTrip()
+                setCookStatus(run, "cooking " .. key)
+            end
+
+            if os.clock() >= deadline then
+                break
             end
             if stepKey ~= stallKey then
                 stallKey = stepKey
@@ -7236,13 +7238,14 @@ end
                 local why = stallAbort
                 stallAbort = nil
                 stallTries += 1
-                if stallTries <= 2 and sessionOpen then
+                if stallTries <= 4 and sessionOpen then
                     -- Transient stall (trip away, rejected actions): re-fire
                     -- the step instead of discarding the whole dish.
                     log("Manual cook: retrying stalled step (" .. why .. ")")
                     equipCookTool()
                     goToStove()
                     refreshStepAfterTrip()
+                    deadline += 0.5 -- retry time does not eat the cooking budget
                 else
                     pcall(function()
                         CookAction:FireServer("Discard")
