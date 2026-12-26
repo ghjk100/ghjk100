@@ -344,22 +344,6 @@ local CONFIG = {
         Poll = 0.25,
         ReturnToOrigin = true,
     },
-    Carol = {
-        Enabled = true,
-        StandOffset = Vector3.new(0, 3, 0),
-        SettleTime = 0.4,
-        MaxPromptAttempts = 4,
-        StartWait = 1.5,
-        ResultWait = 15,
-        MaxSongSeconds = 90,
-        AfterSongWait = 1.0,
-        FailCooldown = 20,
-        NoStartCooldown = 30,
-        GuardRadius = 5,
-        MovementTimeout = 30,
-        Poll = 1.0,
-        ReturnToOrigin = true,
-    },
     Events = {
         Xmas = {
             Enabled = true,
@@ -520,7 +504,6 @@ local stats = {
     grocery = {bought = 0, spent = 0, failed = 0, status = "idle", last = ""},
     garbage = {thrown = 0, failed = 0, trucks = 0, status = "idle"},
     wash = {trips = 0, washed = 0, failed = 0, status = "idle", counterSeen = false},
-    carol = {songs = 0, notes = 0, perfect = 0, good = 0, reward = 0, failed = 0, status = "idle", last = ""},
     antiAfk = {nudges = 0, status = "off"},
 }
 
@@ -4551,7 +4534,7 @@ local function connectSoftdrinkEvents()
     end)
 end
 
-local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, Fishball = {}, DiscordNotify = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}, Carol = {}}
+local api = {Config = CONFIG, Stats = stats, AntiAFK = {}, Reroll = {}, WakeBot = {}, Angpao = {}, Trident = {}, Kitchen = {}, Assign = {}, Serve = {}, Softdrink = {}, Ihaw = {}, PutoBumbong = {}, Fishball = {}, DiscordNotify = {}, ManualCook = {}, Grocery = {}, Garbage = {}, Wash = {}}
 
 function api.Reroll.Start()
     if rerollRunning then
@@ -10632,542 +10615,6 @@ do
     end
 end
 
-do
-    local RunService = game:GetService("RunService")
-
-    local carolRunning = false
-    local carolRun = 0
-    local carolConns = {}
-    local carolEventsFor = nil
-    local guardConn = nil
-    local guardPosition = nil
-    local song = {started = false, result = nil, notes = nil}
-    local failedHouses = {}
-    local tapRun = nil
-    local gameTap = nil
-    local frameStep = 1 / 60
-    local carolModule = nil
-
-    local function carolActive(run)
-        return carolRunning and run == carolRun and not isStale()
-    end
-
-    local function setCarolStatus(run, text)
-        if carolActive(run) then
-            stats.carol.status = text
-        end
-    end
-
-    local function resolveCarol()
-        if carolModule then
-            return carolModule
-        end
-        local modules = ReplicatedStorage:FindFirstChild("Modules")
-        local configModule = modules and modules:FindFirstChild("AngpaoCarolConfig")
-        local folder = Remotes:FindFirstChild("AngpaoCarol")
-        local startRemote = folder and folder:FindFirstChild("Start")
-        local tapRemote = folder and folder:FindFirstChild("Tap")
-        local resultRemote = folder and folder:FindFirstChild("Result")
-        if not (configModule and startRemote and tapRemote and resultRemote) then
-            return nil
-        end
-        local ok, config = pcall(require, configModule)
-        if not (ok and type(config) == "table" and type(config.Attr) == "table" and type(config.Rhythm) == "table"
-            and type(config.FolderName) == "string" and type(config.HousePattern) == "string") then
-            return nil
-        end
-        carolModule = {Config = config, Start = startRemote, Tap = tapRemote, Result = resultRemote}
-        return carolModule
-    end
-
-    local function computeNoteTimes(data)
-        if type(data) ~= "table" then
-            return nil
-        end
-        local bpm, count = tonumber(data.Bpm), tonumber(data.Notes)
-        local leadIn, start = tonumber(data.LeadIn), tonumber(data.Start)
-        if not (bpm and bpm > 0 and count and count >= 1 and count <= 64 and leadIn and start) then
-            return nil
-        end
-        local every = tonumber(data.NoteEvery) or 1
-        local beat = 60 / bpm
-        local notes = table.create(count)
-        for i = 1, count do
-            notes[i] = start + (leadIn + (i - 1) * every) * beat
-        end
-        return notes
-    end
-
-    local function shouldFireThisFrame(now, target, step)
-        return now + step * 0.5 >= target
-    end
-
-    local function debugName(f)
-        local ok, name = pcall(debug.info, f, "n")
-        return ok and name or nil
-    end
-
-    local function debugSource(f)
-        local ok, source = pcall(debug.info, f, "s")
-        return ok and tostring(source) or ""
-    end
-
-    local function upvaluesOf(f)
-        local ok, ups = pcall(debug.getupvalues, f)
-        return ok and type(ups) == "table" and ups or nil
-    end
-
-    local function findGameTap(startRemote)
-        if type(getconnections) ~= "function" then
-            return nil
-        end
-        local okList, list = pcall(getconnections, startRemote.OnClientEvent)
-        if not okList or type(list) ~= "table" then
-            return nil
-        end
-        for _, connection in ipairs(list) do
-            local handler = connection.Function
-            if type(handler) == "function" and debugSource(handler):find("AngpaoCarolController", 1, true) then
-                for _, up in pairs(upvaluesOf(handler) or {}) do
-                    if type(up) == "function" and debugName(up) == "startSong" then
-                        for _, up2 in pairs(upvaluesOf(up) or {}) do
-                            if type(up2) == "function" and debugName(up2) == "tap" then
-                                return up2
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return nil
-    end
-
-    local function readGameSession()
-        if type(gameTap) ~= "function" then
-            return nil
-        end
-        for _, value in pairs(upvaluesOf(gameTap) or {}) do
-            if type(value) == "table" and type(value.notes) == "table" and type(value.hits) == "table" then
-                return value
-            end
-        end
-        return nil
-    end
-
-    local function endTapRun()
-        local run = tapRun
-        if run and run.conn then
-            run.conn:Disconnect()
-            run.conn = nil
-        end
-    end
-
-    local function sendTap(run, noteIndex)
-        local session = readGameSession()
-        if session and not session.over and type(session.notes[noteIndex]) == "number" then
-            local lastTapBefore = session.lastTap
-            local ok, err = pcall(gameTap, noteIndex)
-            if not ok then
-                gameTap = nil
-                log("Auto carol: the game's tap() errored, using the remote instead: " .. tostring(err))
-            end
-            if session.lastTap ~= lastTapBefore then
-                run.viaGame += 1
-                run.devs[noteIndex] = session.lastTap - run.notes[noteIndex]
-                return
-            end
-        end
-        local stamp = Workspace:GetServerTimeNow()
-        if pcall(function() run.module.Tap:FireServer(stamp, noteIndex) end) then
-            run.viaRemote += 1
-            run.devs[noteIndex] = stamp - run.notes[noteIndex]
-        end
-    end
-
-    local function verifyAgainstGame(run)
-        run.verified = true
-        local session = readGameSession()
-        if not session then
-            return
-        end
-        local worst = 0
-        for i, t in ipairs(run.notes) do
-            local theirs = session.notes[i]
-            if type(theirs) ~= "number" then
-                worst = math.huge
-                break
-            end
-            worst = math.max(worst, math.abs(theirs - t))
-        end
-        if worst > 0.005 then
-            log(string.format("Auto carol: my note times differ from the game's by %.3fs, using the game's list", worst))
-            run.notes = table.clone(session.notes)
-        end
-    end
-
-    local function beginRun(module, notes, label, alreadyHit)
-        endTapRun()
-        local good = tonumber(module.Config.Rhythm.Good) or 0.2
-        local run = {module = module, notes = notes, index = 1, devs = {}, label = label, verified = false, viaGame = 0, viaRemote = 0, late = 0}
-        tapRun = run
-        local now = Workspace:GetServerTimeNow()
-        while run.index <= #notes and (now - notes[run.index] > good or (alreadyHit and alreadyHit[run.index])) do
-            if not (alreadyHit and alreadyHit[run.index]) then
-                run.late += 1
-            end
-            run.index += 1
-        end
-        run.conn = RunService.Heartbeat:Connect(function(dt)
-            if tapRun ~= run or not carolRunning then
-                return
-            end
-            frameStep += (math.clamp(dt, 0.004, 0.1) - frameStep) * 0.2
-            local current = Workspace:GetServerTimeNow()
-            while run.index <= #run.notes do
-                local i = run.index
-                if not shouldFireThisFrame(current, run.notes[i], frameStep) then
-                    break
-                end
-                run.index += 1
-                if not run.verified then
-                    verifyAgainstGame(run)
-                end
-                if current - run.notes[i] > good then
-                    run.late += 1
-                else
-                    sendTap(run, i)
-                end
-            end
-            if run.index > #run.notes and run.conn then
-                run.conn:Disconnect()
-                run.conn = nil
-            end
-        end)
-    end
-
-    local function pickupRunningSong(module)
-        local session = readGameSession()
-        if session and not session.over then
-            log("Auto carol: picked up a song that was already running at " .. tostring(session.house))
-            beginRun(module, table.clone(session.notes), tostring(session.house), session.hits)
-        end
-    end
-
-    local function onCarolStart(data)
-        local module = carolModule
-        if not (carolRunning and module) then
-            return
-        end
-        song.started, song.result = true, nil
-        song.notes = computeNoteTimes(data)
-        gameTap = findGameTap(module.Start) or gameTap
-        if not song.notes then
-            log("Auto carol: the Start payload was not understood, no taps for this song")
-            return
-        end
-        log(string.format("Auto carol: song at %s, %d notes, the game's tap() is %s", tostring(data.House), #song.notes,
-            gameTap and "reachable" or "NOT reachable (remote only, the HUD will show MISS)"))
-        beginRun(module, song.notes, tostring(data.House))
-    end
-
-    local function onCarolResult(data)
-        local run = tapRun
-        endTapRun()
-        song.result = type(data) == "table" and data or {Ok = false}
-        if type(data) ~= "table" then
-            return
-        end
-        local summary = ""
-        if run then
-            local sent, sum, worst = 0, 0, 0
-            for _, dev in pairs(run.devs) do
-                sent += 1
-                sum += dev
-                worst = math.max(worst, math.abs(dev))
-            end
-            summary = string.format(" | taps %d (game %d, remote %d, late %d), deviation mean %+.0f ms, worst %.0f ms",
-                sent, run.viaGame, run.viaRemote, run.late, sent > 0 and sum / sent * 1000 or 0, worst * 1000)
-        end
-        local S = stats.carol
-        if data.Ok then
-            S.songs += 1
-            S.notes += tonumber(data.Notes) or 0
-            S.perfect += tonumber(data.Perfect) or 0
-            S.good += tonumber(data.Good) or 0
-            S.reward += tonumber(data.Reward) or 0
-            S.last = tostring(data.House) .. " +" .. tostring(data.Reward)
-            log(string.format("Auto carol: %s +%s angpao, %s perfect, %s good of %s%s", tostring(data.House), tostring(data.Reward),
-                tostring(data.Perfect), tostring(data.Good), tostring(data.Notes), summary))
-        else
-            log("Auto carol: the song ended without a reward: " .. tostring(data.Reason or "no details") .. summary)
-        end
-    end
-
-    local function disconnectCarolEvents()
-        for _, connection in ipairs(carolConns) do
-            connection:Disconnect()
-        end
-        table.clear(carolConns)
-        carolEventsFor = nil
-    end
-
-    local function ensureCarolEvents(module)
-        if carolEventsFor == module.Start then
-            return
-        end
-        disconnectCarolEvents()
-        carolEventsFor = module.Start
-        carolConns[#carolConns + 1] = module.Start.OnClientEvent:Connect(onCarolStart)
-        carolConns[#carolConns + 1] = module.Result.OnClientEvent:Connect(onCarolResult)
-        gameTap = findGameTap(module.Start) or gameTap
-        pickupRunningSong(module)
-    end
-
-    local function finishedHouses(module)
-        local set = {}
-        for name in string.gmatch(tostring(LocalPlayer:GetAttribute(module.Config.Attr.Done) or ""), "[^,]+") do
-            set[name] = true
-        end
-        return set
-    end
-
-    local function nextHouse(module, fromPosition)
-        local folder = Workspace:FindFirstChild(module.Config.FolderName)
-        if not folder then
-            return nil
-        end
-        local done, best, bestDistance = finishedHouses(module), nil, math.huge
-        for _, part in ipairs(folder:GetChildren()) do
-            if part:IsA("BasePart") and part.Name:match(module.Config.HousePattern) and not done[part.Name]
-                and (failedHouses[part.Name] or 0) < os.clock() then
-                local prompt = part:FindFirstChild("CarolPrompt")
-                if prompt and prompt:IsA("ProximityPrompt") then
-                    local distance = (part.Position - fromPosition).Magnitude
-                    if distance < bestDistance then
-                        best, bestDistance = part, distance
-                    end
-                end
-            end
-        end
-        return best
-    end
-
-    local function triggerPrompt(prompt, attempt)
-        if attempt % 2 == 1 and type(fireproximityprompt) == "function" then
-            pcall(fireproximityprompt, prompt)
-        else
-            prompt:InputHoldBegin()
-            task.wait(prompt.HoldDuration + 0.15)
-            prompt:InputHoldEnd()
-        end
-    end
-
-    local function carolTurn(run, module, house)
-        local C = CONFIG.Carol
-        local prompt = house:FindFirstChild("CarolPrompt")
-        local _, _, root = getCharacterParts()
-        if not (prompt and root and house.Parent) then
-            return "bahay vanished"
-        end
-        if finishedHouses(module)[house.Name] then
-            return "already done"
-        end
-        local origin = root.CFrame
-        song.started, song.result, song.notes = false, nil, nil
-        guardPosition = stats.calm.Land(house.Position + C.StandOffset, root.Parent, house.Position, prompt.MaxActivationDistance - 1.5)
-        env.AutoCarolBusy = true
-        setCarolStatus(run, "going to " .. house.Name)
-        placeKeepingRotation(root, guardPosition)
-        task.wait(C.SettleTime + stats.syncGuard.Extra())
-
-        local outcome
-        for attempt = 1, C.MaxPromptAttempts do
-            if song.started or not carolActive(run) or stats.eventLock.Blocks("carol") then
-                break
-            end
-            if prompt.Enabled then
-                triggerPrompt(prompt, attempt)
-            end
-            local waitedFrom = os.clock()
-            while not song.started and carolActive(run) and not stats.eventLock.Blocks("carol") and os.clock() - waitedFrom < C.StartWait do
-                task.wait(0.1)
-            end
-        end
-
-        if song.started then
-            setCarolStatus(run, "singing at " .. house.Name)
-            local limit = C.MaxSongSeconds
-            if song.notes and #song.notes > 0 then
-                limit = math.max(10, song.notes[#song.notes] - Workspace:GetServerTimeNow() + C.ResultWait)
-            end
-            local startedWaiting = os.clock()
-            while not song.result and carolActive(run) and not stats.eventLock.Blocks("carol") and os.clock() - startedWaiting < limit do
-                task.wait(0.2)
-            end
-            if song.result and song.result.Ok then
-                outcome = "done"
-                setCarolStatus(run, string.format("%s done: +%s angpao", house.Name, tostring(song.result.Reward)))
-            elseif song.result then
-                outcome = "no reward"
-                failedHouses[house.Name] = os.clock() + C.FailCooldown
-            elseif stats.eventLock.Blocks("carol") then
-                outcome = "yielded"
-            elseif carolActive(run) then
-                outcome = "no result"
-                failedHouses[house.Name] = os.clock() + C.FailCooldown
-            else
-                outcome = "stopped"
-            end
-            local settleFrom = os.clock()
-            while carolActive(run) and os.clock() - settleFrom < C.AfterSongWait do
-                task.wait(0.1)
-            end
-        else
-            outcome = stats.eventLock.Blocks("carol") and "yielded" or (carolActive(run) and "no start" or "stopped")
-            if outcome == "no start" then
-                failedHouses[house.Name] = os.clock() + C.NoStartCooldown
-            end
-        end
-
-        guardPosition = nil
-        if C.ReturnToOrigin and not isStale() then
-            local _, _, finalRoot = getCharacterParts()
-            if finalRoot then
-                stats.calm.Return(finalRoot, origin)
-            end
-        end
-        return outcome
-    end
-
-    local function carolLoop(run)
-        local C = CONFIG.Carol
-        stats.carol.status = "running"
-        log("Auto carol started")
-        while carolActive(run) do
-            local module = resolveCarol()
-            local _, _, root = getCharacterParts()
-            if module then
-                ensureCarolEvents(module)
-            end
-            if not module then
-                setCarolStatus(run, "event remotes not found")
-            elseif not root then
-                setCarolStatus(run, "no character")
-            elseif Workspace:GetAttribute(module.Config.Attr.Active) ~= true then
-                setCarolStatus(run, "waiting for the event")
-            elseif LocalPlayer:GetAttribute(module.Config.Attr.Singing) ~= nil then
-                setCarolStatus(run, "a song is already running")
-            else
-                local house = nextHouse(module, root.Position)
-                if not house then
-                    setCarolStatus(run, "no bahay available")
-                elseif acquireMovement("carol", C.MovementTimeout) then
-                    if stats.movementYield.hasUrgentWaiters("carol") then
-
-                        releaseMovement("carol")
-                        setCarolStatus(run, "letting a higher-priority feature go first")
-                        task.wait(0.5)
-                    else
-                        local ok, result = pcall(carolTurn, run, module, house)
-                        guardPosition = nil
-                        env.AutoCarolBusy = false
-                        releaseMovement("carol")
-                        if not ok then
-                            warn("[KarinderyaWorkers] carol error: " .. tostring(result))
-                            stats.carol.failed += 1
-                            failedHouses[house.Name] = os.clock() + C.FailCooldown
-                            setCarolStatus(run, "error, retrying")
-                        elseif result == "no start" or result == "no reward" or result == "no result" then
-                            stats.carol.failed += 1
-                            log("Auto carol: " .. house.Name .. " gave nothing (" .. result .. ")")
-                            setCarolStatus(run, house.Name .. ": " .. result)
-                        end
-                    end
-                else
-                    setCarolStatus(run, "waiting for the other features to stop moving")
-                end
-            end
-            local waited = 0
-            while carolActive(run) and waited < C.Poll do
-                task.wait(0.05)
-                waited += 0.05
-            end
-        end
-    end
-
-    function api.Carol.Start()
-        if carolRunning then
-            return
-        end
-        carolRunning = true
-        carolRun += 1
-
-        guardConn = RunService.Heartbeat:Connect(function()
-            local position = guardPosition
-            if not position then
-                return
-            end
-            if stats.eventLock.Blocks("carol") then
-                return
-            end
-            local _, _, root = getCharacterParts()
-            if root and (root.Position - position).Magnitude > CONFIG.Carol.GuardRadius then
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.CFrame = CFrame.new(position) * (root.CFrame - root.CFrame.Position)
-            end
-        end)
-        task.spawn(carolLoop, carolRun)
-    end
-
-    function api.Carol.Stop()
-        if not carolRunning then
-            return
-        end
-        carolRunning = false
-        if guardConn then
-            guardConn:Disconnect()
-            guardConn = nil
-        end
-        disconnectCarolEvents()
-        endTapRun()
-        guardPosition = nil
-        env.AutoCarolBusy = false
-        stats.carol.status = "stopped by user"
-        log(string.format("Auto carol stopped. songs=%d perfect=%d/%d angpao=%d failed=%d", stats.carol.songs, stats.carol.perfect,
-            stats.carol.notes, stats.carol.reward, stats.carol.failed))
-    end
-
-    function api.Carol.IsRunning()
-        return carolRunning
-    end
-
-    function api.Carol.SelfTest()
-        local results = {}
-        local notes = computeNoteTimes({Bpm = 96, Notes = 12, LeadIn = 4, NoteEvery = 2, Start = 1000})
-        results.noteFormula = notes ~= nil and math.abs(notes[1] - 1002.5) < 1e-9 and math.abs(notes[12] - 1016.25) < 1e-9
-        results.rejectsBadPayload = computeNoteTimes({Bpm = 0}) == nil and computeNoteTimes(nil) == nil
-        local random = Random.new(7)
-        local worst = 0
-        for _ = 1, 500 do
-            local target = random:NextNumber(5, 6)
-            local clock, estimate = random:NextNumber(0, 1), 1 / 60
-            while clock <= target + 1 do
-                local dt = random:NextNumber(0.006, 0.04)
-                clock += dt
-                estimate += (math.clamp(dt, 0.004, 0.1) - estimate) * 0.2
-                if shouldFireThisFrame(clock, target, estimate) then
-                    worst = math.max(worst, math.abs(clock - target))
-                    break
-                end
-            end
-        end
-        results.worstFrameErrorMs = worst * 1000
-        results.framePolicyOk = worst < 0.05
-        results.ok = results.noteFormula and results.rejectsBadPayload and results.framePolicyOk
-        return results
-    end
-end
-
 api.Events = {Xmas = {}}
 do
     local XC = CONFIG.Events.Xmas
@@ -15551,7 +14998,6 @@ function api.StopAll()
     api.Shop.StopAll()
     api.Garbage.Stop()
     api.Wash.Stop()
-    api.Carol.Stop()
     api.Events.Xmas.Stop()
     api.AdminAbuse.StopAll()
     pcall(function()
@@ -16880,19 +16326,6 @@ local function buildUi()
                 return text
             end,
         },
-        carol = {
-            title = "Auto carol (angpao caroling)",
-            isOn = function() return api.Carol.IsRunning() end,
-            setOn = startStop("Carol"),
-            getText = function()
-                local c = stats.carol
-                local text = c.status
-                if c.songs > 0 or c.failed > 0 then
-                    text = text .. " | songs " .. c.songs .. " | perfect " .. c.perfect .. "/" .. c.notes .. " | angpao +" .. formatNumber(c.reward) .. " | failed " .. c.failed
-                end
-                return text
-            end,
-        },
         xmas = {
             title = "Protect the Christmas Tree (goblins)",
             isOn = function() return api.Events.Xmas.IsRunning() end,
@@ -17041,7 +16474,7 @@ local function buildUi()
             end,
         },
     }
-    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "fishball", "manualcook", "servedish", "pickupdirty", "autocookrice", "grocery", "garbage", "wash", "santagift", "carol", "xmas", "discordnotify", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
+    local FEATURE_ORDER = {"reroll", "wake", "angpao", "trident", "assign", "serve", "softdrink", "ihaw", "putobumbong", "fishball", "manualcook", "servedish", "pickupdirty", "autocookrice", "grocery", "garbage", "wash", "santagift", "xmas", "discordnotify", "adminrain", "admindouble", "admingift", "adminpiso", "adminshop", "adminmerchant"}
     for _, id in ipairs(FEATURE_ORDER) do
         FEATURES[id].id = id
     end
@@ -17340,7 +16773,6 @@ local function buildUi()
         },
         Outdoors = {
             {"Collecting and catching", {"angpao", "trident"}},
-            {"Events", {"carol"}},
         },
         Events = {
             {"Protect the Christmas Tree", {"xmas", "discordnotify"}},
@@ -17487,8 +16919,6 @@ local function buildUi()
                         "Angpao collected: " .. formatNumber(stats.angpao.collected),
                         "Ingredients bought: " .. formatNumber(stats.grocery.bought),
                         "Dishes washed: " .. formatNumber(stats.wash.washed),
-                        "Carol angpao earned: " .. formatNumber(stats.carol.reward),
-                        "Carol notes perfect: " .. stats.carol.perfect .. " / " .. stats.carol.notes,
                         "Softdrinks given: " .. formatNumber(stats.softdrink.given),
                         "Ihaw cooked: " .. formatNumber(stats.ihaw.cooked),
                         "Bibingka/puto cooked: " .. formatNumber(stats.putobumbong.cooked),
@@ -18864,8 +18294,6 @@ local function buildUi()
         {caption = "Angpao collected", get = function() return formatNumber(stats.angpao.collected) end},
         {caption = "Ingredients bought", get = function() return formatNumber(stats.grocery.bought) end},
         {caption = "Dishes washed", get = function() return formatNumber(stats.wash.washed) end},
-        {caption = "Carol angpao earned", get = function() return formatNumber(stats.carol.reward) end},
-        {caption = "Carol notes perfect", get = function() return stats.carol.perfect .. " / " .. stats.carol.notes end},
         {caption = "Softdrinks given", get = function() return formatNumber(stats.softdrink.given) end},
         {caption = "Ihaw cooked", get = function() return formatNumber(stats.ihaw.cooked) end},
         {caption = "Bibingka/puto cooked", get = function() return formatNumber(stats.putobumbong.cooked) end},
@@ -19569,9 +18997,6 @@ task.spawn(function()
     end
     if CONFIG.Wash.Enabled then
         api.Wash.Start()
-    end
-    if CONFIG.Carol.Enabled then
-        api.Carol.Start()
     end
     if CONFIG.AdminAbuse.Rain.Enabled then
         api.AdminAbuse.Rain.Start()
