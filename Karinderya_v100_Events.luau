@@ -7005,19 +7005,45 @@ end
         end
 
         if not pendingFire and kind == "Add" then
+            -- Same authoritative approach as Chop: state.Added records which
+            -- items are already in the pot (item -> true), so a rejected or
+            -- double-acked Add never desyncs which item we fire next.
             local items = stepItems(state, step)
-            if prog.add <= #items then
-                CookAction:FireServer("Add", items[prog.add])
+            local added = (type(state.Added) == "table" and state.Added) or {}
+            local nextItem = nil
+            if next(added) ~= nil then
+                for _, item in ipairs(items) do
+                    if not added[item] then
+                        nextItem = item
+                        break
+                    end
+                end
+            elseif prog.add <= #items then
+                nextItem = items[prog.add]
+            end
+            if nextItem then
+                CookAction:FireServer("Add", nextItem)
                 pendingFire = {kind = "Add", fingerprint = stateFingerprint(state), at = now}
                 lastActionAt = now
                 return true
             end
         elseif not pendingFire and kind == "Chop" then
+            -- Drive Chop directly from server state.Chops (authoritative per
+            -- item tap counts). Counting our own fires drifted whenever a tap
+            -- was rejected/double-acked, so Stage 3:1 (Garlic/Onion/Ginger,
+            -- 4 taps each) could ask for the wrong item and stall forever.
             local items = stepItems(state, step)
             local taps = (step and step.Taps) or state.Taps or 1
-            local total = #items * taps
-            if prog.chop <= total then
-                CookAction:FireServer("Chop", items[math.floor((prog.chop - 1) / taps) + 1])
+            local chops = (type(state.Chops) == "table" and state.Chops) or {}
+            local nextItem = nil
+            for _, item in ipairs(items) do
+                if (tonumber(chops[item]) or 0) < taps then
+                    nextItem = item
+                    break
+                end
+            end
+            if nextItem then
+                CookAction:FireServer("Chop", nextItem)
                 pendingFire = {kind = "Chop", fingerprint = stateFingerprint(state), at = now}
                 lastActionAt = now
                 return true
@@ -7238,7 +7264,7 @@ end
                 local why = stallAbort
                 stallAbort = nil
                 stallTries += 1
-                if stallTries <= 4 and sessionOpen then
+                if stallTries <= 12 and sessionOpen then
                     -- Transient stall (trip away, rejected actions): re-fire
                     -- the step instead of discarding the whole dish.
                     log("Manual cook: retrying stalled step (" .. why .. ")")
