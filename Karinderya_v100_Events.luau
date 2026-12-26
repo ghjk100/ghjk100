@@ -488,7 +488,7 @@ local CONFIG = {
     },
     UI = {
         Enabled = true,
-        Library = "windui",
+        Library = (env and env.KarinderyaUILibrary) or "windui", -- phone/Delta: getgenv().KarinderyaUILibrary="builtin" skips the GitHub WindUI fetch
         ToggleKey = Enum.KeyCode.RightShift,
         StartVisible = true,
     },
@@ -17371,6 +17371,10 @@ local function buildUi()
     end
 
     if U.Library == "windui" then
+        -- Background thread: a hanging HttpGet (some mobile executors stall
+        -- on the GitHub release fetch) must not block the main chunk before
+        -- boot. Built-in UI shows meanwhile; swapped out on WindUI success.
+        task.spawn(function()
         local okWind, windErr = pcall(function()
             local WindUI = nil
             for attempt = 1, 2 do
@@ -18351,6 +18355,7 @@ local function buildUi()
         if floatGui then pcall(function() floatGui:Destroy() end); floatGui = nil end
         if uiGui then uiGui.Enabled = U.StartVisible end
         log("UI: WindUI failed (" .. tostring(windErr) .. "), falling back to built-in UI")
+        end)
     end
 
     do
